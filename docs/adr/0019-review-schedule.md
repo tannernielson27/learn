@@ -49,6 +49,7 @@ The rules live in `src/lib/ngn/reviewSchedule.ts`, a pure module with no clock o
 - **A time that is not a finite number is refused** with a `RangeError` rather than stored.
 - **A malformed stored state is refused too.** A waiting state whose gap is not one of `REVIEW_GAPS_DAYS`, or whose due time is not finite, and a retired state whose time is not finite, throw a `RangeError` naming the bad value wherever a stored state is read (`nextReviewState`, `isDue`, `dueForReview`), rather than dropping to the 1 day gap or never falling due; `dueForReview` throws for the whole sitting rather than skipping the bad row, so a broken row (#627) fails loudly.
 - **Answers are applied in the order given.** `nextReviewState` takes one answer at a time and does not sort; a caller replaying stored answers (#627) must replay them in `answeredAt` order.
+- **A stored answer is applied once, and never before a later one (#627).** The database applies a released assignment's miss only when its time (the attempt's submit) is later than the row's last answer, and makes it the last answer, so filling the list again changes nothing and an older assignment never undoes a later review.
 
 ### Out
 

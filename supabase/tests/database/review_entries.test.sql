@@ -8,7 +8,7 @@
 -- published question, and only while the student is in a class of its workspace, is served.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(66);
+select plan(76);
 
 -- ---------------------------------------------------------------------------
 -- Cast, as the superuser
@@ -170,8 +170,14 @@ select ok(
   and not has_function_privilege('authenticated', 'private.review_entry_served(uuid, uuid, uuid)', 'execute')
   and not has_function_privilege('service_role', 'private.in_workspace_class(uuid, uuid)', 'execute')
   and not has_function_privilege('service_role',
-    'private.practice_run_open_to(uuid, public.practice_runs)', 'execute'),
-  'the helpers are callable by no role directly'
+    'private.practice_run_open_to(uuid, public.practice_runs)', 'execute')
+  and not has_function_privilege('service_role', 'private.lock_review_list(uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'private.lock_review_list(uuid)', 'execute')
+  and has_function_privilege('service_role',
+    'public.start_missed_practice_from_run(uuid, uuid, uuid[])', 'execute')
+  and not has_function_privilege('authenticated',
+    'public.start_missed_practice_from_run(uuid, uuid, uuid[])', 'execute'),
+  'the helpers are callable by no role directly; the restated missed run keeps its grants'
 );
 select is(
   (select count(*)::integer
@@ -184,10 +190,11 @@ select is(
                     'private.apply_review_answer(uuid, uuid, uuid, numeric, numeric, timestamptz, boolean)'::regprocedure,
                     'private.review_entry_served(uuid, uuid, uuid)'::regprocedure,
                     'private.in_workspace_class(uuid, uuid)'::regprocedure,
-                    'private.practice_run_open_to(uuid, public.practice_runs)'::regprocedure)
+                    'private.practice_run_open_to(uuid, public.practice_runs)'::regprocedure,
+                    'public.start_missed_practice_from_run(uuid, uuid, uuid[])'::regprocedure)
       and p.prosecdef
       and p.proconfig @> array['search_path=""']),
-  9,
+  10,
   'every new and replaced definer has an empty search_path'
 );
 -- The response bytes: neither read a student or a review sitting is handed carries a key or a
@@ -251,6 +258,38 @@ select is_empty(
          or n.next_due is distinct from pg_temp.hour(c.want_due_h)
          or n.next_retired is distinct from pg_temp.hour(c.want_retired_h) $$,
   'private.review_next answers every shared case as nextReviewState does'
+);
+-- ADR 0019 (e): a mark that is not a finite number leaves the state as it was, as
+-- nextReviewState's isRealMark does. Kept out of the shared table, whose rows are plain numbers.
+select is_empty(
+  $$ select m.earned, m.possible
+       from (values ('NaN'::numeric, 1::numeric), (1, 'NaN'), ('NaN', 'NaN'), (1, 'Infinity'),
+                    ('-Infinity', 1), ('Infinity', 'Infinity'), ('Infinity', 1)) as m(earned, possible)
+       cross join lateral private.review_next(1::smallint, pg_temp.hour(24), null, true,
+         m.earned, m.possible, pg_temp.hour(30)) n
+      where n.next_gap is distinct from 1::smallint
+         or n.next_due is distinct from pg_temp.hour(24)
+         or n.next_retired is not null $$,
+  'a mark that is not a finite number leaves a due question where it was'
+);
+
+-- An answer and the fill take one lock per student, so neither can insert the row the other is
+-- about to (an answer that hit the primary key would roll back the recorded answer with it).
+-- Two ids no one has: the answer writes nothing (full marks on nothing), the fill finds nothing.
+select private.apply_review_answer('00000000-0000-0000-0000-0000006270fa',
+  '00000000-0000-0000-0000-0000006270f1',
+  (select org_id from public.profiles where id = '00000000-0000-0000-0000-0000006270a1'),
+  1, 1, now(), false);
+select public.fill_review_from_assignments('00000000-0000-0000-0000-0000006270fb');
+select is(
+  (select count(*)::integer
+     from pg_locks l
+    where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.objsubid = 1
+      and ((l.classid::bigint << 32) | l.objid::bigint) in (
+            hashtextextended('learn:review-list:00000000-0000-0000-0000-0000006270fa', 0),
+            hashtextextended('learn:review-list:00000000-0000-0000-0000-0000006270fb', 0))),
+  2,
+  'an answer and the fill each take the one review lock of their student'
 );
 
 -- ---------------------------------------------------------------------------
@@ -516,12 +555,14 @@ select is(
   'the last gap retires it'
 );
 
--- A review run's misses are already back on the list: it is no source for a missed run.
+-- A review run's misses are already back on the list: it is no source for a missed run, and the
+-- request is refused as for a run that is not there, not by a constraint.
 set local role service_role;
-select throws_ok(
-  $$ select * from public.start_missed_practice_from_run('00000000-0000-0000-0000-0000006270d1',
-       (select id from ids where name = 'review1'), array['00000000-0000-0000-0000-0000006270f3'::uuid]) $$,
-  '23514', null,
+select is(
+  (select outcome || coalesce(run_id::text, '')
+     from public.start_missed_practice_from_run('00000000-0000-0000-0000-0000006270d1',
+       (select id from ids where name = 'review1'), array['00000000-0000-0000-0000-0000006270f3'::uuid])),
+  'not_found',
   'a missed run cannot be made from a review run'
 );
 reset role;
@@ -641,6 +682,134 @@ select results_eq(
   'and the Practice list'
 );
 reset role;
+
+-- ADR 0019: a miss elsewhere puts a waiting or a retired question back at 1 day, so a later
+-- released assignment reaches rows already on the list. Ada's f2 (retired) and f4 (waiting out 3
+-- days) are set back a quarter of an hour: still later than Week 9's attempt (20 minutes ago), so
+-- Week 9 stays applied, and earlier than an attempt 10 minutes ago.
+update public.review_entries
+   set retired_at = now() - interval '15 minutes', last_answered_at = now() - interval '15 minutes'
+ where student_id = '00000000-0000-0000-0000-0000006270d1'
+   and item_id = '00000000-0000-0000-0000-0000006270f2';
+update public.review_entries
+   set due_at = now() + interval '71 hours 45 minutes',
+       last_answered_at = now() - interval '15 minutes'
+ where student_id = '00000000-0000-0000-0000-0000006270d1'
+   and item_id = '00000000-0000-0000-0000-0000006270f4';
+select results_eq(
+  $$ select item_id, gap_days, retired_at is not null from public.review_entries
+      where student_id = '00000000-0000-0000-0000-0000006270d1'
+        and item_id in ('00000000-0000-0000-0000-0000006270f2', '00000000-0000-0000-0000-0000006270f4')
+      order by item_id $$,
+  $$ values ('00000000-0000-0000-0000-0000006270f2'::uuid, null::smallint, true),
+            ('00000000-0000-0000-0000-0000006270f4'::uuid, 3::smallint, false) $$,
+  'before: f2 is retired and f4 waits out the 3 day gap'
+);
+
+-- Week 8, submitted three hours ago (older than every row's last answer): f2 and f6 missed.
+-- Week 10, submitted 10 minutes ago: f2 and f4 missed, f1 and f6 right. The rest of each is
+-- blank, so missed too, but each of those rows was last answered later.
+select pg_temp.act_as_nobody();
+insert into public.assignments (id, org_id, class_id, bank_id, title, opens_at, closes_at, max_attempts)
+  select v.id::uuid, p.org_id, '00000000-0000-0000-0000-0000006270c1',
+         '00000000-0000-0000-0000-0000006270e0', v.title, now() - interval '4 hours',
+         now() + interval '1 day', 1
+    from public.profiles p,
+         (values ('00000000-0000-0000-0000-0000006270b2', 'Week 10'),
+                 ('00000000-0000-0000-0000-0000006270b3', 'Week 8')) as v(id, title)
+   where p.id = '00000000-0000-0000-0000-0000006270a1';
+insert into public.assignment_attempts
+  (id, org_id, assignment_id, student_id, number, submitted_at, score, max_score)
+  select v.id::uuid, a.org_id, a.id, '00000000-0000-0000-0000-0000006270d1', 1,
+         now() - v.ago * interval '1 minute', v.score, 6
+    from public.assignments a
+    join (values ('00000000-0000-0000-0000-000000627a03', '00000000-0000-0000-0000-0000006270b2', 10, 2.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270b3', 180, 4.00))
+           as v(id, assignment, ago, score) on a.id = v.assignment::uuid;
+insert into public.attempt_responses (attempt_id, org_id, item_id, response, points, max_points)
+  select v.attempt::uuid, a.org_id, v.item::uuid, '{}', v.points, 1.00
+    from public.assignment_attempts a
+    join (values ('00000000-0000-0000-0000-000000627a03', '00000000-0000-0000-0000-0000006270f1', 1.00),
+                 ('00000000-0000-0000-0000-000000627a03', '00000000-0000-0000-0000-0000006270f2', 0.00),
+                 ('00000000-0000-0000-0000-000000627a03', '00000000-0000-0000-0000-0000006270f4', 0.00),
+                 ('00000000-0000-0000-0000-000000627a03', '00000000-0000-0000-0000-0000006270f6', 1.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270f1', 1.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270f2', 0.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270f3', 1.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270f4', 1.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270f5', 1.00),
+                 ('00000000-0000-0000-0000-000000627a04', '00000000-0000-0000-0000-0000006270f6', 0.00))
+           as v(attempt, item, points) on a.id = v.attempt::uuid;
+
+create temporary table rows_before_week8 as
+  select * from public.review_entries where student_id = '00000000-0000-0000-0000-0000006270d1';
+set local session_replication_role = replica;
+update public.assignments set closes_at = now() - interval '1 minute'
+ where id = '00000000-0000-0000-0000-0000006270b3';
+set local session_replication_role = origin;
+
+set local role service_role;
+select is(
+  public.fill_review_from_assignments('00000000-0000-0000-0000-0000006270d1'),
+  0,
+  'an assignment older than the rows'' last answers changes nothing'
+);
+reset role;
+select results_eq(
+  $$ select * from public.review_entries
+      where student_id = '00000000-0000-0000-0000-0000006270d1' order by item_id $$,
+  $$ select * from rows_before_week8 order by item_id $$,
+  'not one row'
+);
+
+set local session_replication_role = replica;
+update public.assignments set closes_at = now() - interval '1 minute'
+ where id = '00000000-0000-0000-0000-0000006270b2';
+set local session_replication_role = origin;
+
+set local role service_role;
+select is(
+  public.fill_review_from_assignments('00000000-0000-0000-0000-0000006270d1'),
+  2,
+  'a later released assignment''s misses reach the two rows last answered before it'
+);
+reset role;
+select is(
+  (select row(e.gap_days, e.due_at = a.submitted_at + interval '24 hours', e.retired_at,
+              e.last_answered_at = a.submitted_at)::text
+     from public.review_entries e
+     join public.assignment_attempts a on a.id = '00000000-0000-0000-0000-000000627a03'
+    where e.student_id = '00000000-0000-0000-0000-0000006270d1'
+      and e.item_id = '00000000-0000-0000-0000-0000006270f2'),
+  row(1::smallint, true, null::timestamptz, true)::text,
+  'a retired question missed in a later released assignment is back at 1 day from that submit'
+);
+select is(
+  (select row(e.gap_days, e.due_at = a.submitted_at + interval '24 hours', e.retired_at,
+              e.last_answered_at = a.submitted_at)::text
+     from public.review_entries e
+     join public.assignment_attempts a on a.id = '00000000-0000-0000-0000-000000627a03'
+    where e.student_id = '00000000-0000-0000-0000-0000006270d1'
+      and e.item_id = '00000000-0000-0000-0000-0000006270f4'),
+  row(1::smallint, true, null::timestamptz, true)::text,
+  'and a waiting one goes back to the 1 day gap from it'
+);
+
+create temporary table rows_before_reload as
+  select * from public.review_entries where student_id = '00000000-0000-0000-0000-0000006270d1';
+set local role service_role;
+select is(
+  public.fill_review_from_assignments('00000000-0000-0000-0000-0000006270d1'),
+  0,
+  'loading the home again applies the same assignment''s misses no second time'
+);
+reset role;
+select results_eq(
+  $$ select * from public.review_entries
+      where student_id = '00000000-0000-0000-0000-0000006270d1' order by item_id $$,
+  $$ select * from rows_before_reload order by item_id $$,
+  'and leaves every row as it was'
+);
 
 -- ---------------------------------------------------------------------------
 -- Which rows are served

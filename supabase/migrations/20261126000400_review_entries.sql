@@ -16,12 +16,15 @@
 --     question in the same statement. The app returns that question's key straight after a
 --     recorded answer and only then (POST /api/practice/answer), so "the key has just been shown"
 --     holds for every answer applied here. A question not answered is never added.
---   * Filling it from assignments, on the student home's load, with no scheduled job:
---     fill_review_from_assignments(student) adds the questions missed in the student's best
+--   * Filling it from assignments, after the student home's response, with no scheduled job:
+--     fill_review_from_assignments(student) applies each question missed in the student's best
 --     attempt at each assignment whose results are released to them
---     (private.assignment_results_released, the reveal), that are not on the list yet. A blank
---     question counts as missed, as it does on the results page. Loading the home again adds
---     nothing again.
+--     (private.assignment_results_released, the reveal), as a miss elsewhere: a question not on
+--     the list enters, and a waiting or a retired one goes back to the 1 day gap (ADR 0019). A
+--     miss is applied only when the attempt's submit is later than the row's last answer, which
+--     it then becomes, so loading the home again changes nothing again, and an assignment older
+--     than a review answer never undoes it. A blank question counts as missed, as it does on the
+--     results page.
 --   * my_review_due(): the caller's own count of questions due now and when the next one falls
 --     due. Two values; no question, no key.
 --   * review_due_items(student): the server's list of a student's due questions, to pick a
@@ -67,11 +70,22 @@
 -- (private.practice_shared_with), which a null bank never is, so review answers never reach the
 -- steps. None of those four is restated; the tests check each. private.practice_run_open_to is
 -- restated with one more case: a review run is open while its student is a current member of a
--- class of its workspace. A review run cannot be the source of a missed run: the new run would
--- carry a null bank without the review marker, which practice_runs_review_bank refuses.
+-- class of its workspace. A review run cannot be the source of a missed run (its misses are
+-- already back on the list): start_missed_practice_from_run is restated to refuse one as
+-- 'not_found', the answer it gives for a run that is not the student's to use, before the new run
+-- would reach practice_runs_review_bank.
+--
+-- ---------------------------------------------------------------------------
+-- One writer at a time per student
+-- ---------------------------------------------------------------------------
+--
+-- Every write to a student's rows (an answer through private.apply_review_answer, the fill)
+-- first takes private.lock_review_list(student), one transaction lock per student. Without it a
+-- fill could insert a row between an answer's read and its insert, and the answer's insert would
+-- hit the primary key and roll back the recorded answer with it.
 --
 -- Safe to replay on a fresh project: one new table, one column made nullable, one new column,
--- three constraints, five new helpers, four new functions, and two functions replaced in place
+-- three constraints, six new helpers, four new functions, and three functions replaced in place
 -- with the same signatures and their grants restated. Depends on 20261023020000.
 
 -- ---------------------------------------------------------------------------
@@ -163,8 +177,13 @@ begin
   next_due := due;
   next_retired := retired;
 
-  -- A mark no scorer could give, or one worth nothing, changes nothing.
-  if earned is null or possible is null or earned < 0 or possible <= 0 then
+  -- A mark no scorer could give, or one worth nothing, changes nothing (ADR 0019 (e), as
+  -- isRealMark). Not a finite number included: numeric's NaN sorts above every number, so without
+  -- this a NaN would pass for full marks, and an infinite maximum would pass for a miss.
+  if earned is null or possible is null
+     or earned in ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+     or possible in ('NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric)
+     or earned < 0 or possible <= 0 then
     return;
   end if;
 
@@ -201,6 +220,18 @@ revoke all on function private.review_next(
   smallint, timestamptz, timestamptz, boolean, numeric, numeric, timestamptz)
   from public, anon, authenticated, service_role;
 
+-- The one lock every write to a student's review rows takes first (see the header): held to the
+-- end of the transaction, and taken again by the same transaction at no cost.
+create function private.lock_review_list(student uuid)
+returns void
+language sql volatile set search_path = ''
+as $$
+  select pg_advisory_xact_lock(hashtextextended('learn:review-list:' || student::text, 0));
+$$;
+
+revoke all on function private.lock_review_list(uuid)
+  from public, anon, authenticated, service_role;
+
 -- Applies one scored answer, given after its key was shown, to the student's row for that
 -- question: adds it, moves it, or leaves it. `workspace` is the question's own (items.org_id).
 create function private.apply_review_answer(
@@ -219,9 +250,9 @@ declare
   entry public.review_entries;
   moved record;
 begin
-  -- Two answers to the same question at once (two tabs) are applied one after the other.
-  perform pg_advisory_xact_lock(
-    hashtextextended('learn:review-entry:' || student::text || ':' || target_item::text, 0));
+  -- Two answers at once (two tabs), or an answer and the fill, are applied one after the other,
+  -- so the row read here is still the row when it is written.
+  perform private.lock_review_list(student);
 
   select e.* into entry
     from public.review_entries e
@@ -360,82 +391,210 @@ grant execute on function public.record_practice_response(uuid, uuid, uuid, json
 -- Filling the list from assignments (service role, on the student home's load)
 -- ---------------------------------------------------------------------------
 
--- Adds the questions missed in the student's best attempt (the highest score, the earlier attempt
--- on a tie, as the results page counts it) at each assignment whose results are released to
--- them, when the question is still published and not on their list yet. Missed is anything below
--- full marks, blank included; a mark worth nothing, or one that was never written, is left out.
--- Each enters waiting out the 1 day gap from the attempt's submit, which is when it was marked.
--- A question missed in two assignments enters from the later. At most 1000 a call; the next load
--- takes the rest. Returns how many were added.
+-- Applies the questions missed in the student's best attempt (the highest score, the earlier
+-- attempt on a tie, as the results page counts it) at each assignment whose results are released
+-- to them, when the question is still published, as misses elsewhere (private.apply_review_answer,
+-- so by private.review_next): one not on the list enters waiting out the 1 day gap, and a waiting
+-- or a retired one goes back to it. Missed is anything below full marks, blank included; a mark
+-- worth nothing, or one that was never written, is left out. The time of each is the attempt's
+-- submit, which is when it was marked.
+--
+-- A miss is applied only when it is later than the row's last answer, which it then becomes, so a
+-- second call changes nothing and an assignment older than a review answer never undoes it. Of a
+-- question's misses only the latest is applied: a miss sets the row from its own time alone, so
+-- replaying the earlier ones first (in answeredAt order, as ADR 0019 asks) ends in the same row.
+-- The misses are applied in submit order. At most 1000 a call; the next load takes the rest.
+-- Returns how many rows were added or moved.
 create function public.fill_review_from_assignments(student uuid)
 returns integer
 language plpgsql security definer set search_path = ''
 as $$
 declare
-  added integer;
+  applied integer := 0;
+  miss record;
 begin
   if student is null then
     return 0;
   end if;
-  -- Two loads of the home at once add each question once.
-  perform pg_advisory_xact_lock(hashtextextended('learn:review-fill:' || student::text, 0));
+  -- Two loads of the home at once, or a load and an answer, write one after the other, and the
+  -- last answers read below are still the last when each miss is applied.
+  perform private.lock_review_list(student);
 
-  with best as (
-    select distinct on (a.assignment_id) a.id, a.assignment_id, a.submitted_at
-      from public.assignment_attempts a
-     where a.student_id = student
-       and a.submitted_at is not null
-       and a.score is not null
-       and a.max_score is not null
-     order by a.assignment_id, a.score desc, a.number
-  ),
-  released as (
-    select b.*
-      from best b
-     where private.assignment_results_released(student, b.assignment_id)
-  ),
-  placed as (
-    select r.id as attempt_id, r.submitted_at, s.org_id,
-           case when (place.v #>> '{}')
-                       ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-                then (place.v #>> '{}')::uuid end as item_id
-      from released r
-      join public.assignments s on s.id = r.assignment_id
-      cross join lateral jsonb_array_elements(
-        case when jsonb_typeof(s.item_set) = 'array' then s.item_set else '[]'::jsonb end
-      ) as place(v)
-     where jsonb_typeof(place.v) = 'string'
-  ),
-  missed as (
-    select distinct on (p.item_id) p.item_id, i.org_id, p.submitted_at
-      from placed p
-      join public.items i on i.id = p.item_id and i.org_id = p.org_id
-      left join public.attempt_responses r
-        on r.attempt_id = p.attempt_id and r.item_id = p.item_id
-     where i.status = 'published'
-       and (
-         r.item_id is null
-         or (r.points is not null and r.max_points > 0 and r.points < r.max_points)
-       )
-       and not exists (
-         select 1 from public.review_entries e
-          where e.student_id = student and e.item_id = p.item_id
-       )
-     order by p.item_id, p.submitted_at desc
+  for miss in
+    with best as (
+      select distinct on (a.assignment_id) a.id, a.assignment_id, a.submitted_at
+        from public.assignment_attempts a
+       where a.student_id = student
+         and a.submitted_at is not null
+         and a.score is not null
+         and a.max_score is not null
+       order by a.assignment_id, a.score desc, a.number
+    ),
+    released as (
+      select b.*
+        from best b
+       where private.assignment_results_released(student, b.assignment_id)
+    ),
+    placed as (
+      select r.id as attempt_id, r.submitted_at, s.org_id,
+             case when (place.v #>> '{}')
+                         ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                  then (place.v #>> '{}')::uuid end as item_id
+        from released r
+        join public.assignments s on s.id = r.assignment_id
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(s.item_set) = 'array' then s.item_set else '[]'::jsonb end
+        ) as place(v)
+       where jsonb_typeof(place.v) = 'string'
+    ),
+    missed as (
+      -- A blank question is a miss worth the question: nothing of one.
+      select distinct on (p.item_id) p.item_id, i.org_id, p.submitted_at,
+             coalesce(r.points, 0) as earned, coalesce(r.max_points, 1) as possible
+        from placed p
+        join public.items i on i.id = p.item_id and i.org_id = p.org_id
+        left join public.attempt_responses r
+          on r.attempt_id = p.attempt_id and r.item_id = p.item_id
+       where i.status = 'published'
+         and (
+           r.item_id is null
+           or (r.points is not null and r.max_points > 0 and r.points < r.max_points)
+         )
+       order by p.item_id, p.submitted_at desc
+    )
+    select m.item_id, m.org_id, m.submitted_at, m.earned, m.possible
+      from missed m
+      left join public.review_entries e
+        on e.student_id = student and e.item_id = m.item_id
+     where e.item_id is null or m.submitted_at > e.last_answered_at
+     order by m.submitted_at, m.item_id
      limit 1000
-  )
-  insert into public.review_entries
-    (student_id, item_id, org_id, gap_days, due_at, last_answered_at)
-  select student, m.item_id, m.org_id, 1, m.submitted_at + interval '24 hours', m.submitted_at
-    from missed m
-  on conflict (student_id, item_id) do nothing;
-  get diagnostics added = row_count;
-  return added;
+  loop
+    perform private.apply_review_answer(student, miss.item_id, miss.org_id, miss.earned,
+                                        miss.possible, miss.submitted_at, false);
+    applied := applied + 1;
+  end loop;
+  return applied;
 end;
 $$;
 
 revoke all on function public.fill_review_from_assignments(uuid) from public, anon, authenticated;
 grant execute on function public.fill_review_from_assignments(uuid) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- No missed run from a review run (service role)
+-- ---------------------------------------------------------------------------
+
+-- 20261023020000's, unchanged but for one refusal: a review run is no source ('not_found', as
+-- for a run that is not the student's to use). Its misses are already back on the list, and the
+-- new run would carry a null bank without the review marker, which practice_runs_review_bank
+-- refuses with a raw 23514.
+create or replace function public.start_missed_practice_from_run(
+  student uuid,
+  source uuid,
+  target_items uuid[]
+)
+returns table (outcome text, run_id uuid)
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  src public.practice_runs;
+  wanted uuid[];
+  made public.practice_runs;
+begin
+  if student is null or source is null then
+    return query select 'not_found'::text, null::uuid;
+    return;
+  end if;
+  select r.* into src from public.practice_runs r where r.id = source;
+  if not coalesce(private.practice_run_open_to(student, src), false)
+     or src.source_review is not null then
+    return query select 'not_found'::text, null::uuid;
+    return;
+  end if;
+
+  wanted := array(select distinct w from unnest(coalesce(target_items, '{}')) w where w is not null);
+  if cardinality(wanted) = 0 then
+    return query select 'empty'::text, null::uuid;
+    return;
+  end if;
+  if cardinality(wanted) > 1000 or exists (
+    select 1 from unnest(wanted) w(id)
+     where not exists (select 1 from private.practice_run_set(src.id) s where s.item_id = w.id)
+        or not exists (
+          select 1 from public.practice_responses p
+           where p.run_id = src.id and p.item_id = w.id
+             and not (p.max_points > 0 and p.points >= p.max_points)
+        )
+  ) then
+    return query select 'invalid'::text, null::uuid;
+    return;
+  end if;
+
+  -- A run of an assignment's misses passes its source on, so the new run is open by the same
+  -- rule; otherwise it points at the run it came from and is open while the quiz is shared.
+  insert into public.practice_runs
+    (org_id, student_id, bank_id, frozen, source_run, source_assignment)
+  values (src.org_id, student, src.bank_id, true,
+          case when src.source_assignment is null then src.id end,
+          src.source_assignment)
+  returning * into made;
+
+  if src.frozen then
+    insert into public.practice_run_slots
+      (run_id, org_id, ordinal, item_id, digest, case_study_id, step)
+    select made.id, made.org_id, (row_number() over (order by s.ordinal))::integer,
+           s.item_id, s.digest, s.case_study_id, s.step
+      from public.practice_run_slots s
+     where s.run_id = src.id and s.item_id = any(wanted);
+  else
+    -- A run from before #271 recorded nothing: record its questions as they are published now,
+    -- as open_practice_run does for a new run.
+    with listed as (
+      select distinct on (s.item_id) s.item_id, s.case_study_id, s.step, s.ordinal
+        from private.practice_item_set(src.bank_id) s
+       where s.item_id = any(wanted)
+       order by s.item_id, s.ordinal
+    ),
+    picked as (
+      select l.item_id, l.case_study_id, l.step,
+             row_number() over (order by l.ordinal) as ordinal,
+             i.org_id, i.type, i.cjmm_step, i.tags, i.version,
+             i.content, i.answer_key, i.rationale, i.scoring,
+             sha256(convert_to(jsonb_build_array(
+               i.type, i.cjmm_step, i.tags, i.version,
+               i.content, i.answer_key, i.rationale, i.scoring)::text, 'UTF8')) as digest
+        from listed l
+        join public.items i on i.id = l.item_id
+    ),
+    kept as (
+      insert into public.practice_item_snapshots
+        (item_id, org_id, digest, type, cjmm_step, tags, version,
+         content, answer_key, rationale, scoring)
+      select p.item_id, p.org_id, p.digest, p.type, p.cjmm_step, p.tags, p.version,
+             p.content, p.answer_key, p.rationale, p.scoring
+        from picked p
+      on conflict (item_id, digest) do nothing
+    )
+    insert into public.practice_run_slots
+      (run_id, org_id, ordinal, item_id, digest, case_study_id, step)
+    select made.id, made.org_id, p.ordinal::integer, p.item_id, p.digest, p.case_study_id, p.step
+      from picked p;
+  end if;
+
+  if not exists (select 1 from public.practice_run_slots s where s.run_id = made.id) then
+    delete from public.practice_runs r where r.id = made.id;
+    return query select 'empty'::text, null::uuid;
+    return;
+  end if;
+  return query select 'started'::text, made.id;
+end;
+$$;
+
+revoke all on function public.start_missed_practice_from_run(uuid, uuid, uuid[])
+  from public, anon, authenticated;
+grant execute on function public.start_missed_practice_from_run(uuid, uuid, uuid[])
+  to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Reads
