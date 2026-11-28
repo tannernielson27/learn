@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { resendConfirmation } from "@/app/sign-in/actions";
 import { ConfirmEmailBanner } from "@/components/auth/ConfirmEmailBanner";
 import { StudentHome } from "@/components/learn/StudentHome";
@@ -35,14 +36,19 @@ export const metadata: Metadata = { title: "Your classes" };
  * the `(home)` group so that it wraps this page alone: above the players it would turn their 404s
  * into 200s.
  *
- * #627: the load also fills the student's review list from their released assignments, beside the
- * other reads rather than after them. It shows nothing yet (the Review card is #628), adds each
- * question once however often the home loads, and a failure is logged and the home carries on.
+ * #627: each load also fills the student's review list from their released assignments, in
+ * `after()`, once the response has gone, so it is never on the home's critical path. It shows
+ * nothing yet (the Review card is #628), applies each assignment's misses once however often the
+ * home loads, and a failure is logged and the home carries on. The callback reads no request API
+ * (Server Components may not inside `after`): the service client and the student id are taken
+ * here, before it.
  */
 export default async function StudentHomePage() {
   const { supabase, userId, email } = await requireStudent();
   const service = createSupabaseServiceClient();
   const now = new Date();
+  // #627: never rejects; a failure is logged inside and the home carries on.
+  after(() => fillReviewList(reviewListStore(service), userId));
   // #208: how this student's attempts stand at each open assignment; a failed read just leaves the
   // counts off. perf-audit #15: read as soon as the open assignments are in, beside the history.
   const openRead = listOpenAssignments(supabase, now);
@@ -64,8 +70,6 @@ export default async function StudentHomePage() {
       // Ended sessions only, and only the student's own linked participant rows.
       readMyLiveResults(supabase),
       progressRead,
-      // #627: never rejects; a failure is logged inside and the home carries on.
-      fillReviewList(reviewListStore(service), userId),
     ]);
   return (
     <>

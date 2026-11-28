@@ -150,6 +150,12 @@ vi.mock("@/lib/practice/store", () => ({
   // #627: the home fills the review list; nothing to add here.
   reviewListStore: () => ({ fill: async () => 0 }),
 }));
+// #627: the home fills the review list in `after()`, which throws outside a request. These
+// screens are what the student sees, so the work after the response is dropped.
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: () => undefined,
+}));
 vi.mock("@/lib/supabase/liveResults", () => ({ readMyLiveResults: async () => state.live }));
 vi.mock("@/lib/learn/liveResultsStore", () => ({ liveResultsStore: () => ({}) }));
 vi.mock("@/lib/learn/liveResultPage", () => ({ loadLiveResultPage: async () => state.livePage }));

@@ -2,11 +2,12 @@
  * The student's review list on the server (#627; the rules are ADR 0019's, in
  * `src/lib/ngn/reviewSchedule.ts`).
  *
- *   - **Filling it from assignments** happens when the student home loads (`fillReviewList`), with
- *     no scheduled job: one bounded database call that adds the questions missed in released
- *     assignments not on the list yet. It never breaks the home: a failure is logged, without the
- *     student's id, and the home carries on; the next load tries again, and adds each question
- *     once however often it runs.
+ *   - **Filling it from assignments** happens after each student home response (`fillReviewList`,
+ *     in `after()`), with no scheduled job: one bounded database call that applies the questions
+ *     missed in released assignments as misses elsewhere (a question enters, or a waiting or
+ *     retired one goes back to 1 day), each only when later than the row's last answer. It never
+ *     breaks the home: a failure is logged, without the student's id, and the home carries on;
+ *     the next load tries again, and applies each miss once however often it runs.
  *   - **Filling it from practice** needs nothing here: the database applies each recorded answer
  *     to the list in the statement that records it, and `POST /api/practice/answer` then reveals
  *     that question's key, and only after a recorded answer.
@@ -20,7 +21,7 @@ import type { DueReviewItem, ReviewStart } from "@/lib/supabase/review";
 import { PRACTICE_START_LIMIT, takePracticeLimit } from "./limits";
 
 export interface ReviewListStore {
-  /** How many questions were added, or null when the call failed. */
+  /** How many rows were added or moved, or null when the call failed. */
   fill(student: string): Promise<number | null>;
   /** The student's served questions due now, or null when the read failed. */
   due(student: string): Promise<DueReviewItem[] | null>;
