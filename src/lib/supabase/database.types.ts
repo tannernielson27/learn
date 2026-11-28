@@ -2151,7 +2151,10 @@ export type Database = {
         Args: { error_kind: string; retry_in_seconds?: number; target: string };
         Returns: string;
       };
-      fill_review_from_assignments: { Args: { student: string }; Returns: number };
+      fill_review_from_assignments: {
+        Args: { student: string };
+        Returns: number;
+      };
       hit_rate_limit: {
         Args: {
           bucket_name: string;
