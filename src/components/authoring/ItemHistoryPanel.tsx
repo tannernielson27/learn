@@ -45,7 +45,7 @@ export function ItemHistoryPanel({
   const entry = entries.find((candidate) => candidate.version === selected);
 
   return (
-    <div id={`${ids}-panel`} className="mt-3 flex flex-col gap-4">
+    <div className="mt-3 flex flex-col gap-4">
       {loadFailed ? (
         <p className="text-sm text-ink-2">
           The history could not be loaded. Reload the page to try again.
