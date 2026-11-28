@@ -78,7 +78,7 @@ async function loadWithEmptyPassword(bytes: Uint8Array): Promise<PDFDocument> {
 }
 
 /** Loads a PDF only after `guardPdfStreams` has bounded what loading it decodes. */
-async function load(bytes: Uint8Array): Promise<PDFDocument> {
+async function loadOnce(bytes: Uint8Array): Promise<PDFDocument> {
   if (guardPdfStreams(bytes) !== "ok") throw new PdfTooComplex("PDF streams decode too large");
   try {
     return await PDFDocument.load(bytes, LOAD_OPTIONS);
@@ -86,6 +86,24 @@ async function load(bytes: Uint8Array): Promise<PDFDocument> {
     if (error instanceof EncryptedPDFError) return loadWithEmptyPassword(bytes);
     throw error;
   }
+}
+
+/**
+ * Each byte array's document, while the array lives (A3). One request inspects a file (in
+ * `prepareFile`, for its hash check) and then cuts pages from the same bytes, a chunk and maybe
+ * its halves: they all read the one document instead of parsing the file again for each. Cutting
+ * pages only copies from the document, never changes it. A load that fails is not kept.
+ */
+const documents = new WeakMap<Uint8Array, Promise<PDFDocument>>();
+
+function load(bytes: Uint8Array): Promise<PDFDocument> {
+  let document = documents.get(bytes);
+  if (!document) {
+    document = loadOnce(bytes);
+    documents.set(bytes, document);
+    document.catch(() => documents.delete(bytes));
+  }
+  return document;
 }
 
 /** The page count, or why the PDF is refused. */
