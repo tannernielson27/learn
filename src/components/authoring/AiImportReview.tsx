@@ -11,7 +11,7 @@ import {
   importedSentence,
   matchesFilter,
   reviewHref,
-  type ReviewEntryView,
+  type ReviewListEntry,
   type ReviewFilter,
   type ReviewStatus,
 } from "@/lib/authoring/aiImportReview";
@@ -57,7 +57,7 @@ export interface AiImportReviewProps {
   quizName: string;
   batchId: string;
   fileNames: string[];
-  entries: ReviewEntryView[];
+  entries: ReviewListEntry[];
   actions: AiImportReviewActions;
   /** The filter named in the address (`?show=`), so a reload or Back keeps it (#593). */
   initialFilter?: ReviewFilter;
@@ -134,7 +134,7 @@ export function AiImportReview({
       .flatMap((group) => group.entries)
       .map((entry, index) => [entry.id, index + 1] as const),
   );
-  const headingOf = (entry: ReviewEntryView) =>
+  const headingOf = (entry: ReviewListEntry) =>
     entry.kind === "case_study"
       ? `Case study: ${entry.group?.title ?? "Untitled"}`
       : `Question ${numbers.get(entry.id) ?? ""}`.trim();
@@ -150,7 +150,7 @@ export function AiImportReview({
 
   const change =
     (act: (input: EntryRef) => EntryChange, done: (heading: string) => string) =>
-    async (entry: ReviewEntryView): EntryChange => {
+    async (entry: ReviewListEntry): EntryChange => {
       // #593: a rejected request is an answer too, so the card can say it and be used again.
       const result = await act({ batchId, entryId: entry.id, version: entry.version }).catch(
         () => FAILED,
@@ -170,7 +170,7 @@ export function AiImportReview({
     };
 
   const retype = async (
-    entry: ReviewEntryView,
+    entry: ReviewListEntry,
     type: ItemType,
   ): Promise<{ ok: true } | AiImportFailure> => {
     const result = await postJson<{ ok: true; version: number; status: ReviewStatus }>(
@@ -185,7 +185,7 @@ export function AiImportReview({
     return { ok: true };
   };
 
-  const split = async (entry: ReviewEntryView): Promise<{ ok: true } | AiImportFailure> => {
+  const split = async (entry: ReviewListEntry): Promise<{ ok: true } | AiImportFailure> => {
     if (!actions.split) return FAILED;
     const result = await actions.split({ batchId, entryId: entry.id, version: entry.version });
     if (!result.ok && result.code === "split_partial") {

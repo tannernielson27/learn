@@ -9,7 +9,7 @@ import { fieldClasses } from "@/components/ui/fieldClasses";
 import {
   STATUS_LABELS,
   retypeChoices,
-  type ReviewEntryView,
+  type ReviewListEntry,
   type ReviewStatus,
 } from "@/lib/authoring/aiImportReview";
 import type { AiImportFailure } from "@/lib/authoring/aiImportUpload";
@@ -33,20 +33,20 @@ export type EntryChange = Promise<
 >;
 
 export interface AiImportReviewEntryProps {
-  entry: ReviewEntryView;
+  entry: ReviewListEntry;
   /** "Question 3", or the case study's title. */
   heading: string;
   /** The entry's edit page (#347); offered for a single question with a type, not dropped. */
   editHref?: string;
   /** #593: a case study step's edit page, and the split. Without both, a case study has neither. */
   stepHref?: (step: number) => string;
-  onSplit?: (entry: ReviewEntryView) => Promise<{ ok: true } | AiImportFailure>;
+  onSplit?: (entry: ReviewListEntry) => Promise<{ ok: true } | AiImportFailure>;
   /** The file the entry came from, named beside a PDF's pages. */
   fileName?: string;
-  onDrop: (entry: ReviewEntryView) => EntryChange;
-  onRestore: (entry: ReviewEntryView) => EntryChange;
+  onDrop: (entry: ReviewListEntry) => EntryChange;
+  onRestore: (entry: ReviewListEntry) => EntryChange;
   /** Reads the question again as `type`; resolves once the page has the new reading. */
-  onRetype: (entry: ReviewEntryView, type: ItemType) => Promise<{ ok: true } | AiImportFailure>;
+  onRetype: (entry: ReviewListEntry, type: ItemType) => Promise<{ ok: true } | AiImportFailure>;
 }
 
 /**
@@ -156,12 +156,7 @@ export function AiImportReviewEntry({
         <div className={`grid min-w-0 gap-4 ${showSource ? "lg:grid-cols-2" : ""}`}>
           <section aria-label={`${heading}, preview`} className="min-w-0">
             <Card padding="sm">
-              <AiImportEntryPreview
-                key={entry.version}
-                kind={entry.kind}
-                item={entry.item}
-                label={heading}
-              />
+              <AiImportEntryPreview key={entry.version} preview={entry.preview} label={heading} />
             </Card>
           </section>
           {showSource ? (

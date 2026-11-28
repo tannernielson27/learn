@@ -1,3 +1,4 @@
+import { toListEntry } from "@/lib/authoring/aiImportPreview";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ReviewEntryView } from "@/lib/authoring/aiImportReview";
@@ -50,7 +51,7 @@ describe("AiImportReview's Edit link (#347)", () => {
             item: null,
             group: { title: "Sepsis", step: null },
           }),
-        ]}
+        ].map(toListEntry)}
         actions={{ drop: vi.fn(), restore: vi.fn() }}
       />,
     );

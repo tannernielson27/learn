@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { AiImportReview, type AiImportReviewActions } from "@/components/authoring/AiImportReview";
-import type { ReviewEntryView } from "@/lib/authoring/aiImportReview";
+import type { ReviewListEntry } from "@/lib/authoring/aiImportReview";
 
 const noopSubscribe = () => () => {};
 /** False during server render and hydration, true after; e2e waits for it before screenshots. */
@@ -23,7 +23,7 @@ const ACTIONS: AiImportReviewActions = {
   discard: async () => NOT_HERE,
 };
 
-export function AiImportReviewDemo({ entries }: { entries: ReviewEntryView[] }) {
+export function AiImportReviewDemo({ entries }: { entries: ReviewListEntry[] }) {
   const hydrated = useHydrated();
   return (
     <div data-hydrated={hydrated} data-testid="ai-import-review-demo" className="mt-6">

@@ -1,3 +1,4 @@
+import { toListEntry } from "@/lib/authoring/aiImportPreview";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,7 +74,7 @@ function setup(
       quizName="Cardiac"
       batchId={BATCH}
       fileNames={["Cardiac.pdf"]}
-      entries={options.entries ?? ENTRIES}
+      entries={(options.entries ?? ENTRIES).map(toListEntry)}
       actions={act}
       initialFilter={options.filter}
       notes={options.notes}
