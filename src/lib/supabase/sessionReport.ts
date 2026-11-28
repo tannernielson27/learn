@@ -253,6 +253,7 @@ async function readParticipants(
         .order("id")
         .range(from, to),
     "participants",
+    { concurrency: REPORT_PAGE_CONCURRENCY },
   );
   return rows.map((row) => ({
     id: row.id,
@@ -271,6 +272,7 @@ async function readResponses(supabase: Client, sessionId: string): Promise<Repor
         .order("id")
         .range(from, to),
     "responses",
+    { concurrency: REPORT_PAGE_CONCURRENCY },
   );
   return rows.map((row) => ({
     participantId: row.participant_id,
@@ -283,16 +285,48 @@ async function readResponses(supabase: Client, sessionId: string): Promise<Repor
 
 type Page<Row> = PromiseLike<{ data: Row[] | null; error: { message: string } | null }>;
 
-/** Reads page after page until one comes back short. A session has at most 300 participants. */
+/**
+ * How many pages of an ended session's report are asked for at once after a full first page. Its
+ * rows no longer change, so pages asked for together cut the same list a sequence would.
+ */
+export const REPORT_PAGE_CONCURRENCY = 4;
+
+type Settled<T> = { ok: true; value: T } | { ok: false; reason: unknown };
+
+const settle = <T>(read: PromiseLike<T>): Promise<Settled<T>> =>
+  Promise.resolve(read).then(
+    (value) => ({ ok: true, value }),
+    (reason: unknown) => ({ ok: false, reason }),
+  );
+
+/**
+ * Reads page after page until one comes back short. A session has at most 300 participants.
+ *
+ * With a `concurrency` above 1, the first page still goes alone (most reads end there), and after a
+ * full one the next `concurrency` pages are asked for together. Their rows are kept in page order
+ * up to the first short page, and anything past it is never looked at, so the result, and which
+ * failure throws, are what the sequential read gives. Only for rows that cannot change while they
+ * are read: a row written between two concurrent pages could be passed over, where a sequence can
+ * only see it twice (see liveSupabase/progress.ts).
+ */
 export async function readAllPages<Row>(
   page: (from: number, to: number) => Page<Row>,
   what: string,
+  options: { concurrency?: number } = {},
 ): Promise<Row[]> {
+  const concurrency = Math.max(1, Math.floor(options.concurrency ?? 1));
   const rows: Row[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await page(from, from + PAGE_SIZE - 1);
-    if (error || !data) throw new Error(`could not read ${what}: ${error?.message ?? "no data"}`);
-    rows.push(...data);
-    if (data.length < PAGE_SIZE) return rows;
+  for (let from = 0, width = 1; ; from += width * PAGE_SIZE, width = concurrency) {
+    const wave = Array.from({ length: width }, (_, index) => {
+      const start = from + index * PAGE_SIZE;
+      return settle(page(start, start + PAGE_SIZE - 1));
+    });
+    for (const read of await Promise.all(wave)) {
+      if (!read.ok) throw read.reason;
+      const { data, error } = read.value;
+      if (error || !data) throw new Error(`could not read ${what}: ${error?.message ?? "no data"}`);
+      rows.push(...data);
+      if (data.length < PAGE_SIZE) return rows;
+    }
   }
 }
