@@ -2,11 +2,10 @@
 
 import { Component, useSyncExternalStore, type ReactNode } from "react";
 import { ItemPlayer } from "@/components/question/ItemPlayer";
-import { caseSteps } from "@/lib/authoring/aiImportCaseStudy";
+import type { PreviewQuestion, ReviewPreview } from "@/lib/authoring/aiImportReview";
 import { recordAtStep } from "@/lib/ngn/chartReveal";
-import { keyResponse } from "@/lib/ngn/presentation";
-import { ehrRecordSchema, itemSchema, type Item } from "@/lib/ngn/schemas";
-import { toKeylessItem, type Reveal, type SubmitHandler } from "@/lib/ngn/submit";
+import type { Item } from "@/lib/ngn/schemas";
+import type { SubmitHandler } from "@/lib/ngn/submit";
 import { CJMM_STEP_LABELS, type CjmmStep } from "@/lib/ngn/types";
 import { EhrPreview } from "./EhrPreview";
 
@@ -21,24 +20,27 @@ import { EhrPreview } from "./EhrPreview";
  *
  * A case study is drawn step by step (#593), so one step with no key no longer hides the other
  * five: each step that is whole opens on its key, and one that is not says "No key yet".
+ *
+ * Which is which is worked out on the server (`reviewPreview` in `aiImportPreview.ts`), so the
+ * schemas stay out of the review's bundle.
  */
 
 const refuse: SubmitHandler = async () => {
   throw new Error("A preview is not answered.");
 };
 
-const keyOf = (item: Item): Reveal => ({
-  answerKey: item.answerKey,
-  rationale: item.rationale,
-  scoring: item.scoring,
-});
-
-function KeyedItem({ item, label }: { item: Item; label: string }) {
+function KeyedItem({
+  question,
+  label,
+}: {
+  question: Extract<PreviewQuestion, { state: "keyed" }>;
+  label: string;
+}) {
   return (
     <ItemPlayer
-      item={toKeylessItem(item)}
-      initialKey={keyOf(item)}
-      initialResponse={keyResponse(item)}
+      item={question.item}
+      initialKey={question.key}
+      initialResponse={question.response}
       submit={refuse}
       showSubmit={false}
       label={label}
@@ -48,41 +50,24 @@ function KeyedItem({ item, label }: { item: Item; label: string }) {
   );
 }
 
-/** An item with no key yet still has its type, stem and content: enough for the player. */
-const drawable = (item: unknown): boolean => {
-  if (typeof item !== "object" || item === null) return false;
-  const value = item as { type?: unknown; stem?: unknown; content?: unknown };
-  return (
-    typeof value.type === "string" &&
-    typeof value.stem === "object" &&
-    value.stem !== null &&
-    typeof value.content === "object" &&
-    value.content !== null
-  );
-};
-
 export interface AiImportEntryPreviewProps {
-  kind: "item" | "case_study";
-  item: unknown;
+  preview: ReviewPreview;
   /** Names the question region, e.g. "Question 3, preview". */
   label: string;
 }
 
-export function AiImportEntryPreview({ kind, item, label }: AiImportEntryPreviewProps) {
-  if (item === null || item === undefined) {
+export function AiImportEntryPreview({ preview, label }: AiImportEntryPreviewProps) {
+  if (preview.kind === "none") {
     return <p className="text-sm text-ink-2">Can&apos;t preview yet.</p>;
   }
 
-  if (kind === "case_study") {
-    const steps = caseSteps(item);
-    if (!steps) return <p className="text-sm text-ink-2">Can&apos;t preview yet.</p>;
-    // The record is drawn only when it is whole; a step is still shown without it.
-    const record = ehrRecordSchema.safeParse((item as { ehr?: unknown }).ehr);
+  if (preview.kind === "case_study") {
+    const { record } = preview;
     return (
       <div className="flex flex-col gap-3">
-        {steps.map((step, index) => {
+        {preview.steps.map((step, index) => {
           const number = (index + 1) as CjmmStep;
-          const keyed = itemSchema.safeParse(step).success;
+          const keyed = step.state === "keyed";
           return (
             <details key={number} className="rounded-sm border border-line bg-surface-1">
               <summary className="tap-target cursor-pointer px-3 py-2 text-sm font-medium text-ink-1">
@@ -90,8 +75,8 @@ export function AiImportEntryPreview({ kind, item, label }: AiImportEntryPreview
                 {keyed ? null : <span className="font-normal text-ink-2"> · No key yet</span>}
               </summary>
               <div className="flex flex-col gap-4 border-t border-line p-3">
-                {record.success ? <EhrPreview record={recordAtStep(record.data, number)} /> : null}
-                <QuestionPreview item={step} label={`${label}, step ${number}`} />
+                {record ? <EhrPreview record={recordAtStep(record, number)} /> : null}
+                <QuestionPreview question={step} label={`${label}, step ${number}`} />
               </div>
             </details>
           );
@@ -100,20 +85,19 @@ export function AiImportEntryPreview({ kind, item, label }: AiImportEntryPreview
     );
   }
 
-  return <QuestionPreview item={item} label={label} />;
+  return <QuestionPreview question={preview.question} label={label} />;
 }
 
 /** One question: on its key when it is whole, as a student would answer it when it has none. */
-function QuestionPreview({ item, label }: { item: unknown; label: string }) {
-  const parsed = itemSchema.safeParse(item);
-  if (parsed.success) return <KeyedItem item={parsed.data} label={label} />;
-  if (!drawable(item)) {
+function QuestionPreview({ question, label }: { question: PreviewQuestion; label: string }) {
+  if (question.state === "keyed") return <KeyedItem question={question} label={label} />;
+  if (question.state === "none") {
     return <p className="text-sm text-ink-2">Can&apos;t preview yet.</p>;
   }
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm text-ink-2">No key yet.</p>
-      <UnkeyedItem item={item as Record<string, unknown>} label={label} />
+      <UnkeyedItem item={question.item} label={label} />
     </div>
   );
 }

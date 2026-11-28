@@ -1,3 +1,4 @@
+import { toListEntry } from "@/lib/authoring/aiImportPreview";
 import type { ReviewEntryView } from "@/lib/authoring/aiImportReview";
 import { AiImportReviewDemo } from "./demo";
 
@@ -88,7 +89,8 @@ export default function AiImportGalleryPage() {
         and the import held back until nothing needs an answer or a fix. Sample content is
         fictional, and no question here has a key.
       </p>
-      <AiImportReviewDemo entries={ENTRIES} />
+      {/* The previews are worked out here, on the server, as the review read does. */}
+      <AiImportReviewDemo entries={ENTRIES.map(toListEntry)} />
     </article>
   );
 }

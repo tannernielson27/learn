@@ -1,9 +1,11 @@
-import type { BatchStatus } from "@/lib/authoring/aiImportUpload";
+import { toListEntry } from "@/lib/authoring/aiImportPreview";
 import {
   readStoredReasons,
   type ReviewEntryView,
+  type ReviewListEntry,
   type ReviewStatus,
 } from "@/lib/authoring/aiImportReview";
+import type { BatchStatus } from "@/lib/authoring/aiImportUpload";
 import { ITEM_TYPES } from "@/lib/ngn/labels";
 import type { ItemType } from "@/lib/ngn/schemas";
 import { removedPlaces, withoutRemoved } from "../places";
@@ -29,7 +31,8 @@ export interface ReviewBatch {
   status: BatchStatus;
   bankId: string | null;
   fileNames: string[];
-  entries: ReviewEntryView[];
+  /** The list's entries, each with its preview worked out here (`toListEntry`). */
+  entries: ReviewListEntry[];
   /** #592: answer sections that reached no question, counted when reading finished. */
   answers: { unmatched: number; dropped: number };
 }
@@ -184,7 +187,7 @@ export async function readReviewBatch(
     status: batch.data.status as BatchStatus,
     bankId: batch.data.bank_id,
     fileNames: (files.data ?? []).map((file) => file.original_name),
-    entries: shown.map((row) => toEntryView(row, pages, LIST_SOURCE_LIMIT)),
+    entries: shown.map((row) => toListEntry(toEntryView(row, pages, LIST_SOURCE_LIMIT))),
     answers: answersOf(batch.data.source),
   };
 }

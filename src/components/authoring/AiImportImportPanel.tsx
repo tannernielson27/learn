@@ -8,7 +8,7 @@ import {
   importConfirmation,
   importSummary,
   needsAttention,
-  type ReviewEntryView,
+  type ReviewListEntry,
 } from "@/lib/authoring/aiImportReview";
 import type { AiImportFailure } from "@/lib/authoring/aiImportUpload";
 import { AiImportDiscard, UNEXPECTED } from "./AiImportDiscard";
@@ -40,7 +40,7 @@ export interface AiImportImportPanelProps {
   quizName: string;
   batchId: string;
   /** Every entry of the batch as the screen has it now. */
-  entries: ReviewEntryView[];
+  entries: ReviewListEntry[];
   /** #592: what to say about answers that reached no question; shown where the blockers are. */
   notes: string[];
   importBatch?: (input: { batchId: string }) => Promise<ImportOutcome>;
