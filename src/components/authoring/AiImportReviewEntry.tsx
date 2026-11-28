@@ -74,9 +74,50 @@ const TONE: Record<ReviewStatus, string> = {
 
 type Pending = "drop" | "restore" | "retype" | null;
 
+/** Whether two values of plain data (what the server sends) hold the same, all the way down. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  // Anything but a plain object or array (a Date, say) is not looked into: it draws again.
+  const plain = (value: object) =>
+    Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype;
+  if (!plain(a) || !plain(b)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  const recordA = a as Record<string, unknown>;
+  const recordB = b as Record<string, unknown>;
+  return keysA.every((key) => Object.hasOwn(recordB, key) && sameData(recordA[key], recordB[key]));
+}
+
 /**
- * One staged question or case study on the review screen (#346). Memoized: each card mounts a
- * whole player, and a change on one card must not draw the batch again.
+ * Whether a card would draw the same. `router.refresh()` sends every entry again as a new object,
+ * so the entry is compared by what it holds: every field, its preview included, since a
+ * question's content is not trusted to change only with its version. Every other prop (the
+ * heading, base, filter, file name and the handlers) must be the same value; the handlers keep
+ * their identity in the review (`useCallback`), and a new one draws the card again.
+ */
+function sameCard(
+  previous: Readonly<AiImportReviewEntryProps>,
+  next: Readonly<AiImportReviewEntryProps>,
+): boolean {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  for (const key of keys) {
+    const name = key as keyof AiImportReviewEntryProps;
+    const same =
+      name === "entry"
+        ? sameData(previous.entry, next.entry)
+        : Object.is(previous[name], next[name]);
+    if (!same) return false;
+  }
+  return true;
+}
+
+/**
+ * One staged question or case study on the review screen (#346). Memoized by `sameCard`: each card
+ * mounts a whole player, and a change on one card, or a refresh that changed nothing on it, must
+ * not draw the batch again.
  */
 export const AiImportReviewEntry = memo(function AiImportReviewEntry({
   entry,
@@ -298,4 +339,4 @@ export const AiImportReviewEntry = memo(function AiImportReviewEntry({
       ) : null}
     </article>
   );
-});
+}, sameCard);

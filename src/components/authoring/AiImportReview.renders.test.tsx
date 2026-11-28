@@ -119,6 +119,69 @@ describe("redrawing one card of a 20-question batch", () => {
     expect(renders).toEqual(["Question 5"]);
   });
 
+  it("redraws no card when router.refresh sends the same entries as new objects", () => {
+    const act = actions();
+    const { rerender } = render(view(BATCH_OF_20, act));
+    renders.length = 0;
+    // What a refresh does: the server sends every entry again, equal but not the same object.
+    rerender(view(structuredClone(BATCH_OF_20), act));
+    expect(renders).toEqual([]);
+  });
+
+  const cloneWith = (index: number, over: Partial<ReviewListEntry>) =>
+    structuredClone(BATCH_OF_20).map((one, place) => (place === index ? { ...one, ...over } : one));
+
+  it("redraws a refreshed question whose status changed, and shows the new status", () => {
+    const act = actions();
+    const { rerender } = render(view(BATCH_OF_20, act));
+    renders.length = 0;
+    rerender(view(cloneWith(4, { status: "needs_fix", version: 2 }), act));
+    expect(renders).toEqual(["Question 5"]);
+    expect(within(card("Question 5")).getByTestId("entry-status")).toHaveTextContent("Needs a fix");
+  });
+
+  it("redraws a refreshed question whose version alone changed", () => {
+    const act = actions();
+    const { rerender } = render(view(BATCH_OF_20, act));
+    renders.length = 0;
+    rerender(view(cloneWith(4, { version: 2 }), act));
+    expect(renders).toEqual(["Question 5"]);
+  });
+
+  it("redraws a refreshed question whose reasons changed, and lists the new reason", () => {
+    const act = actions();
+    const { rerender } = render(view(BATCH_OF_20, act));
+    renders.length = 0;
+    const reasons = [{ code: "duplicate", message: "Same as Question 1." }];
+    rerender(view(cloneWith(4, { reasons }), act));
+    expect(renders).toEqual(["Question 5"]);
+    expect(within(card("Question 5")).getByText("Same as Question 1.")).toBeVisible();
+  });
+
+  it("redraws a refreshed question whose content changed under the same version", () => {
+    const act = actions();
+    const { rerender } = render(view(BATCH_OF_20, act));
+    renders.length = 0;
+    // The server works the edited question's preview out again; the version stays.
+    const item = { ...FIXTURES.multiple_choice.canonical, id: "edited" };
+    rerender(view(cloneWith(4, { preview: entry(4, { item }).preview }), act));
+    expect(renders).toEqual(["Question 5"]);
+  });
+
+  it("redraws the two refreshed questions whose headings changed, under their new headings", () => {
+    const act = actions();
+    const { rerender } = render(view(BATCH_OF_20, act));
+    renders.length = 0;
+    // e3 and e4 swap places in the file, so "Question 4" and "Question 5" swap cards.
+    const next = structuredClone(BATCH_OF_20).map((one) =>
+      one.id === "e3" ? { ...one, position: 4 } : one.id === "e4" ? { ...one, position: 3 } : one,
+    );
+    rerender(view(next, act));
+    expect([...renders].sort()).toEqual(["Question 4", "Question 5"]);
+    expect(card("Question 4")).toHaveAttribute("id", "entry-e4");
+    expect(card("Question 5")).toHaveAttribute("id", "entry-e3");
+  });
+
   it("redraws every card when the filter changes, since each card's links carry it", async () => {
     const user = userEvent.setup();
     render(view(BATCH_OF_20, actions()));
