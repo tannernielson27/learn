@@ -144,6 +144,26 @@ describe("extractUnit on the recorded course activity", () => {
     expect(inserted[0].source_excerpt).toMatch(/^For each finding/);
   });
 
+  it("uses the segments and place the route read, and reads staged entries again (A5)", async () => {
+    const { wired, inserted } = deps();
+    const read = {
+      segments: {
+        segments: segmentsOf(COURSE_ACTIVITY, activitySegment),
+        chunkIds: new Map([[0, "chunk-0"]]),
+      },
+      place: 1,
+    };
+    const result = await extractUnit(wired, { ...REQUEST, unit: 1, read });
+    expect(result).toMatchObject({ ok: true, alreadyStaged: 0 });
+    expect(wired.loadSegments).not.toHaveBeenCalled();
+    expect(wired.filePlace).not.toHaveBeenCalled();
+    expect(wired.stagedPlaces).toHaveBeenCalledTimes(1);
+    expect(inserted.map((row) => row.position)).toEqual([
+      POSITIONS_PER_FILE,
+      POSITIONS_PER_FILE + 1,
+    ]);
+  });
+
   it("stages nothing twice: a unit sent again makes no call", async () => {
     const positions = new Set([POSITIONS_PER_FILE, POSITIONS_PER_FILE + 1]);
     const { wired, create, inserted } = deps({ staged: { count: 2, positions } });

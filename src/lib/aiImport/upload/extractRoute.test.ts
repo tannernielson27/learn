@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouteAuthor } from "@/lib/authoring/session";
 import { createMemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
-import type { ExtractUnitDeps, ExtractUnitResult } from "../extractUnit";
+import { extractUnit, type ExtractUnitDeps, type ExtractUnitResult } from "../extractUnit";
 import type { ChunkSegment } from "../segment";
 import {
   extractUnitResponse,
@@ -137,6 +137,7 @@ describe("POST /api/ai-import/extract", () => {
       fileId: FILE,
       unit: 0,
       userId: USER,
+      read: { segments: expect.objectContaining({ chunkIds: expect.any(Map) }), place: 0 },
     });
     expect(claims.hits()).toEqual([{ bucket: "ai_import_unit", key: `${BATCH}:${FILE}:0` }]);
   });
@@ -256,7 +257,8 @@ describe("unitState", () => {
 
   it("places a file's questions at file order times 1000", async () => {
     const state = await unitState(reads([question(0)], [1000], 1), ref, 0);
-    expect(state).toEqual({ ok: true, units: 1, staged: true, questions: 1 });
+    expect(state).toMatchObject({ ok: true, units: 1, staged: true, questions: 1 });
+    expect(state.ok && state.read?.place).toBe(1);
   });
 
   it("is not staged while any standalone question of the unit is missing", async () => {
@@ -294,5 +296,78 @@ describe("unitState", () => {
       ok: false,
       code: "unavailable",
     });
+  });
+});
+
+describe("POST /api/ai-import/extract with the real extractUnit (A5)", () => {
+  /** The route's reads and extractUnit's on one set of deps, each read counted. */
+  function counted(unitReads: UnitReads) {
+    const calls = { loadSegments: 0, filePlace: 0, stagedPlaces: 0 };
+    const counting: UnitReads = {
+      loadSegments: (ref) => (calls.loadSegments++, unitReads.loadSegments(ref)),
+      filePlace: (ref) => (calls.filePlace++, unitReads.filePlace(ref)),
+      stagedPlaces: (ref) => (calls.stagedPlaces++, unitReads.stagedPlaces(ref)),
+    };
+    const insertEntries = vi.fn(async () => "ok" as const);
+    const unitDeps: ExtractUnitDeps = {
+      env: ON,
+      client: () => {
+        throw new Error("no call expected");
+      },
+      usageRpc: (async () => ({
+        data: null,
+        error: null,
+      })) as unknown as ExtractUnitDeps["usageRpc"],
+      takeExtractCall: async () => "ok",
+      loadFile: async () => {
+        throw new Error("no file read expected");
+      },
+      insertEntries,
+      ...counting,
+    };
+    const { deps } = setup({ unitReads: counting });
+    deps.extract = (_service, request) => extractUnit(unitDeps, request);
+    deps.unitDeps = () => counting;
+    return { deps, calls, insertEntries };
+  }
+
+  it("reads segments and the file's place once per request, and staged entries twice", async () => {
+    // A full batch: the unit is not staged, but has no room, so it makes no call.
+    const base = reads([question(0), question(1), question(2)]);
+    const { deps, calls } = counted({
+      ...base,
+      stagedPlaces: async () => ({ count: 150, positions: new Set<number>() }),
+    });
+    const response = await extractUnitResponse(post(BODY), deps);
+    expect(await response.json()).toEqual({
+      ok: true,
+      units: 2,
+      staged: 0,
+      alreadyStaged: 0,
+      overLimit: 2,
+    });
+    expect(calls).toEqual({ loadSegments: 1, filePlace: 1, stagedPlaces: 2 });
+  });
+
+  it("still sees an entry staged by another request between the check and the claim", async () => {
+    const base = reads([question(0), question(1), question(2)]);
+    let read = 0;
+    const { deps, insertEntries } = counted({
+      ...base,
+      // Empty for the route's check; staged whole by the time extractUnit reads it again.
+      stagedPlaces: async () =>
+        read++ === 0
+          ? { count: 0, positions: new Set<number>() }
+          : { count: 3, positions: new Set([0, 1, 2]) },
+    });
+    const response = await extractUnitResponse(post(BODY), deps);
+    expect(await response.json()).toEqual({
+      ok: true,
+      units: 2,
+      staged: 0,
+      alreadyStaged: 2,
+      overLimit: 0,
+    });
+    expect(insertEntries).not.toHaveBeenCalled();
   });
 });

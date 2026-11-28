@@ -1,7 +1,12 @@
 import { z } from "zod";
 import type { RateLimitStore } from "@/lib/rateLimit/store";
 import { planExtraction } from "../extract";
-import type { ExtractUnitDeps, ExtractUnitRequest, ExtractUnitResult } from "../extractUnit";
+import type {
+  ExtractUnitDeps,
+  ExtractUnitRequest,
+  ExtractUnitResult,
+  UnitReads,
+} from "../extractUnit";
 import { POSITIONS_PER_FILE } from "../extractUnit";
 import type { FileRef } from "../files/store";
 import { mergeSegments } from "../merge";
@@ -41,7 +46,8 @@ export interface ExtractRouteDeps extends RouteDeps {
 }
 
 type UnitState =
-  { ok: true; units: number; staged: boolean; questions: number } | { ok: false; code: string };
+  | { ok: true; units: number; staged: boolean; questions: number; read?: UnitReads }
+  | { ok: false; code: string };
 
 /** Whether every question of the unit is staged already (a case study: its one entry). */
 export async function unitState(
@@ -68,7 +74,14 @@ export async function unitState(
   const done =
     positions.length > 0 &&
     (chosen.caseStudy !== null ? positions.some(isStaged) : positions.every(isStaged));
-  return { ok: true, units: units.length, staged: done, questions: positions.length };
+  return {
+    ok: true,
+    units: units.length,
+    staged: done,
+    questions: positions.length,
+    // For `extractUnit`, so it does not read them again (A5).
+    read: { segments: { segments: loaded.segments, chunkIds: loaded.chunkIds }, place },
+  };
 }
 
 export function refusal(result: Extract<ExtractUnitResult, { ok: false }>): Response {
@@ -129,7 +142,12 @@ export async function extractUnitResponse(
 
   let result: ExtractUnitResult;
   try {
-    result = await deps.extract(admitted.service, { ...ref, unit, userId: admitted.userId });
+    result = await deps.extract(admitted.service, {
+      ...ref,
+      unit,
+      userId: admitted.userId,
+      read: state.read,
+    });
   } catch {
     return fail(503, "unavailable");
   }
