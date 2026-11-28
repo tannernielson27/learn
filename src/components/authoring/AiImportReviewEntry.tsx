@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 import {
   STATUS_LABELS,
+  editHref as editHrefOf,
   retypeChoices,
   type ReviewListEntry,
+  type ReviewFilter,
   type ReviewStatus,
 } from "@/lib/authoring/aiImportReview";
 import type { AiImportFailure } from "@/lib/authoring/aiImportUpload";
@@ -36,17 +38,25 @@ export interface AiImportReviewEntryProps {
   entry: ReviewListEntry;
   /** "Question 3", or the case study's title. */
   heading: string;
-  /** The entry's edit page (#347); offered for a single question with a type, not dropped. */
-  editHref?: string;
-  /** #593: a case study step's edit page, and the split. Without both, a case study has neither. */
-  stepHref?: (step: number) => string;
-  onSplit?: (entry: ReviewListEntry) => Promise<{ ok: true } | AiImportFailure>;
+  /**
+   * The review's address (`/author/banks/…/ai-import/<batch>`) and its filter: the entry's edit
+   * page (#347) and a case study step's (#593) are built from them, carrying the filter.
+   */
+  base: string;
+  filter: ReviewFilter;
+  /** #593: a case study's split, and its steps' edit links. Without it, a case study has neither. */
+  onSplit?: (entry: ReviewListEntry, heading: string) => Promise<{ ok: true } | AiImportFailure>;
   /** The file the entry came from, named beside a PDF's pages. */
   fileName?: string;
-  onDrop: (entry: ReviewListEntry) => EntryChange;
-  onRestore: (entry: ReviewListEntry) => EntryChange;
+  /** Each handler is told the card's heading, so one handler serves every card. */
+  onDrop: (entry: ReviewListEntry, heading: string) => EntryChange;
+  onRestore: (entry: ReviewListEntry, heading: string) => EntryChange;
   /** Reads the question again as `type`; resolves once the page has the new reading. */
-  onRetype: (entry: ReviewListEntry, type: ItemType) => Promise<{ ok: true } | AiImportFailure>;
+  onRetype: (
+    entry: ReviewListEntry,
+    heading: string,
+    type: ItemType,
+  ) => Promise<{ ok: true } | AiImportFailure>;
 }
 
 /**
@@ -64,12 +74,15 @@ const TONE: Record<ReviewStatus, string> = {
 
 type Pending = "drop" | "restore" | "retype" | null;
 
-/** One staged question or case study on the review screen (#346). */
-export function AiImportReviewEntry({
+/**
+ * One staged question or case study on the review screen (#346). Memoized: each card mounts a
+ * whole player, and a change on one card must not draw the batch again.
+ */
+export const AiImportReviewEntry = memo(function AiImportReviewEntry({
   entry,
   heading,
-  editHref,
-  stepHref,
+  base,
+  filter,
   onSplit,
   fileName,
   onDrop,
@@ -84,7 +97,9 @@ export function AiImportReviewEntry({
   const [type, setType] = useState<ItemType | "">("");
   const dropped = entry.status === "dropped";
   // A case study is finished step by step below; a question with no NGN type has no editor.
-  const editable = editHref && entry.kind === "item" && entry.type !== null && !dropped;
+  const editable = entry.kind === "item" && entry.type !== null && !dropped;
+  const editHref = editHrefOf(base, entry.id, filter);
+  const stepHref = (step: number) => editHrefOf(base, entry.id, filter, step);
 
   async function run(
     kind: Exclude<Pending, null>,
@@ -201,7 +216,11 @@ export function AiImportReviewEntry({
             size="sm"
             disabled={pending !== null}
             onClick={() =>
-              run("restore", () => onRestore(entry), `Restored. ${heading} is back in the import.`)
+              run(
+                "restore",
+                () => onRestore(entry, heading),
+                `Restored. ${heading} is back in the import.`,
+              )
             }
           >
             Restore
@@ -211,7 +230,7 @@ export function AiImportReviewEntry({
             size="sm"
             disabled={pending !== null}
             onClick={() =>
-              run("drop", () => onDrop(entry), `Dropped. ${heading} will not be imported.`)
+              run("drop", () => onDrop(entry, heading), `Dropped. ${heading} will not be imported.`)
             }
           >
             Drop
@@ -219,12 +238,12 @@ export function AiImportReviewEntry({
         )}
       </div>
 
-      {entry.kind === "case_study" && !dropped && stepHref && onSplit ? (
+      {entry.kind === "case_study" && !dropped && onSplit ? (
         <AiImportCaseStudyActions
           entry={entry}
           heading={heading}
           stepHref={stepHref}
-          onSplit={onSplit}
+          onSplit={(one) => onSplit(one, heading)}
           disabled={pending !== null}
         />
       ) : null}
@@ -237,7 +256,7 @@ export function AiImportReviewEntry({
             if (type === "" || pending !== null) return;
             void run(
               "retype",
-              () => onRetype(entry, type),
+              () => onRetype(entry, heading, type),
               `Read again as ${ITEM_TYPE_LABELS[type]}.`,
             );
           }}
@@ -279,4 +298,4 @@ export function AiImportReviewEntry({
       ) : null}
     </article>
   );
-}
+});
