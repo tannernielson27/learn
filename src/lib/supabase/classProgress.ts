@@ -73,20 +73,28 @@ function toStep(row: StepRowRead): ProgressStepInput | null {
  * Everything the Progress tab is built from. Throws when a read fails part way, so a half-read
  * class is never shown as a real one. A class of 40 students and 30 activities is 1,200 rows, past
  * PostgREST's page, so both are read a page at a time, in the functions' own order.
+ *
+ * With a `profileId`, only that student's rows are read: the student page needs no one else's.
+ * That is safe because `class_progress` cross-joins every student with every activity, so one
+ * student's rows still name every activity of the class (a missed session is a row with
+ * `attended` false), and what `buildClassProgress` derives from the activities is unchanged.
  */
 export async function readClassProgress(
   supabase: Client,
   classId: string,
+  profileId?: string,
 ): Promise<ClassProgressInput> {
+  const progress = () => {
+    const call = supabase.rpc("class_progress", { target_class: classId });
+    return profileId === undefined ? call : call.eq("profile_id", profileId);
+  };
+  const progressSteps = () => {
+    const call = supabase.rpc("class_progress_steps", { target_class: classId });
+    return profileId === undefined ? call : call.eq("profile_id", profileId);
+  };
   const [rows, steps] = await Promise.all([
-    readAllPages(
-      (from, to) => supabase.rpc("class_progress", { target_class: classId }).range(from, to),
-      "class progress",
-    ),
-    readAllPages(
-      (from, to) => supabase.rpc("class_progress_steps", { target_class: classId }).range(from, to),
-      "class progress steps",
-    ),
+    readAllPages((from, to) => progress().range(from, to), "class progress"),
+    readAllPages((from, to) => progressSteps().range(from, to), "class progress steps"),
   ]);
   return {
     rows: rows.flatMap((row) => toRow(row) ?? []),

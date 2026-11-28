@@ -63,6 +63,6 @@ describe("ClassStudentPage", () => {
     expect(readClass).toHaveBeenCalledWith({}, CLASS);
     // Read beside the class, as the author: `class_progress` answers only the class's own teacher,
     // and a class they cannot see is a 404 whatever it says.
-    expect(readClassProgress).toHaveBeenCalledWith({}, CLASS);
+    expect(readClassProgress).toHaveBeenCalledWith({}, CLASS, STUDENT);
   });
 });
