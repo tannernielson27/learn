@@ -7,8 +7,9 @@
 --     psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -f scripts/question-stats-explain.sql
 --
 -- What to look for (#616's acceptance criterion): index scans on session_responses_item_id_idx
--- and attempt_responses_item_id_idx, no sequential scan of either table, and the timed
--- quiz_question_marks read under 300 ms. The function bodies are SQL, so the plans of their
+-- and attempt_responses_item_id_idx, no sequential scan of either table, one page of
+-- quiz_question_marks well under 300 ms, and the whole quiz read in pages of 1,000 (by cursor, as
+-- src/lib/supabase/questionStatsReads.ts reads it) under 300 ms a page. The plans of the function
 -- bodies are printed with auto_explain (log_nested_statements) into the server log, and the same
 -- queries are also explained inline below, as the teacher, with the functions' joins written out.
 \set ON_ERROR_STOP on
@@ -139,13 +140,59 @@ select set_config('request.jwt.claims',
   json_build_object('sub', '00000000-0000-0000-0000-0000616e0001', 'role', 'authenticated')::text,
   true);
 
-\echo 'Rows the quiz read returns (expect 20000):'
-select count(*) from public.quiz_question_marks('00000000-0000-0000-0000-0000616eb0a0');
+-- The reader's loop: pages of 1,000, each after the last row of the one before, until a short
+-- page. Prints the rows, the pages, the mean and the slowest page.
+create temporary table marks_read (
+  n bigserial primary key, use_kind text, use_id uuid, used_at timestamptz, answerer text,
+  item_id uuid, points numeric, max_points numeric, scored_key jsonb
+);
+create function pg_temp.read_all_marks(target uuid) returns table (
+  rows_read bigint, pages integer, mean_page_ms numeric, slowest_page_ms numeric, total interval
+)
+language plpgsql as $$
+declare
+  k text; i uuid; a text; it uuid; got integer; started timestamptz; took interval;
+  slowest interval := '0'; spent interval := '0'; began timestamptz := clock_timestamp();
+begin
+  pages := 0;
+  truncate marks_read;
+  loop
+    started := clock_timestamp();
+    insert into marks_read (use_kind, use_id, used_at, answerer, item_id, points, max_points,
+                            scored_key)
+      select * from public.quiz_question_marks(target, k, i, a, it, 1000);
+    get diagnostics got = row_count;
+    took := clock_timestamp() - started;
+    pages := pages + 1;
+    spent := spent + took;
+    slowest := greatest(slowest, took);
+    exit when got < 1000;
+    select m.use_kind, m.use_id, m.answerer, m.item_id into k, i, a, it
+      from marks_read m order by m.n desc limit 1;
+  end loop;
+  rows_read := (select count(*) from marks_read);
+  mean_page_ms := round(extract(epoch from spent) * 1000 / pages, 1);
+  slowest_page_ms := round(extract(epoch from slowest) * 1000, 1);
+  total := clock_timestamp() - began;
+  return next;
+end $$;
+
+\echo 'The whole quiz read in pages of 1,000 (expect 20000 rows in 21 pages):'
+select * from pg_temp.read_all_marks('00000000-0000-0000-0000-0000616eb0a0');
+
+\echo 'Rows read twice or out of order (expect 0 and 0):'
+select count(*) - count(distinct (use_kind, use_id, answerer, item_id)) as repeated,
+       (select count(*) from (
+          select (use_kind, use_id, answerer, item_id)
+                 > lag((use_kind, use_id, answerer, item_id)) over (order by n) as in_order
+            from marks_read) o
+         where not o.in_order) as out_of_order
+  from marks_read;
 
 \echo 'Average row size of the quiz read, in bytes:'
 select round(avg(pg_column_size(m.*))) as avg_row_bytes,
        pg_size_pretty(sum(pg_column_size(m.*))) as total
-  from public.quiz_question_marks('00000000-0000-0000-0000-0000616eb0a0') m;
+  from marks_read m;
 
 -- The function bodies' plans, nested, into the server log (docker logs supabase_db_learn).
 load 'auto_explain';
@@ -153,11 +200,15 @@ set local auto_explain.log_min_duration = 0;
 set local auto_explain.log_analyze = on;
 set local auto_explain.log_nested_statements = on;
 
-\echo 'The quiz read, three times (expect each under 300 ms):'
+\echo 'The first page of the quiz read, three times (expect 1000 rows, each well under 300 ms):'
 \timing on
 select count(*) from public.quiz_question_marks('00000000-0000-0000-0000-0000616eb0a0');
 select count(*) from public.quiz_question_marks('00000000-0000-0000-0000-0000616eb0a0');
 select count(*) from public.quiz_question_marks('00000000-0000-0000-0000-0000616eb0a0');
+\echo 'A page from the middle, after the cursor of row 10,000:'
+select count(*) from public.quiz_question_marks('00000000-0000-0000-0000-0000616eb0a0',
+  (select use_kind from marks_read where n = 10000), (select use_id from marks_read where n = 10000),
+  (select answerer from marks_read where n = 10000), (select item_id from marks_read where n = 10000));
 \echo 'One question''s answers:'
 select count(*) from public.question_answers((select id from q where n = 1));
 \timing off

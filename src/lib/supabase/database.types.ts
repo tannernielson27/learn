@@ -2448,7 +2448,14 @@ export type Database = {
         }[];
       };
       quiz_question_marks: {
-        Args: { target_bank: string };
+        Args: {
+          after_answerer?: string;
+          after_item_id?: string;
+          after_use_id?: string;
+          after_use_kind?: string;
+          page_size?: number;
+          target_bank: string;
+        };
         Returns: {
           answerer: string;
           item_id: string;

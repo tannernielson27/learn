@@ -8,7 +8,7 @@ import {
 } from "@/lib/ngn/questionStats";
 import type { Item } from "@/lib/ngn/schemas";
 import type { Database } from "./database.types";
-import { PAGE_SIZE, readAllPages } from "./sessionReport";
+import { PAGE_SIZE } from "./sessionReport";
 
 type Client = SupabaseClient<Database>;
 
@@ -36,9 +36,12 @@ export const QUESTION_ANSWERS_LIMIT = 2000;
 
 const isUseKind = (value: string): value is UseKind => USE_KINDS.some((kind) => kind === value);
 
-/** numeric over PostgREST is a number, but a driver may hand back a string. */
-const toNumber = (value: number | string | null | undefined): number | null =>
-  value === null || value === undefined ? null : Number(value);
+/**
+ * numeric over PostgREST is a number, but a driver may hand back a string. A missing one becomes
+ * NaN rather than dropping the row, so #615 counts the answer in `unusableAnswers`.
+ */
+const toNumber = (value: number | string | null | undefined): number =>
+  value === null || value === undefined ? Number.NaN : Number(value);
 
 type CommonRow = Pick<
   QuizQuestionMarkRow,
@@ -47,16 +50,13 @@ type CommonRow = Pick<
 
 function common(row: CommonRow): Omit<QuestionMark, "reveal"> | null {
   if (!isUseKind(row.use_kind)) return null;
-  const points = toNumber(row.points);
-  const maxPoints = toNumber(row.max_points);
-  if (points === null || maxPoints === null) return null;
   return {
     useKind: row.use_kind,
     useId: row.use_id,
     answerer: row.answerer,
     itemId: row.item_id,
-    points,
-    maxPoints,
+    points: toNumber(row.points),
+    maxPoints: toNumber(row.max_points),
   };
 }
 
@@ -75,8 +75,9 @@ export function toQuestionAnswer(row: QuestionAnswerRow): QuestionAnswer | null 
 /**
  * #615's input from the questions as they are now and the rows read. `answers` holds, per
  * question whose answers were read, that question's `question_answers` rows; a question not in it
- * is `not_read`, and one read with no rows is counted at zero. Rows it does not understand are
- * dropped rather than guessed at.
+ * is `not_read`, and one read with no rows is counted at zero. A row of a use it does not
+ * understand is dropped rather than guessed at; a row with a missing mark is kept, for #615 to
+ * count as unusable.
  */
 export function questionStatsInput(input: {
   items: readonly Item[];
@@ -92,19 +93,54 @@ export function questionStatsInput(input: {
   return { items: input.items, marks, answers };
 }
 
+/** `quiz_question_marks` returns at most this many rows a page, and the reader asks for this many. */
+export const MARKS_PAGE_SIZE = 1000;
+
+type MarksCursor = Pick<QuizQuestionMarkRow, "use_kind" | "use_id" | "answerer" | "item_id">;
+
+const sameCursor = (a: MarksCursor, b: MarksCursor) =>
+  a.use_kind === b.use_kind &&
+  a.use_id === b.use_id &&
+  a.answerer === b.answerer &&
+  a.item_id === b.item_id;
+
 /**
- * Every counted scored answer to every question now in the quiz. A quiz of 50 questions and a
- * few hundred students is past PostgREST's page, so it is read a page at a time, in the function's
- * own order. Throws when a page fails, so a half-read quiz is never shown as a real one.
+ * Every counted scored answer to every question now in the quiz. At 50 questions and 20,000
+ * answers each that is a million rows, so it is read a page at a time by cursor: each page asks
+ * for the rows after the last row of the one before, in the function's (use_kind, use_id,
+ * answerer, item_id) order, and the first page shorter than `MARKS_PAGE_SIZE` ends the read. Not
+ * `range()`: that re-runs the whole function for every page. Throws when a page fails, or when a
+ * full page leaves the cursor where it was, so a half-read quiz is never shown as a real one.
  */
 export async function readQuizQuestionMarks(
   supabase: Client,
   bankId: string,
 ): Promise<QuizQuestionMarkRow[]> {
-  return readAllPages(
-    (from, to) => supabase.rpc("quiz_question_marks", { target_bank: bankId }).range(from, to),
-    "quiz question marks",
-  );
+  const rows: QuizQuestionMarkRow[] = [];
+  let after: MarksCursor | null = null;
+  for (;;) {
+    const args: Database["public"]["Functions"]["quiz_question_marks"]["Args"] = {
+      target_bank: bankId,
+      page_size: MARKS_PAGE_SIZE,
+      ...(after && {
+        after_use_kind: after.use_kind,
+        after_use_id: after.use_id,
+        after_answerer: after.answerer,
+        after_item_id: after.item_id,
+      }),
+    };
+    const { data, error } = await supabase.rpc("quiz_question_marks", args);
+    if (error || !data) {
+      throw new Error(`could not read quiz question marks: ${error?.message ?? "no data"}`);
+    }
+    rows.push(...data);
+    if (data.length < MARKS_PAGE_SIZE) return rows;
+    const last: QuizQuestionMarkRow = data[data.length - 1];
+    if (after && sameCursor(after, last)) {
+      throw new Error("could not read quiz question marks: a full page did not move on");
+    }
+    after = last;
+  }
 }
 
 /** One question's counted answers with what was answered, newest first, at most the cap. */

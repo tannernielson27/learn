@@ -6,7 +6,7 @@
 -- counts the seed's rows.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(46);
 
 -- ---------------------------------------------------------------------------
 -- Cast, as the superuser
@@ -67,8 +67,54 @@ $$;
 create function pg_temp.fx(name text) returns uuid
 language sql as $$ select id from fixture where label = name $$;
 
+-- Every row of the quiz read, a page of `size` at a time, each page after the last row of the one
+-- before, until a page comes back short: what the app's reader does.
+create function pg_temp.all_marks(target uuid, size integer)
+returns table (use_kind text, use_id uuid, used_at timestamptz, answerer text, item_id uuid,
+               points numeric, max_points numeric, scored_key jsonb)
+language plpgsql as $$
+declare
+  k text; i uuid; a text; it uuid; got integer; pages integer := 0; m record;
+begin
+  loop
+    got := 0;
+    for m in select x.* from public.quiz_question_marks(target, k, i, a, it, size) x loop
+      use_kind := m.use_kind; use_id := m.use_id; used_at := m.used_at; answerer := m.answerer;
+      item_id := m.item_id; points := m.points; max_points := m.max_points;
+      scored_key := m.scored_key;
+      return next;
+      k := m.use_kind; i := m.use_id; a := m.answerer; it := m.item_id; got := got + 1;
+    end loop;
+    pages := pages + 1;
+    exit when got < size or pages > 10000;
+  end loop;
+end $$;
+
+-- A read's rows as text, the eight columns only, in the order they came.
+create function pg_temp.paged(target uuid, size integer) returns text[]
+language sql as $$
+  select array_agg(row(m.use_kind, m.use_id, m.used_at, m.answerer, m.item_id, m.points,
+                       m.max_points, m.scored_key)::text order by m.n)
+    from pg_temp.all_marks(target, size) with ordinality
+      as m(use_kind, use_id, used_at, answerer, item_id, points, max_points, scored_key, n)
+$$;
+
+-- One page: the first, or the one after the nth row of the first page.
+create function pg_temp.page(target uuid, nth integer, size integer) returns text[]
+language sql as $$
+  select array_agg(row(p.use_kind, p.use_id, p.used_at, p.answerer, p.item_id, p.points,
+                       p.max_points, p.scored_key)::text order by p.n)
+    from (select 1) one
+    left join public.quiz_question_marks(target) with ordinality
+      as c(use_kind, use_id, used_at, answerer, item_id, points, max_points, scored_key, n)
+      on c.n = nth
+    cross join lateral public.quiz_question_marks(target, c.use_kind, c.use_id, c.answerer,
+                                                  c.item_id, size) with ordinality
+      as p(use_kind, use_id, used_at, answerer, item_id, points, max_points, scored_key, n)
+$$;
+
 create function pg_temp.marks(target uuid) returns integer
-language sql as $$ select count(*)::integer from public.quiz_question_marks(target) $$;
+language sql as $$ select count(*)::integer from pg_temp.all_marks(target, 1000) $$;
 
 create function pg_temp.answers(target uuid) returns integer
 language sql as $$ select count(*)::integer from public.question_answers(target) $$;
@@ -219,6 +265,39 @@ select is(
   7,
   'the same data after the end and the close: four live answers, one moved, two from the assignment'
 );
+
+-- Reading it a page at a time. Seven rows: pages of two are 2, 2, 2 and 1.
+select is(
+  pg_temp.page('00000000-0000-0000-0000-0000006160e0', 0, 2),
+  (pg_temp.paged('00000000-0000-0000-0000-0000006160e0', 1000))[1:2],
+  'the first page of two is the first two rows'
+);
+select is(
+  pg_temp.page('00000000-0000-0000-0000-0000006160e0', 2, 2),
+  (pg_temp.paged('00000000-0000-0000-0000-0000006160e0', 1000))[3:4],
+  'the page after a cursor starts at the row after it'
+);
+select is(
+  pg_temp.page('00000000-0000-0000-0000-0000006160e0', 6, 2),
+  (pg_temp.paged('00000000-0000-0000-0000-0000006160e0', 1000))[7:7],
+  'the last page is short: one row after the sixth'
+);
+select is(
+  pg_temp.paged('00000000-0000-0000-0000-0000006160e0', 2),
+  pg_temp.paged('00000000-0000-0000-0000-0000006160e0', 1000),
+  'read in pages of two, the quiz read is the single read: nothing lost, nothing repeated, same order'
+);
+select is(
+  (select count(distinct r)::integer
+     from unnest(pg_temp.paged('00000000-0000-0000-0000-0000006160e0', 2)) as r),
+  7,
+  'and every row of it is a different row'
+);
+select is(
+  pg_temp.page('00000000-0000-0000-0000-0000006160e0', 0, 1000),
+  pg_temp.page('00000000-0000-0000-0000-0000006160e0', 0, 1000),
+  'the order is stable from one read to the next'
+);
 select is(
   (select count(*)::integer from public.quiz_question_marks('00000000-0000-0000-0000-0000006160e0')
     where use_id = pg_temp.fx('s1')),
@@ -302,9 +381,14 @@ select ok(
   'and null for an answer stored with no reveal'
 );
 select is(
-  pg_get_function_result('public.quiz_question_marks(uuid)'::regprocedure),
+  pg_get_function_result('public.quiz_question_marks(uuid, text, uuid, text, uuid, integer)'::regprocedure),
   'TABLE(use_kind text, use_id uuid, used_at timestamp with time zone, answerer text, item_id uuid, points numeric, max_points numeric, scored_key jsonb)',
   'the quiz read carries no answer content'
+);
+select ok(
+  not exists (select 1 from pg_proc
+               where oid = to_regprocedure('public.quiz_question_marks(uuid)')),
+  'the one-argument quiz read is gone: only the paged one is there'
 );
 
 select is(
@@ -381,18 +465,19 @@ select throws_ok(
 
 reset role;
 select ok(
-  has_function_privilege('authenticated', 'public.quiz_question_marks(uuid)', 'EXECUTE')
+  has_function_privilege('authenticated', 'public.quiz_question_marks(uuid, text, uuid, text, uuid, integer)', 'EXECUTE')
   and has_function_privilege('authenticated', 'public.question_answers(uuid)', 'EXECUTE')
-  and not has_function_privilege('anon', 'public.quiz_question_marks(uuid)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.quiz_question_marks(uuid, text, uuid, text, uuid, integer)', 'EXECUTE')
   and not has_function_privilege('anon', 'public.question_answers(uuid)', 'EXECUTE')
-  and not has_function_privilege('service_role', 'public.quiz_question_marks(uuid)', 'EXECUTE')
+  and not has_function_privilege('service_role', 'public.quiz_question_marks(uuid, text, uuid, text, uuid, integer)',
+    'EXECUTE')
   and not has_function_privilege('service_role', 'public.question_answers(uuid)', 'EXECUTE'),
   'both are granted to authenticated only: not anon, not the service role'
 );
 select ok(
   (select bool_and(prosecdef and proconfig @> array['search_path=""'])
      from pg_proc
-    where oid in ('public.quiz_question_marks(uuid)'::regprocedure,
+    where oid in ('public.quiz_question_marks(uuid, text, uuid, text, uuid, integer)'::regprocedure,
                   'public.question_answers(uuid)'::regprocedure)),
   'both are security definer with an empty search path'
 );
@@ -415,10 +500,22 @@ select is(
   'question_answers stops at 2,000'
 );
 select is(
-  (select count(*)::integer from public.quiz_question_marks('00000000-0000-0000-0000-0000006160e0')
+  (select count(*)::integer from pg_temp.all_marks('00000000-0000-0000-0000-0000006160e0', 1000)
     where item_id = '00000000-0000-0000-0000-0000006160e1'),
   2004,
-  'the quiz read is not capped'
+  'the quiz read is not capped: read a page at a time, it has them all'
+);
+select is(
+  (select count(*)::integer
+     from public.quiz_question_marks('00000000-0000-0000-0000-0000006160e0', page_size => 5000)),
+  1000,
+  'a page is at most 1,000 rows, whatever page_size asks for'
+);
+select is(
+  (select count(*)::integer
+     from public.quiz_question_marks('00000000-0000-0000-0000-0000006160e0', page_size => 0)),
+  1,
+  'and at least one'
 );
 
 reset role;
