@@ -258,12 +258,16 @@ select is(
   0,
   'a question of another quiz answered in the same session is not this quiz''s'
 );
+-- The control reads practice_responses as the owner: authenticated has no grant on it.
+reset role;
 select ok(
   exists (select 1 from public.practice_responses
            where item_id = '00000000-0000-0000-0000-0000006160e1'
              and run_id = '00000000-0000-0000-0000-000000616ab1'),
   'control: the practice answer to q1 is there'
 );
+set local role authenticated;
+select pg_temp.act_as('00000000-0000-0000-0000-000000616a01');
 select is(
   (select count(*)::integer from public.quiz_question_marks('00000000-0000-0000-0000-0000006160e0')
     where item_id = '00000000-0000-0000-0000-0000006160e1'),
