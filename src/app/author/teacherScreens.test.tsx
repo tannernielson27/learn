@@ -155,6 +155,21 @@ vi.mock("@/lib/classes/viewer", () => ({
           displayName: "Ada Lovelace",
         },
 }));
+// #617: a question's results stream in on the server under Suspense, as async server components,
+// which a client render cannot draw; their words are tested in components/authoring/results.
+vi.mock("@/lib/authoring/questionResultsData", () => ({
+  readQuizResults: async () => ({ ok: true, rows: {}, needsALook: [] }),
+  readQuestionResults: async () => ({ kind: "failed" }),
+}));
+vi.mock("@/components/authoring/results/RowResults", () => ({
+  RowResults: () => null,
+  RowResultsPending: () => null,
+  ResultsFailedNotice: () => null,
+}));
+vi.mock("@/components/authoring/results/QuestionResultsPanel", async (original) => ({
+  ...(await original<typeof import("@/components/authoring/results/QuestionResultsPanel")>()),
+  QuestionResultsPanel: () => null,
+}));
 vi.mock("@/lib/authoring/banks", async (original) => ({
   ...(await original<typeof import("@/lib/authoring/banks")>()),
   listBanks: async () => state.banks,

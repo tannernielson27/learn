@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import {
   archiveSelectedAction,
   restoreCaseStudyAction,
@@ -24,6 +25,12 @@ import { NEW_CASE_STUDY_ID, QuizSidePanel } from "@/components/authoring/QuizSid
 import { TextLink } from "@/components/ui/TextLink";
 import { PracticeSection } from "@/components/practice/PracticeSection";
 import { QuizMoveForm } from "@/components/authoring/QuizMoveForm";
+import { NeedsALookLink } from "@/components/authoring/results/NeedsALookLink";
+import {
+  ResultsFailedNotice,
+  RowResults,
+  RowResultsPending,
+} from "@/components/authoring/results/RowResults";
 import { Pager } from "@/components/authoring/Pager";
 import { TagFilterBar } from "@/components/authoring/TagFilterBar";
 import { startLiveSession } from "@/app/live/actions";
@@ -43,6 +50,7 @@ import {
 } from "@/lib/authoring/bankSearch";
 import { listCaseStudies, listItems, listTaggedRows } from "@/lib/authoring/banks";
 import { listFolders } from "@/lib/authoring/folderData";
+import { readQuizResults } from "@/lib/authoring/questionResultsData";
 import { itemCountLabel } from "@/lib/authoring/format";
 import {
   countLabel,
@@ -57,7 +65,13 @@ import { newQuizName, staysBehind } from "@/lib/authoring/quizMove";
 import { readMoveContext } from "@/lib/authoring/quizMoveData";
 import { isUuid } from "@/lib/authoring/ids";
 import { requireAuthor } from "@/lib/authoring/session";
-import { bankViewHref, isFiltering, parseTagFilter, tagFacets } from "@/lib/authoring/tagFilter";
+import {
+  bankViewHref,
+  isFiltering,
+  parseTagFilter,
+  tagFacets,
+  toggleLook,
+} from "@/lib/authoring/tagFilter";
 import { LIVE_CLASS_REFUSAL } from "@/lib/live/liveStart";
 import { stopSharingWarning } from "@/lib/practice/shares";
 import { listClasses } from "@/lib/supabase/classes";
@@ -96,7 +110,7 @@ export default async function BankPage({
   const askedView = parseFolderView(query.folder);
   const search = parseItemSearch(query);
   const filter: BankFilter = {
-    ...parseTagFilter(query.tag, query.step, query.warnings),
+    ...parseTagFilter(query.tag, query.step, query.warnings, query.look),
     ...search,
   };
   const page = parsePage(query.page);
@@ -131,6 +145,14 @@ export default async function BankPage({
     listClasses(supabase),
     readMoveContext(supabase, bankId),
   ]);
+  // #617: how each question did, in one read for the whole quiz (its questions beside its marks,
+  // which #616 pages itself), never one per question. A quiz this author cannot see reads as one
+  // nobody has answered. Not awaited here: the page is dynamic (it signs the teacher in from
+  // cookies), and the marks run to many pages on a well-used quiz, so the list and everything else
+  // paint first and each row's Answers, Average and flags stream in under its own Suspense
+  // boundary. Only Needs a look waits for it, because which questions to list depends on it. It
+  // never rejects: a failed read is a line on the page, not its error screen.
+  const resultsRead = readQuizResults(supabase, bankId);
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   foldersRead.catch(() => undefined);
   besideFolders.catch(() => undefined);
@@ -147,7 +169,18 @@ export default async function BankPage({
   const [[libraryTrail, shares, classes, moveContext], itemPage, caseStudies, taggedRows] =
     await Promise.all([
       besideFolders,
-      listItems(supabase, bank.id, view, filter, page),
+      filter.look
+        ? resultsRead.then((results) =>
+            listItems(
+              supabase,
+              bank.id,
+              view,
+              filter,
+              page,
+              new Set(results.ok ? results.needsALook : []),
+            ),
+          )
+        : listItems(supabase, bank.id, view, filter, page),
       // Case studies carry no item tags or type, so a tag or type filter lists none of them.
       tagFiltered || search.type
         ? Promise.resolve([])
@@ -233,6 +266,13 @@ export default async function BankPage({
               Change order
             </TextLink>
           )}
+          {/* #617: the questions whose results raise a flag; kept in the address as look=1. */}
+          {archived ? null : (
+            <NeedsALookLink
+              href={bankViewHref(bank.id, view, toggleLook(filter))}
+              selected={filter.look === true}
+            />
+          )}
           <ArchiveViewSwitch bankId={bank.id} view={view} filter={filter} />
         </>
       }
@@ -251,6 +291,9 @@ export default async function BankPage({
               {searchSummary(itemPage.total, search)}
             </p>
           ) : null}
+          <Suspense fallback={null}>
+            <ResultsFailedNotice read={resultsRead} />
+          </Suspense>
         </>
       }
       questions={
@@ -261,6 +304,11 @@ export default async function BankPage({
             archiveFormId={archiveFormId}
             restoreAction={archived ? (id) => restoreItemAction.bind(null, id) : undefined}
             empty={bankItemsEmpty(emptyView, emptySteps)}
+            resultsFor={(itemId) => (
+              <Suspense fallback={<RowResultsPending />}>
+                <RowResults read={resultsRead} itemId={itemId} />
+              </Suspense>
+            )}
           />
           <Pager
             page={page}

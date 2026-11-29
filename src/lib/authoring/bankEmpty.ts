@@ -1,7 +1,7 @@
 import type { EmptyStateAction, EmptyStateContent } from "@/lib/emptyState";
 import { isSearching, NO_BANK_FILTER, NO_SEARCH, type BankFilter } from "./bankSearch";
 import type { FolderView } from "./folders";
-import { bankViewHref, isFiltering, withoutTags } from "./tagFilter";
+import { bankViewHref, isFiltering, isTagFiltering, withoutTags } from "./tagFilter";
 
 /**
  * What an empty list on the quiz page says. `noResults` when a search or a filter hid everything
@@ -77,9 +77,12 @@ export function bankItemsEmpty(empty: BankEmptyView, steps: EmptyQuizSteps = {})
   if (page > 1) return { heading: "No questions on this page" };
   if (isFiltering(filter)) {
     return {
-      heading: filter.warnings
-        ? "No questions here match every filter"
-        : "No questions here carry every tag",
+      heading:
+        filter.look && !isTagFiltering(filter)
+          ? "No questions here need a look"
+          : filter.warnings || filter.look
+            ? "No questions here match every filter"
+            : "No questions here carry every tag",
       action: { href: bankViewHref(bankId, view, withoutTags(filter)), label: "Clear filters" },
       noResults: true,
     };

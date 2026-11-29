@@ -13,6 +13,7 @@ const FOLDER = "00000000-0000-4000-8000-0000000000f1";
 let rt = roundTrips();
 let bankRow: { id: string; name: string } | null;
 let folders: { id: string; parentId: string | null; name: string }[];
+const listed: unknown[][] = [];
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -50,8 +51,19 @@ vi.mock("@/lib/supabase/classes", () => ({ listClasses: () => rt.trip("classes",
 vi.mock("@/lib/authoring/quizMoveData", () => ({
   readMoveContext: () => rt.trip("moveContext", null),
 }));
+vi.mock("@/lib/authoring/questionResultsData", () => ({
+  readQuizResults: () =>
+    rt.trip("results", {
+      ok: true,
+      rows: {},
+      needsALook: ["00000000-0000-4000-8000-0000000000a1"],
+    }),
+}));
 vi.mock("@/lib/authoring/banks", () => ({
-  listItems: () => rt.trip("items", { items: [], total: 0, pageCount: 1 }),
+  listItems: (...args: unknown[]) => {
+    listed.push(args);
+    return rt.trip("items", { items: [], total: 0, pageCount: 1 });
+  },
   listCaseStudies: () => rt.trip("caseStudies", []),
   listTaggedRows: () => rt.trip("taggedRows", []),
 }));
@@ -94,6 +106,7 @@ beforeEach(() => {
   rt = roundTrips();
   bankRow = { id: BANK, name: "Cardiac week" };
   folders = [];
+  listed.length = 0;
 });
 
 describe("the quiz page's round trips (perf-audit #13)", () => {
@@ -108,13 +121,31 @@ describe("the quiz page's round trips (perf-audit #13)", () => {
       "shares",
       "classes",
       "moveContext",
+      "results",
     ]) {
       expect(rt.waveOf(read)).toBe(2);
     }
     for (const read of ["items", "caseStudies", "taggedRows"]) expect(rt.waveOf(read)).toBe(3);
     expect(result.waves).toBe(3);
-    // Each read once.
-    expect(rt.log).toHaveLength(10);
+    // Each read once: #617's results are one read for the whole quiz, not one per question.
+    expect(rt.log).toHaveLength(11);
+    expect(rt.log.filter((trip) => trip.name === "results")).toHaveLength(1);
+  });
+
+  it("does not wait on the results to draw the list: they stream in (#617)", async () => {
+    const result = await render();
+    expect(result.ok).toBe(true);
+    // The list is read without the results, which the rows await under their own boundary.
+    expect(listed[0]?.[5]).toBeUndefined();
+  });
+
+  it("lists only the questions that need a look under Needs a look, from the same one read", async () => {
+    const result = await render({ look: "1" });
+    expect(result.ok).toBe(true);
+    expect(rt.log.filter((trip) => trip.name === "results")).toHaveLength(1);
+    const flagged = listed[0]?.[5] as Set<string>;
+    expect([...flagged]).toEqual(["00000000-0000-4000-8000-0000000000a1"]);
+    expect((listed[0]?.[3] as { look?: true }).look).toBe(true);
   });
 
   it("is still a 404 for a quiz this author cannot see, whatever the other reads say", async () => {

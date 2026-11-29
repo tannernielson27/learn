@@ -87,6 +87,20 @@ describe("ActiveFilters (#563)", () => {
     );
   });
 
+  it("draws Needs a look as a chip that takes it off, and counts it as a filter (#617)", () => {
+    const region = draw({ look: true, tags: ["sepsis"] }, 3)!;
+    const chip = within(region).getByRole("link", { name: "Remove filter Needs a look" });
+    expect(chip).toHaveAttribute("href", `${base}?folder=${FOLDER}&tag=sepsis`);
+    expect(activeFilterCount({ ...NO_BANK_FILTER, look: true })).toBe(1);
+    // The tag counts know nothing of results, so they do not claim to speak for Needs a look.
+    expect(region).not.toHaveTextContent("all of");
+  });
+
+  it("says nothing about tags for Needs a look alone", () => {
+    const region = draw({ look: true })!;
+    expect(region).not.toHaveTextContent("all of");
+  });
+
   it("says nothing about tags for a type or status alone", () => {
     const region = draw({ type: "bowtie" })!;
     expect(region).not.toHaveTextContent("all of");

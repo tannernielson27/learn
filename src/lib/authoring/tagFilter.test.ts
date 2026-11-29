@@ -3,6 +3,7 @@ import { TAG_LIMITS } from "@/lib/ngn/tags";
 import {
   bankViewHref,
   isFiltering,
+  isTagFiltering,
   NO_FILTER,
   parseTagFilter,
   tagFacets,
@@ -10,6 +11,7 @@ import {
   toggleStep,
   toggleTag,
   toggleWarnings,
+  toggleLook,
   withoutTags,
   type TaggedRow,
 } from "./tagFilter";
@@ -51,6 +53,34 @@ describe("isFiltering", () => {
     expect(isFiltering(NO_FILTER)).toBe(false);
     expect(isFiltering({ tags: ["sepsis"], step: null })).toBe(true);
     expect(isFiltering({ tags: [], step: 2 })).toBe(true);
+  });
+});
+
+describe("Needs a look (#617)", () => {
+  it("is read from look=1 and nothing else", () => {
+    expect(parseTagFilter(undefined, undefined, undefined, "1").look).toBe(true);
+    expect(parseTagFilter(undefined, undefined, undefined, "yes")).toEqual(NO_FILTER);
+    expect(parseTagFilter(undefined, undefined, undefined, ["1", "0"]).look).toBe(true);
+  });
+
+  it("filters, but is not a tag the counts can speak for", () => {
+    const look = { ...NO_FILTER, look: true as const };
+    expect(isFiltering(look)).toBe(true);
+    expect(isTagFiltering(look)).toBe(false);
+    expect(isTagFiltering({ ...look, step: 2 })).toBe(true);
+  });
+
+  it("turns on and off, keeps the rest, and is cleared with the tags", () => {
+    const on = toggleLook({ ...NO_FILTER, query: "lactate" });
+    expect(on).toEqual({ ...NO_FILTER, query: "lactate", look: true });
+    expect(toggleLook(on).look).toBeUndefined();
+    expect(withoutTags(on).look).toBeUndefined();
+  });
+
+  it("is kept in the address as look=1, beside the rest", () => {
+    expect(
+      bankViewHref(BANK, { kind: "all" }, { tags: [], step: null, warnings: true, look: true }, 2),
+    ).toBe(`/author/banks/${BANK}?warnings=1&look=1&page=2`);
   });
 });
 

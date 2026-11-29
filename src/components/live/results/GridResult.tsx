@@ -60,7 +60,9 @@ function TileList({ row, total, revealed }: { row: GridRow; total: number; revea
             key={cell.id}
             data-testid="result-cell"
             className={`relative max-w-full overflow-hidden rounded-sm border px-3 py-2 ${
-              marked ? "border-2 border-correct" : "border-line"
+              marked
+                ? "border-2 border-correct group-data-[ink=neutral]/results:border-ink-1"
+                : "border-line"
             }`}
           >
             <HeatLayer share={shareOf(cell.count, total)} />

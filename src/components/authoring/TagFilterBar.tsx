@@ -4,7 +4,7 @@ import type { ItemSearch } from "@/lib/authoring/bankSearch";
 import type { FolderView } from "@/lib/authoring/folders";
 import {
   bankViewHref,
-  isFiltering,
+  isTagFiltering,
   toggleStep,
   toggleTag,
   toggleWarnings,
@@ -81,7 +81,8 @@ export const HAS_WARNINGS = "Has warnings";
  * are outside it, in `ActiveFilters`, so they show while the panel is closed.
  */
 export function TagFilterBar({ bankId, view, filter, facets }: TagFilterBarProps) {
-  const filtering = isFiltering(filter);
+  // Needs a look is not a chip here (#617): it has its own link beside the list.
+  const filtering = isTagFiltering(filter);
   const empty =
     facets.steps.length + facets.clientNeeds.length + facets.topics.length === 0 &&
     facets.withWarnings === 0 &&

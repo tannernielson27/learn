@@ -54,6 +54,16 @@ describe("bankItemsEmpty (#266)", () => {
     );
   });
 
+  it("Needs a look with nothing to list says so, and offers to clear the filters (#617)", () => {
+    const empty = bankItemsEmpty(view({ filter: withFilter({ look: true }) }));
+    expect(empty.heading).toBe("No questions here need a look");
+    expect(empty.action).toEqual({ href: `/author/banks/${BANK}`, label: "Clear filters" });
+    expect(empty.noResults).toBe(true);
+    expect(
+      bankItemsEmpty(view({ filter: withFilter({ look: true, tags: ["Cardiac"] }) })).heading,
+    ).toBe("No questions here match every filter");
+  });
+
   it("the Archived view says what it holds", () => {
     const empty = bankItemsEmpty(view({ filter: withFilter({ status: "archived" }) }));
     expect(empty.heading).toBe("No archived questions here");

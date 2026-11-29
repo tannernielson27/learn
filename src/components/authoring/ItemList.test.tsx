@@ -33,6 +33,18 @@ const base = items[0]!;
 const seg = (text: string, match = false) => ({ text, match });
 
 describe("ItemList", () => {
+  it("puts each question's results on its own row, inside the link to it (#617)", () => {
+    render(<ItemList items={items} resultsFor={(id) => <span>results of {id}</span>} />);
+    const first = screen.getByRole("link", { name: /Which findings need follow-up\?/ });
+    expect(within(first).getByText("results of i1")).toBeInTheDocument();
+    expect(screen.getByText("results of i2")).toBeInTheDocument();
+  });
+
+  it("carries no results without the slot", () => {
+    render(<ItemList items={items} />);
+    expect(screen.queryByText(/results of/)).toBeNull();
+  });
+
   it("links each item to its editor by stem, with type, status and last edit", () => {
     render(<ItemList items={items} />);
     const first = screen.getByRole("link", { name: /Which findings need follow-up\?/ });

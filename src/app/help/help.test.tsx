@@ -146,6 +146,7 @@ describe("/help/instructor", () => {
       "pacing",
       "live-results",
       "timer",
+      "question-results",
       "practice-answers",
     ]);
     expect(new Set(topics).size).toBe(topics.length);
@@ -153,6 +154,30 @@ describe("/help/instructor", () => {
       const topic = container.querySelector(`#${id}`) as HTMLElement;
       expect(within(topic).getByRole("heading", { level: 3 })).toBeInTheDocument();
     }
+  });
+
+  // #617: how each question did, and what the figures are called elsewhere, said once here only.
+  it("says what each question's results mean, and names the figures once", () => {
+    const { container } = render(<InstructorGuide />);
+    const topic = container.querySelector("#question-results") as HTMLElement;
+    expect(within(topic).getByRole("heading", { level: 3 })).toHaveTextContent(
+      "How each question did",
+    );
+    for (const words of [
+      "Needs a look",
+      "Average",
+      "Separation",
+      "Most students got this right",
+      "Few students got this right",
+      "Did not separate stronger from weaker students",
+      "A wrong answer was chosen more than the right one",
+      "20 answers",
+    ]) {
+      expect(topic).toHaveTextContent(words);
+    }
+    const text = container.textContent ?? "";
+    expect(text.match(/point-biserial/gi)).toHaveLength(1);
+    expect(text.match(/discrimination/gi)).toHaveLength(1);
   });
 
   // #349: what AI import does, and what it will not do, in a teacher's words.

@@ -41,7 +41,8 @@ export function Bar({ share, correct }: { share: number; correct: boolean }) {
       <div
         data-share={share.toFixed(2)}
         className={`h-full w-full origin-left transition-transform duration-base ease-out-expo motion-reduce:transition-none ${
-          correct ? "bg-correct" : "bg-ink-2"
+          // Under a neutral view (DistributionView `ink`), the key's bar takes the same ink.
+          correct ? "bg-correct group-data-[ink=neutral]/results:bg-ink-2" : "bg-ink-2"
         }`}
         style={{ transform: `scaleX(${share})` }}
       />

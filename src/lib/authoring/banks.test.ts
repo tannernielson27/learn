@@ -291,6 +291,52 @@ describe("listItems", () => {
     expect(page.total).toBe(1);
   });
 
+  it("lists only the questions that need a look under Needs a look (#617)", async () => {
+    const clean = itemSchema.parse(FIXTURES.multiple_choice.canonical);
+    const fake = fakeClient(
+      { data: [row({ id: "flagged" }), row({ id: "fine" })], error: null },
+      {
+        data: [
+          { ...toItemRow(clean), id: "flagged" },
+          { ...toItemRow(clean), id: "fine" },
+        ],
+      },
+    );
+    const page = await listItems(
+      fake.client,
+      BANK,
+      { kind: "all" },
+      { ...NO_BANK_FILTER, look: true },
+      1,
+      new Set(["flagged"]),
+    );
+    expect(fake.rpc).toHaveBeenCalledWith(
+      "list_bank_items",
+      expect.objectContaining({ page_size: WARNING_SCAN_LIMIT, page_offset: 0 }),
+    );
+    expect(page.items.map((listed) => listed.id)).toEqual(["flagged"]);
+    expect(page.total).toBe(1);
+  });
+
+  it("lists nothing under Needs a look when no question was said to need one", async () => {
+    const clean = itemSchema.parse(FIXTURES.multiple_choice.canonical);
+    const fake = fakeClient(
+      { data: [row({ id: "fine" })], error: null },
+      { data: [{ ...toItemRow(clean), id: "fine" }] },
+    );
+    const page = await listItems(
+      fake.client,
+      BANK,
+      { kind: "all" },
+      {
+        ...NO_BANK_FILTER,
+        look: true,
+      },
+    );
+    expect(page.items).toEqual([]);
+    expect(page.total).toBe(0);
+  });
+
   it("reads an empty page as no items and no total", async () => {
     const fake = fakeClient({ data: [], error: null });
     const page = await listItems(fake.client, BANK, { kind: "all" }, NO_BANK_FILTER, 4);
