@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { useItemEditorHost, useReportDirty } from "./ItemEditorHost";
 import type { ItemEditorLoaderProps } from "./ItemEditorLoader";
 import { ItemEditorWithHistory } from "./ItemEditorWithHistory";
+import { openHistory } from "./testing/history";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
@@ -57,7 +58,7 @@ const entries = historyEntries(row, [
 ]);
 
 async function restoreVersionOne(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "History" }));
+  await openHistory(user);
   await user.click(screen.getByRole("button", { name: /^Version 1\b/ }));
   await user.click(screen.getByRole("button", { name: "Restore as draft" }));
 }
@@ -84,7 +85,7 @@ describe("ItemEditorWithHistory", () => {
   it("says so when the restored version matches the saved draft", async () => {
     const user = userEvent.setup({ delay: null });
     render(<ItemEditorWithHistory editor={editor} entries={entries} truncated={false} />);
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openHistory(user);
     await user.click(screen.getByRole("button", { name: /^Version 2\b/ }));
     await user.click(screen.getByRole("button", { name: "Restore as draft" }));
     expect(screen.getByRole("status")).toHaveTextContent("Version 2 matches the saved draft.");
@@ -95,7 +96,7 @@ describe("ItemEditorWithHistory", () => {
     try {
       const user = userEvent.setup({ delay: null });
       render(<ItemEditorWithHistory editor={editor} entries={entries} truncated={false} />);
-      await user.click(screen.getByRole("button", { name: "History" }));
+      await openHistory(user);
       await user.click(screen.getByRole("button", { name: /^Version 1 / }));
       await user.click(screen.getByRole("button", { name: "Restore as draft" }));
       expect(screen.getByText("Editing with opt_b")).toBeInTheDocument();
