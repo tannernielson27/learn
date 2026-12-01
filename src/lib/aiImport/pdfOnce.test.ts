@@ -4,18 +4,18 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MessagesClient } from "./claude";
+import type { MessagesClient } from "@/lib/ai/claude";
 import { extractRequest } from "./extract";
 import { extractUnit, type ExtractUnitDeps } from "./extractUnit";
 import { extractPdfPages } from "./files/pdf";
 import { prepareFile, type PreparedFile } from "./files/prepare";
-import type { UsageRpc } from "./ledger";
+import type { UsageRpc } from "@/lib/ai/ledger";
 import { mergeSegments } from "./merge";
 import { readSegment } from "./segment";
 import { segmentChunk, type SegmentChunkDeps } from "./segmentChunk";
 import { splitPages } from "./segmentSplit";
 import { COURSE_ACTIVITY, activityExtraction, activitySegment } from "./testing/extractRecordings";
-import { reply } from "./testing/messages";
+import { reply } from "@/lib/ai/testing/messages";
 
 /**
  * A3 (load once) and A8 (encode once), on a fixture PDF: how many times one request loads the
