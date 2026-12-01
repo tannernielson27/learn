@@ -1,7 +1,7 @@
 "use client";
 
 import { MoreHorizontal } from "lucide-react";
-import { useId, useState, useTransition } from "react";
+import { memo, useCallback, useId, useMemo, useState, useTransition } from "react";
 import {
   archiveSessionsAction,
   renameSessionAction,
@@ -15,7 +15,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Notice } from "@/components/ui/Notice";
 import { Popover } from "@/components/ui/Popover";
 import type { SessionSummary } from "@/lib/supabase/sessionReport";
-import { SESSION_TITLE_MAX, type HousekeepingResult } from "@/lib/supabase/sessionHousekeeping";
+import { SESSION_TITLE_MAX } from "@/lib/supabase/sessionHousekeeping";
 import { groupId, SessionRowLink } from "./SessionList";
 
 export interface ManagedSessionGroup {
@@ -54,41 +54,47 @@ export function ManagedSessionList({ groups, viewerId, archivedView }: ManagedSe
   const [done, setDone] = useState<Done | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const all = groups.flatMap((group) => group.sessions);
-  const mine = (session: SessionSummary) => session.hostId === viewerId;
-  const archivable = (session: SessionSummary) => mine(session) && session.status === "ended";
-  const selectable = all.filter(archivable);
+  // Derived once per list, not per toggle: a toggle only changes `selected` (perf L5).
+  const selectable = useMemo(
+    () => groups.flatMap((group) => group.sessions).filter((s) => archivable(s, viewerId)),
+    [groups, viewerId],
+  );
 
-  const run = (task: () => Promise<HousekeepingResult>, after: (count: number) => void) => {
+  // Every handler a row gets is stable, so a toggle re-renders only the row it changed. The state
+  // setters and `startTransition` are stable, so these need no dependencies but `archivedView`.
+  /** Archive in the main list, restore in the Archived view; Undo does the other. */
+  const changeArchive = useCallback((ids: string[], archive: boolean, offerUndo = true) => {
     setError(null);
     startTransition(async () => {
-      const result = await task();
-      if (result.ok) after(result.count);
-      else setError(result.error);
+      const result = await (archive ? archiveSessionsAction(ids) : restoreSessionsAction(ids));
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      const n = result.count;
+      setSelected(new Set());
+      setSelecting(false);
+      setDone({
+        message: `${archive ? "Archived" : "Restored"} ${count(n)}.`,
+        undo: offerUndo && n > 0 ? { ids, archive: !archive } : null,
+      });
     });
-  };
+  }, []);
 
-  /** Archive in the main list, restore in the Archived view; Undo does the other. */
-  const changeArchive = (ids: string[], archive: boolean, offerUndo = true) =>
-    run(
-      () => (archive ? archiveSessionsAction(ids) : restoreSessionsAction(ids)),
-      (n) => {
-        setSelected(new Set());
-        setSelecting(false);
-        setDone({
-          message: `${archive ? "Archived" : "Restored"} ${count(n)}.`,
-          undo: offerUndo && n > 0 ? { ids, archive: !archive } : null,
-        });
-      },
-    );
-
-  const toggle = (id: string) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const toggle = useCallback(
+    (id: string) =>
+      setSelected((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
+  const archiveOne = useCallback(
+    (id: string) => changeArchive([id], !archivedView),
+    [changeArchive, archivedView],
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -167,35 +173,17 @@ export function ManagedSessionList({ groups, viewerId, archivedView }: ManagedSe
               className="flex flex-col divide-y divide-line border-y border-line"
             >
               {group.sessions.map((session) => (
-                <li key={session.id} className="flex items-center gap-1">
-                  {selecting ? (
-                    archivable(session) ? (
-                      <label className="tap-target flex shrink-0 items-center justify-center px-2">
-                        <span className="sr-only">Select {session.title}</span>
-                        <input
-                          type="checkbox"
-                          className="size-5 accent-accent"
-                          checked={selected.has(session.id)}
-                          onChange={() => toggle(session.id)}
-                        />
-                      </label>
-                    ) : (
-                      // Keeps the titles lined up beside rows that can be selected.
-                      <span aria-hidden="true" className="w-11 shrink-0" />
-                    )
-                  ) : null}
-                  <SessionRowLink session={session} className="flex-1" />
-                  {!selecting && mine(session) ? (
-                    <RowMenu
-                      sessionId={session.id}
-                      title={session.title}
-                      canArchive={archivable(session)}
-                      archivedView={archivedView}
-                      onRename={() => setRenaming(session)}
-                      onArchive={() => changeArchive([session.id], !archivedView)}
-                    />
-                  ) : null}
-                </li>
+                <SessionRow
+                  key={session.id}
+                  session={session}
+                  viewerId={viewerId}
+                  archivedView={archivedView}
+                  selecting={selecting}
+                  selected={selected.has(session.id)}
+                  onToggle={toggle}
+                  onRename={setRenaming}
+                  onArchive={archiveOne}
+                />
               ))}
             </ul>
           </section>
@@ -213,6 +201,66 @@ export function ManagedSessionList({ groups, viewerId, archivedView }: ManagedSe
     </div>
   );
 }
+
+const archivable = (session: SessionSummary, viewerId: string) =>
+  session.hostId === viewerId && session.status === "ended";
+
+/**
+ * One row of the list, memoized on its own `selected` flag (perf L5): with up to 500 rows, each
+ * with a Popover, a checkbox toggle used to re-render all of them.
+ */
+const SessionRow = memo(function SessionRow({
+  session,
+  viewerId,
+  archivedView,
+  selecting,
+  selected,
+  onToggle,
+  onRename,
+  onArchive,
+}: {
+  session: SessionSummary;
+  viewerId: string;
+  archivedView: boolean;
+  selecting: boolean;
+  selected: boolean;
+  onToggle: (id: string) => void;
+  onRename: (session: SessionSummary) => void;
+  onArchive: (id: string) => void;
+}) {
+  const canArchive = archivable(session, viewerId);
+  return (
+    <li className="flex items-center gap-1">
+      {selecting ? (
+        canArchive ? (
+          <label className="tap-target flex shrink-0 items-center justify-center px-2">
+            <span className="sr-only">Select {session.title}</span>
+            <input
+              type="checkbox"
+              className="size-5 accent-accent"
+              checked={selected}
+              onChange={() => onToggle(session.id)}
+            />
+          </label>
+        ) : (
+          // Keeps the titles lined up beside rows that can be selected.
+          <span aria-hidden="true" className="w-11 shrink-0" />
+        )
+      ) : null}
+      <SessionRowLink session={session} className="flex-1" />
+      {!selecting && session.hostId === viewerId ? (
+        <RowMenu
+          sessionId={session.id}
+          title={session.title}
+          canArchive={canArchive}
+          archivedView={archivedView}
+          onRename={() => onRename(session)}
+          onArchive={() => onArchive(session.id)}
+        />
+      ) : null}
+    </li>
+  );
+});
 
 /**
  * A row's own actions behind a "More actions" button (#563): the shared `Popover`, as the editor's
