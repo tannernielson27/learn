@@ -38,7 +38,10 @@ const supabase = {
 vi.mock("@/lib/authoring/session", () => ({
   requireAuthor: () => rt.trip("auth", { supabase, orgId: "org", userId: "u", email: "" }),
 }));
-vi.mock("@/lib/aiImport/config", () => ({ aiImportEnabled: () => true }));
+vi.mock("@/lib/ai/config", async (original) => ({
+  ...(await original<typeof import("@/lib/ai/config")>()),
+  aiImportEnabled: () => true,
+}));
 vi.mock("@/lib/aiImport/upload/access", () => ({
   workspaceEnabled: () => rt.trip("switch", () => enabled),
 }));
