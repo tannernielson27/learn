@@ -301,7 +301,7 @@ describe("unitState", () => {
 
 describe("POST /api/ai-import/extract with the real extractUnit (A5)", () => {
   /** The route's reads and extractUnit's on one set of deps, each read counted. */
-  function counted(unitReads: UnitReads) {
+  function counted(unitReads: UnitReads, claims = createMemoryRateLimitStore()) {
     const calls = { loadSegments: 0, filePlace: 0, stagedPlaces: 0 };
     const counting: UnitReads = {
       loadSegments: (ref) => (calls.loadSegments++, unitReads.loadSegments(ref)),
@@ -325,7 +325,7 @@ describe("POST /api/ai-import/extract with the real extractUnit (A5)", () => {
       insertEntries,
       ...counting,
     };
-    const { deps } = setup({ unitReads: counting });
+    const { deps } = setup({ unitReads: counting, claims });
     deps.extract = (_service, request) => extractUnit(unitDeps, request);
     deps.unitDeps = () => counting;
     return { deps, calls, insertEntries };
@@ -351,15 +351,27 @@ describe("POST /api/ai-import/extract with the real extractUnit (A5)", () => {
 
   it("still sees an entry staged by another request between the check and the claim", async () => {
     const base = reads([question(0), question(1), question(2)]);
-    let read = 0;
-    const { deps, insertEntries } = counted({
-      ...base,
-      // Empty for the route's check; staged whole by the time extractUnit reads it again.
-      stagedPlaces: async () =>
-        read++ === 0
-          ? { count: 0, positions: new Set<number>() }
-          : { count: 3, positions: new Set([0, 1, 2]) },
+    // Another request stages the whole unit the moment this one's claim lands, so only a read
+    // made after the claim can see it.
+    const store = createMemoryRateLimitStore();
+    let claimed = false;
+    const claims: typeof store = Object.assign(Object.create(store), {
+      hit: async (...args: Parameters<typeof store.hit>) => {
+        const result = await store.hit(...args);
+        claimed = true;
+        return result;
+      },
     });
+    const { deps, insertEntries } = counted(
+      {
+        ...base,
+        stagedPlaces: async () =>
+          claimed
+            ? { count: 3, positions: new Set([0, 1, 2]) }
+            : { count: 0, positions: new Set<number>() },
+      },
+      claims,
+    );
     const response = await extractUnitResponse(post(BODY), deps);
     expect(await response.json()).toEqual({
       ok: true,
