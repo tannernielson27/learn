@@ -1,11 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { TextLink } from "@/components/ui/TextLink";
 import {
-  editHref,
   filterCounts,
   groupByFile,
   importedSentence,
@@ -86,6 +85,21 @@ const droppedNow = (
 const FAILED: AiImportFailure = { ok: false, code: "unavailable", message: UNEXPECTED };
 
 /**
+ * An entry as the screen shows it: the server's, or that one moved on by an override. The same
+ * entry and override give the same object, so a card whose entry did not change is not drawn
+ * again (each card mounts a whole player).
+ */
+const shownAs = new WeakMap<ReviewListEntry, { override: Override; entry: ReviewListEntry }>();
+function withOverride(entry: ReviewListEntry, override: Override | undefined): ReviewListEntry {
+  if (!override || override.version <= entry.version) return entry;
+  const known = shownAs.get(entry);
+  if (known?.override === override) return known.entry;
+  const shown = { ...entry, version: override.version, status: override.status ?? entry.status };
+  shownAs.set(entry, { override, entry: shown });
+  return shown;
+}
+
+/**
  * Review an AI import batch (#346): every staged question under its file in source order,
  * filtered by status, each drawn by the real players with its key, its reasons and its source.
  * The teacher drops or restores a question, or has one read again as another type. Each change
@@ -115,11 +129,7 @@ export function AiImportReview({
   const goneRef = useRef<HTMLParagraphElement>(null);
   // A drop or restore shows at once; a newer version from the server (a refresh) wins.
   const [overrides, setOverrides] = useState<Record<string, Override>>({});
-  const entries = served.map((entry) => {
-    const override = overrides[entry.id];
-    if (!override || override.version <= entry.version) return entry;
-    return { ...entry, version: override.version, status: override.status ?? entry.status };
-  });
+  const entries = served.map((entry) => withOverride(entry, overrides[entry.id]));
 
   useEffect(() => {
     if (gone) goneRef.current?.focus();
@@ -139,7 +149,10 @@ export function AiImportReview({
       ? `Case study: ${entry.group?.title ?? "Untitled"}`
       : `Question ${numbers.get(entry.id) ?? ""}`.trim();
 
-  const say = (text: string) => setGone((now) => ({ text, times: (now?.times ?? 0) + 1 }));
+  const say = useCallback(
+    (text: string) => setGone((now) => ({ text, times: (now?.times ?? 0) + 1 })),
+    [],
+  );
 
   const chooseFilter = (next: ReviewFilter) => {
     setFilter(next);
@@ -148,9 +161,15 @@ export function AiImportReview({
     window.history.replaceState(null, "", reviewHref(base, next));
   };
 
-  const change =
-    (act: (input: EntryRef) => EntryChange, done: (heading: string) => string) =>
-    async (entry: ReviewListEntry): EntryChange => {
+  // Each card is told its own heading, and these keep their identity while only the entries
+  // change, so a drop or a restore redraws that card alone.
+  const { drop, restore, split: splitAction } = actions;
+  const change = useCallback(
+    async (
+      act: (input: EntryRef) => EntryChange,
+      entry: ReviewListEntry,
+      done: string,
+    ): EntryChange => {
       // #593: a rejected request is an answer too, so the card can say it and be used again.
       const result = await act({ batchId, entryId: entry.id, version: entry.version }).catch(
         () => FAILED,
@@ -161,45 +180,62 @@ export function AiImportReview({
         ...movedOn(result.changed),
         [entry.id]: { version: result.version, status: result.status },
       }));
-      if (!matchesFilter({ ...entry, status: result.status }, filter)) {
-        say(done(headingOf(entry)));
-      }
+      if (!matchesFilter({ ...entry, status: result.status }, filter)) say(done);
       // The duplicate flags may have changed on other cards (#593); read them again.
       router.refresh();
       return result;
-    };
+    },
+    [batchId, filter, router, say],
+  );
+  const onDrop = useCallback(
+    (entry: ReviewListEntry, heading: string) =>
+      change(drop, entry, `Dropped. ${heading} will not be imported.`),
+    [change, drop],
+  );
+  const onRestore = useCallback(
+    (entry: ReviewListEntry, heading: string) =>
+      change(restore, entry, `Restored. ${heading} is back in the import.`),
+    [change, restore],
+  );
 
-  const retype = async (
-    entry: ReviewListEntry,
-    type: ItemType,
-  ): Promise<{ ok: true } | AiImportFailure> => {
-    const result = await postJson<{ ok: true; version: number; status: ReviewStatus }>(
-      "/api/ai-import/retype",
-      { batchId, entryId: entry.id, version: entry.version, type },
-    ).catch(() => FAILED);
-    if (!result.ok) return result;
-    if (!matchesFilter({ ...entry, status: result.status }, filter)) {
-      say(`${headingOf(entry)} was read again as ${ITEM_TYPE_LABELS[type]}.`);
-    }
-    router.refresh();
-    return { ok: true };
-  };
-
-  const split = async (entry: ReviewListEntry): Promise<{ ok: true } | AiImportFailure> => {
-    if (!actions.split) return FAILED;
-    const result = await actions.split({ batchId, entryId: entry.id, version: entry.version });
-    if (!result.ok && result.code === "split_partial") {
-      // The case study is split, but some of its questions are still under Dropped: the card is
-      // gone either way, so the line under the filters says what to do.
-      say(result.message);
+  const retype = useCallback(
+    async (
+      entry: ReviewListEntry,
+      heading: string,
+      type: ItemType,
+    ): Promise<{ ok: true } | AiImportFailure> => {
+      const result = await postJson<{ ok: true; version: number; status: ReviewStatus }>(
+        "/api/ai-import/retype",
+        { batchId, entryId: entry.id, version: entry.version, type },
+      ).catch(() => FAILED);
+      if (!result.ok) return result;
+      if (!matchesFilter({ ...entry, status: result.status }, filter)) {
+        say(`${heading} was read again as ${ITEM_TYPE_LABELS[type]}.`);
+      }
       router.refresh();
       return { ok: true };
-    }
-    if (!result.ok) return result;
-    say(`${headingOf(entry)} is now ${result.questions} separate questions.`);
-    router.refresh();
-    return { ok: true };
-  };
+    },
+    [batchId, filter, router, say],
+  );
+
+  const split = useCallback(
+    async (entry: ReviewListEntry, heading: string): Promise<{ ok: true } | AiImportFailure> => {
+      if (!splitAction) return FAILED;
+      const result = await splitAction({ batchId, entryId: entry.id, version: entry.version });
+      if (!result.ok && result.code === "split_partial") {
+        // The case study is split, but some of its questions are still under Dropped: the card
+        // is gone either way, so the line under the filters says what to do.
+        say(result.message);
+        router.refresh();
+        return { ok: true };
+      }
+      if (!result.ok) return result;
+      say(`${heading} is now ${result.questions} separate questions.`);
+      router.refresh();
+      return { ok: true };
+    },
+    [batchId, router, say, splitAction],
+  );
 
   if (imported) {
     return (
@@ -270,17 +306,11 @@ export function AiImportReview({
                 entry={entry}
                 heading={headingOf(entry)}
                 fileName={group.name}
-                editHref={editHref(base, entry.id, filter)}
-                stepHref={(step) => editHref(base, entry.id, filter, step)}
-                onSplit={actions.split ? split : undefined}
-                onDrop={change(
-                  actions.drop,
-                  (heading) => `Dropped. ${heading} will not be imported.`,
-                )}
-                onRestore={change(
-                  actions.restore,
-                  (heading) => `Restored. ${heading} is back in the import.`,
-                )}
+                base={base}
+                filter={filter}
+                onSplit={splitAction ? split : undefined}
+                onDrop={onDrop}
+                onRestore={onRestore}
                 onRetype={retype}
               />
             ))}
