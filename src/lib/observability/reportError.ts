@@ -34,6 +34,9 @@ export const START_DEADLINE_MS = 10_000;
 /** Early errors kept until the SDK starts; a page that throws in a loop should not grow this. */
 export const EARLY_ERROR_LIMIT = 20;
 
+/** What the browser reports for an error thrown by a script from another origin. */
+const CROSS_ORIGIN_MESSAGE = /^Script error\.?$/;
+
 /**
  * Reporting must never become a second error. If the chunk is blocked (an ad blocker, a dropped
  * connection) the page carries on exactly as it would with Sentry off; there is nowhere left to
@@ -76,7 +79,12 @@ function holdEarlyErrors(page: Page): void {
   const hold = (error: unknown) => {
     if (errors.length < EARLY_ERROR_LIMIT) errors.push(error);
   };
-  const onError = (event: ErrorEvent) => hold(event.error ?? event.message);
+  const onError = (event: ErrorEvent) => {
+    // A cross-origin script's error reaches the page as this bare message with no error and no
+    // stack. Sentry drops it by default, so holding it would only crowd out errors worth sending.
+    if (event.error == null && CROSS_ORIGIN_MESSAGE.test(event.message)) return;
+    hold(event.error ?? event.message);
+  };
   const onRejection = (event: PromiseRejectionEvent) => hold(event.reason);
   page.addEventListener("error", onError);
   page.addEventListener("unhandledrejection", onRejection);

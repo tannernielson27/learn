@@ -120,11 +120,27 @@ describe("startClientReporting", () => {
     fire("load");
     runIdle();
     await started;
-    expect(sentry.captureException.mock.calls).toEqual([[thrown], ["Script error."], [rejected]]);
+    expect(sentry.captureException.mock.calls).toEqual([[thrown], [rejected]]);
 
     // From here the SDK's own global handlers report; the queue no longer listens.
     fire("error", { error: new Error("later") });
-    expect(sentry.captureException).toHaveBeenCalledTimes(3);
+    expect(sentry.captureException).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hold a cross-origin error that carries no error, only the browser's bare message", async () => {
+    const { sentry, load } = fakeSentry();
+    const { page, fire, runIdle } = fakePage();
+    const started = startClientReporting(DSN, "preview", load, page);
+
+    for (let i = 0; i < EARLY_ERROR_LIMIT; i++)
+      fire("error", { error: null, message: "Script error." });
+    const real = new Error("thrown after the noise");
+    fire("error", { error: real, message: real.message });
+
+    fire("load");
+    runIdle();
+    await started;
+    expect(sentry.captureException.mock.calls).toEqual([[real]]);
   });
 
   it("holds at most a bounded number of early errors", async () => {
