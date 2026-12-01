@@ -41,21 +41,31 @@ export default async function AiImportReviewPage({
   const { show } = await searchParams;
   if (!isUuid(bankId) || !isUuid(batchId)) notFound();
   const author = await requireAuthor(`/author/banks/${bankId}/ai-import/${batchId}`);
-  if (!aiImportEnabled() || (await workspaceEnabled(author)) !== true) notFound();
+  if (!aiImportEnabled()) notFound();
 
-  const { data: bank } = await author.supabase
-    .from("item_banks")
-    .select("id, name")
-    .eq("id", bankId)
-    .maybeSingle();
-  if (!bank) notFound();
-
-  const batch = await readReviewBatch(
+  // The workspace's switch, the quiz row and the batch need only the workspace and the address,
+  // so they start together. They are still checked in that order: each read is under RLS and
+  // filtered by the workspace, and a later one's answer (or failure) is not looked at until the
+  // checks before it pass, so a switch that is off is a 404 whatever the batch says.
+  const switchRead = workspaceEnabled(author);
+  const bankRead = (async () =>
+    (await author.supabase.from("item_banks").select("id, name").eq("id", bankId).maybeSingle())
+      .data)();
+  const batchRead = readReviewBatch(
     author.supabase as unknown as Client,
     author.orgId,
     batchId,
-    bank.id,
+    bankId,
   );
+  // Awaited below; this only keeps a failure from going unobserved if the page stops first.
+  bankRead.catch(() => undefined);
+  batchRead.catch(() => undefined);
+  if ((await switchRead) !== true) notFound();
+
+  const bank = await bankRead;
+  if (!bank) notFound();
+
+  const batch = await batchRead;
   if (batch === "unavailable") throw new Error("the import could not be read");
   if (!batch) notFound();
   if (batch.status === "uploading" || batch.status === "parsing") {

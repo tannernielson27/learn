@@ -39,21 +39,29 @@ export default async function AiImportEntryPage({
   const step = parseStep(query.step);
   if (!isUuid(bankId) || !isUuid(batchId) || !isUuid(entryId) || step === "invalid") notFound();
   const author = await requireAuthor(`/author/banks/${bankId}/ai-import/${batchId}/${entryId}`);
-  if (!aiImportEnabled() || (await workspaceEnabled(author)) !== true) notFound();
+  if (!aiImportEnabled()) notFound();
 
-  const { data: bank } = await author.supabase
-    .from("item_banks")
-    .select("id, name")
-    .eq("id", bankId)
-    .maybeSingle();
-  if (!bank) notFound();
-
-  const read = await readFixEntry(author.supabase as unknown as Client, author.orgId, {
-    bankId: bank.id,
+  // As on the review page: the switch, the quiz row and the question start together and are
+  // checked in that order; a later read is not looked at until the checks before it pass.
+  const switchRead = workspaceEnabled(author);
+  const bankRead = (async () =>
+    (await author.supabase.from("item_banks").select("id, name").eq("id", bankId).maybeSingle())
+      .data)();
+  const entryRead = readFixEntry(author.supabase as unknown as Client, author.orgId, {
+    bankId,
     batchId,
     entryId,
     step,
   });
+  // Awaited below; this only keeps a failure from going unobserved if the page stops first.
+  bankRead.catch(() => undefined);
+  entryRead.catch(() => undefined);
+  if ((await switchRead) !== true) notFound();
+
+  const bank = await bankRead;
+  if (!bank) notFound();
+
+  const read = await entryRead;
   if (read === "unavailable") throw new Error("the question could not be read");
   if (!read) notFound();
   if (read.batchStatus === "uploading" || read.batchStatus === "parsing") {
