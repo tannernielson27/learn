@@ -140,16 +140,27 @@ export interface ChunkRef {
 const escapeDocument = (text: string) =>
   text.replace(/<\/?document/gi, (tag) => `&lt;${tag.slice(1)}`);
 
+/**
+ * Each PDF payload's base64, while its bytes live (A8): every call of an extract unit sends the
+ * same pages, up to about ten times with repairs, and they are encoded once.
+ */
+const encoded = new WeakMap<Uint8Array, string>();
+
+function base64Of(bytes: Uint8Array): string {
+  let data = encoded.get(bytes);
+  if (data === undefined) {
+    data = Buffer.from(bytes).toString("base64");
+    encoded.set(bytes, data);
+  }
+  return data;
+}
+
 /** The document as Claude reads it: a PDF as a document, text inside `<document>` tags. */
 export function documentBlock(payload: ChunkPayload): Anthropic.ContentBlockParam {
   if (payload.type === "pdf") {
     return {
       type: "document",
-      source: {
-        type: "base64",
-        media_type: "application/pdf",
-        data: Buffer.from(payload.bytes).toString("base64"),
-      },
+      source: { type: "base64", media_type: "application/pdf", data: base64Of(payload.bytes) },
     };
   }
   return { type: "text", text: `<document>\n${escapeDocument(payload.text)}\n</document>` };
