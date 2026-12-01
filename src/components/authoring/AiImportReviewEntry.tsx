@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 import {
   STATUS_LABELS,
+  editHref as editHrefOf,
   retypeChoices,
-  type ReviewEntryView,
+  type ReviewListEntry,
+  type ReviewFilter,
   type ReviewStatus,
 } from "@/lib/authoring/aiImportReview";
 import type { AiImportFailure } from "@/lib/authoring/aiImportUpload";
@@ -33,20 +35,28 @@ export type EntryChange = Promise<
 >;
 
 export interface AiImportReviewEntryProps {
-  entry: ReviewEntryView;
+  entry: ReviewListEntry;
   /** "Question 3", or the case study's title. */
   heading: string;
-  /** The entry's edit page (#347); offered for a single question with a type, not dropped. */
-  editHref?: string;
-  /** #593: a case study step's edit page, and the split. Without both, a case study has neither. */
-  stepHref?: (step: number) => string;
-  onSplit?: (entry: ReviewEntryView) => Promise<{ ok: true } | AiImportFailure>;
+  /**
+   * The review's address (`/author/banks/…/ai-import/<batch>`) and its filter: the entry's edit
+   * page (#347) and a case study step's (#593) are built from them, carrying the filter.
+   */
+  base: string;
+  filter: ReviewFilter;
+  /** #593: a case study's split, and its steps' edit links. Without it, a case study has neither. */
+  onSplit?: (entry: ReviewListEntry, heading: string) => Promise<{ ok: true } | AiImportFailure>;
   /** The file the entry came from, named beside a PDF's pages. */
   fileName?: string;
-  onDrop: (entry: ReviewEntryView) => EntryChange;
-  onRestore: (entry: ReviewEntryView) => EntryChange;
+  /** Each handler is told the card's heading, so one handler serves every card. */
+  onDrop: (entry: ReviewListEntry, heading: string) => EntryChange;
+  onRestore: (entry: ReviewListEntry, heading: string) => EntryChange;
   /** Reads the question again as `type`; resolves once the page has the new reading. */
-  onRetype: (entry: ReviewEntryView, type: ItemType) => Promise<{ ok: true } | AiImportFailure>;
+  onRetype: (
+    entry: ReviewListEntry,
+    heading: string,
+    type: ItemType,
+  ) => Promise<{ ok: true } | AiImportFailure>;
 }
 
 /**
@@ -64,12 +74,56 @@ const TONE: Record<ReviewStatus, string> = {
 
 type Pending = "drop" | "restore" | "retype" | null;
 
-/** One staged question or case study on the review screen (#346). */
-export function AiImportReviewEntry({
+/** Whether two values of plain data (what the server sends) hold the same, all the way down. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  // Anything but a plain object or array (a Date, say) is not looked into: it draws again.
+  const plain = (value: object) =>
+    Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype;
+  if (!plain(a) || !plain(b)) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  const recordA = a as Record<string, unknown>;
+  const recordB = b as Record<string, unknown>;
+  return keysA.every((key) => Object.hasOwn(recordB, key) && sameData(recordA[key], recordB[key]));
+}
+
+/**
+ * Whether a card would draw the same. `router.refresh()` sends every entry again as a new object,
+ * so the entry is compared by what it holds: every field, its preview included, since a
+ * question's content is not trusted to change only with its version. Every other prop (the
+ * heading, base, filter, file name and the handlers) must be the same value; the handlers keep
+ * their identity in the review (`useCallback`), and a new one draws the card again.
+ */
+function sameCard(
+  previous: Readonly<AiImportReviewEntryProps>,
+  next: Readonly<AiImportReviewEntryProps>,
+): boolean {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+  for (const key of keys) {
+    const name = key as keyof AiImportReviewEntryProps;
+    const same =
+      name === "entry"
+        ? sameData(previous.entry, next.entry)
+        : Object.is(previous[name], next[name]);
+    if (!same) return false;
+  }
+  return true;
+}
+
+/**
+ * One staged question or case study on the review screen (#346). Memoized by `sameCard`: each card
+ * mounts a whole player, and a change on one card, or a refresh that changed nothing on it, must
+ * not draw the batch again.
+ */
+export const AiImportReviewEntry = memo(function AiImportReviewEntry({
   entry,
   heading,
-  editHref,
-  stepHref,
+  base,
+  filter,
   onSplit,
   fileName,
   onDrop,
@@ -84,7 +138,9 @@ export function AiImportReviewEntry({
   const [type, setType] = useState<ItemType | "">("");
   const dropped = entry.status === "dropped";
   // A case study is finished step by step below; a question with no NGN type has no editor.
-  const editable = editHref && entry.kind === "item" && entry.type !== null && !dropped;
+  const editable = entry.kind === "item" && entry.type !== null && !dropped;
+  const editHref = editHrefOf(base, entry.id, filter);
+  const stepHref = (step: number) => editHrefOf(base, entry.id, filter, step);
 
   async function run(
     kind: Exclude<Pending, null>,
@@ -156,12 +212,7 @@ export function AiImportReviewEntry({
         <div className={`grid min-w-0 gap-4 ${showSource ? "lg:grid-cols-2" : ""}`}>
           <section aria-label={`${heading}, preview`} className="min-w-0">
             <Card padding="sm">
-              <AiImportEntryPreview
-                key={entry.version}
-                kind={entry.kind}
-                item={entry.item}
-                label={heading}
-              />
+              <AiImportEntryPreview key={entry.version} preview={entry.preview} label={heading} />
             </Card>
           </section>
           {showSource ? (
@@ -206,7 +257,11 @@ export function AiImportReviewEntry({
             size="sm"
             disabled={pending !== null}
             onClick={() =>
-              run("restore", () => onRestore(entry), `Restored. ${heading} is back in the import.`)
+              run(
+                "restore",
+                () => onRestore(entry, heading),
+                `Restored. ${heading} is back in the import.`,
+              )
             }
           >
             Restore
@@ -216,7 +271,7 @@ export function AiImportReviewEntry({
             size="sm"
             disabled={pending !== null}
             onClick={() =>
-              run("drop", () => onDrop(entry), `Dropped. ${heading} will not be imported.`)
+              run("drop", () => onDrop(entry, heading), `Dropped. ${heading} will not be imported.`)
             }
           >
             Drop
@@ -224,12 +279,12 @@ export function AiImportReviewEntry({
         )}
       </div>
 
-      {entry.kind === "case_study" && !dropped && stepHref && onSplit ? (
+      {entry.kind === "case_study" && !dropped && onSplit ? (
         <AiImportCaseStudyActions
           entry={entry}
           heading={heading}
           stepHref={stepHref}
-          onSplit={onSplit}
+          onSplit={(one) => onSplit(one, heading)}
           disabled={pending !== null}
         />
       ) : null}
@@ -242,7 +297,7 @@ export function AiImportReviewEntry({
             if (type === "" || pending !== null) return;
             void run(
               "retype",
-              () => onRetype(entry, type),
+              () => onRetype(entry, heading, type),
               `Read again as ${ITEM_TYPE_LABELS[type]}.`,
             );
           }}
@@ -284,4 +339,4 @@ export function AiImportReviewEntry({
       ) : null}
     </article>
   );
-}
+}, sameCard);

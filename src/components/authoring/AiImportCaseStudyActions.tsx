@@ -4,20 +4,19 @@ import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { stepsNeedingAttention } from "@/lib/authoring/aiImportCaseStudy";
-import type { ReviewEntryView } from "@/lib/authoring/aiImportReview";
+import type { ReviewListEntry } from "@/lib/authoring/aiImportReview";
 import type { AiImportFailure } from "@/lib/authoring/aiImportUpload";
 import { UNEXPECTED } from "./AiImportDiscard";
 import { FieldError } from "./FieldError";
 
 export interface AiImportCaseStudyActionsProps {
-  entry: ReviewEntryView;
+  entry: ReviewListEntry;
   /** "Case study: Ectopic pregnancy". */
   heading: string;
   /** A step's edit page. */
   stepHref: (step: number) => string;
   /** Replaces the case study with six separate questions; resolves once the page has them. */
-  onSplit: (entry: ReviewEntryView) => Promise<{ ok: true } | AiImportFailure>;
+  onSplit: (entry: ReviewListEntry) => Promise<{ ok: true } | AiImportFailure>;
   disabled?: boolean;
 }
 
@@ -39,7 +38,7 @@ export function AiImportCaseStudyActions({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const steps = stepsNeedingAttention(entry);
+  const steps = entry.attention;
 
   const close = () => {
     if (inFlight.current) return;
@@ -66,7 +65,7 @@ export function AiImportCaseStudyActions({
 
   return (
     <div className="flex flex-col gap-2">
-      {entry.item === null ? (
+      {!entry.built ? (
         <p className="text-sm text-ink-1">
           Its patient record or a step could not be built. Split it into separate questions, or drop
           it.

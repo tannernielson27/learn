@@ -33,27 +33,42 @@ export default async function AiImportPage({
   const { bankId } = await params;
   if (!isUuid(bankId)) notFound();
   const author = await requireAuthor(`/author/banks/${bankId}/ai-import`);
-  if (!aiImportEnabled() || (await workspaceEnabled(author)) !== true) notFound();
-
-  const { data: bank } = await author.supabase
-    .from("item_banks")
-    .select("id, name")
-    .eq("id", bankId)
-    .maybeSingle();
-  if (!bank) notFound();
-
-  // Read on the service client, always filtered by the session's workspace: names, statuses
-  // and counts only, never a staged question.
-  const service = createSupabaseServiceClient();
+  if (!aiImportEnabled()) notFound();
   const asked = (await searchParams).batch;
   const askedId = typeof asked === "string" && isUuid(asked) ? asked : null;
-  const batchId = askedId ?? (await openBatchId(service, author.orgId, bank.id));
-  if (batchId === "unavailable") throw new Error("the import could not be read");
-  const [view, allowance] = await Promise.all([
-    batchId ? readBatchView(service, author.orgId, batchId, bank.id) : null,
-    readAllowance(service, author.orgId),
-  ]);
-  if (view === "unavailable") throw new Error("the import could not be read");
+
+  // The workspace's switch, the quiz row and the batch's reads need only the workspace and the
+  // address, so they start together. They are still checked in that order, and a later read's
+  // answer (or failure) is not looked at until the checks before it pass: a switch that is off
+  // is a 404 whatever the batch says.
+  const switchRead = workspaceEnabled(author);
+  const bankRead = (async () =>
+    (await author.supabase.from("item_banks").select("id, name").eq("id", bankId).maybeSingle())
+      .data)();
+  // Read on the service client, always filtered by the session's workspace: names, statuses
+  // and counts only, never a staged question.
+  const batchRead = (async () => {
+    const service = createSupabaseServiceClient();
+    const allowanceRead = readAllowance(service, author.orgId);
+    allowanceRead.catch(() => undefined);
+    const batchId = askedId ?? (await openBatchId(service, author.orgId, bankId));
+    if (batchId === "unavailable") throw new Error("the import could not be read");
+    const [view, allowance] = await Promise.all([
+      batchId ? readBatchView(service, author.orgId, batchId, bankId) : null,
+      allowanceRead,
+    ]);
+    if (view === "unavailable") throw new Error("the import could not be read");
+    return { view, allowance };
+  })();
+  // Awaited below; this only keeps a failure from going unobserved if the page stops first.
+  bankRead.catch(() => undefined);
+  batchRead.catch(() => undefined);
+  if ((await switchRead) !== true) notFound();
+
+  const bank = await bankRead;
+  if (!bank) notFound();
+
+  const { view, allowance } = await batchRead;
   // Another workspace's batch, or another quiz's, reads as no batch at all.
   const initial = view ?? null;
 

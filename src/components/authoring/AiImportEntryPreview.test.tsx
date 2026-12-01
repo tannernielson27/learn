@@ -1,3 +1,4 @@
+import { reviewPreview } from "@/lib/authoring/aiImportPreview";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -10,7 +11,9 @@ import { AiImportEntryPreview } from "./AiImportEntryPreview";
 describe("AiImportEntryPreview (#346)", () => {
   it("shows a case study step by step, each step with its chart and its key", async () => {
     const caseStudy = caseStudySchema.parse(sampleCaseStudy);
-    render(<AiImportEntryPreview kind="case_study" item={caseStudy} label="Case study" />);
+    render(
+      <AiImportEntryPreview preview={reviewPreview("case_study", caseStudy)} label="Case study" />,
+    );
     const steps = screen.getAllByRole("group");
     expect(steps).toHaveLength(6);
     expect(screen.getByText("Step 2 of 6: Analyze Cues")).toBeTruthy();
@@ -23,12 +26,17 @@ describe("AiImportEntryPreview (#346)", () => {
   });
 
   it("says a question that could not be built cannot be shown", () => {
-    render(<AiImportEntryPreview kind="item" item={null} label="Question 1" />);
+    render(<AiImportEntryPreview preview={reviewPreview("item", null)} label="Question 1" />);
     expect(screen.getByText("Can't preview yet.")).toBeTruthy();
   });
 
   it("says an item too incomplete to draw cannot be shown", () => {
-    render(<AiImportEntryPreview kind="item" item={{ type: "bowtie" }} label="Question 1" />);
+    render(
+      <AiImportEntryPreview
+        preview={reviewPreview("item", { type: "bowtie" })}
+        label="Question 1"
+      />,
+    );
     expect(screen.getByText("Can't preview yet.")).toBeTruthy();
   });
 });
@@ -36,7 +44,10 @@ describe("AiImportEntryPreview (#346)", () => {
 describe("AiImportEntryPreview shows the key as correct (#467)", () => {
   it("marks a multiple choice key Correct, never Missed", async () => {
     render(
-      <AiImportEntryPreview kind="item" item={FIXTURES.multiple_choice.canonical} label="Q1" />,
+      <AiImportEntryPreview
+        preview={reviewPreview("item", FIXTURES.multiple_choice.canonical)}
+        label="Q1"
+      />,
     );
     await renderersLoaded();
     const preview = screen.getByRole("region", { name: "Q1" });
@@ -49,7 +60,10 @@ describe("AiImportEntryPreview shows the key as correct (#467)", () => {
 
   it("marks every option a select-all key names Correct, and leaves the rest unmarked", async () => {
     render(
-      <AiImportEntryPreview kind="item" item={FIXTURES.multiple_response.canonical} label="Q2" />,
+      <AiImportEntryPreview
+        preview={reviewPreview("item", FIXTURES.multiple_response.canonical)}
+        label="Q2"
+      />,
     );
     await renderersLoaded();
     const preview = screen.getByRole("region", { name: "Q2" });
@@ -60,7 +74,9 @@ describe("AiImportEntryPreview shows the key as correct (#467)", () => {
 
   it("marks a case study's steps the same way", async () => {
     const caseStudy = caseStudySchema.parse(sampleCaseStudy);
-    render(<AiImportEntryPreview kind="case_study" item={caseStudy} label="Case study" />);
+    render(
+      <AiImportEntryPreview preview={reviewPreview("case_study", caseStudy)} label="Case study" />,
+    );
     for (const summary of screen.getAllByText(/^Step \d of 6/)) {
       await userEvent.click(summary);
     }
@@ -73,7 +89,9 @@ describe("AiImportEntryPreview shows the key as correct (#467)", () => {
   it.each(allFixtures.map((fixture) => [fixture.type, fixture] as const))(
     "marks nothing Missed or Incorrect in a %s key",
     async (type, fixture) => {
-      render(<AiImportEntryPreview kind="item" item={fixture.canonical} label={type} />);
+      render(
+        <AiImportEntryPreview preview={reviewPreview("item", fixture.canonical)} label={type} />,
+      );
       await renderersLoaded();
       const preview = screen.getByRole("region", { name: type });
       expect(within(preview).queryByText("Missed")).toBeNull();

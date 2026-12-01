@@ -11,6 +11,7 @@ import { useItemEditorHost, useReportDirty } from "./ItemEditorHost";
 import type { ItemEditorLoaderProps } from "./ItemEditorLoader";
 import { ItemEditorWithHistory } from "./ItemEditorWithHistory";
 import { GuardedLink, LeaveGuardProvider } from "./LeaveGuard";
+import { openHistory } from "./testing/history";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -60,7 +61,7 @@ function setup() {
 }
 
 async function makeUnsavedChanges(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "History" }));
+  await openHistory(user);
   await user.click(screen.getByRole("button", { name: /^Version 1\b/ }));
   await user.click(screen.getByRole("button", { name: "Restore as draft" }));
 }

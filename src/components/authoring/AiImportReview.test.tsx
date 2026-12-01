@@ -1,3 +1,4 @@
+import { toListEntry } from "@/lib/authoring/aiImportPreview";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -87,7 +88,7 @@ function setup(entries = ENTRIES, act = actions()) {
       quizName="Cardiac"
       batchId={BATCH}
       fileNames={["Cardiac.md", "Respiratory.docx"]}
-      entries={entries}
+      entries={entries.map(toListEntry)}
       actions={act}
     />,
   );

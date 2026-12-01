@@ -6,7 +6,8 @@ import { multipleChoiceItemSchema } from "@/lib/ngn/schemas";
 import { toItemRow } from "@/lib/supabase/itemRows";
 import { historyEntries, type HistoryEntry } from "./historyEntries";
 import { renderersLoaded } from "@/components/question/testing/renderers";
-import { ItemHistory } from "./ItemHistory";
+import { HISTORY_LOADING, ItemHistory } from "./ItemHistory";
+import { openHistory } from "./testing/history";
 
 const ITEM_ID = "3f0c9a52-8d4e-4f6b-9a41-6c2d7e8f9012";
 const item = multipleChoiceItemSchema.parse({ ...FIXTURES.multiple_choice.canonical, id: ITEM_ID });
@@ -49,7 +50,7 @@ function renderHistory(props: Partial<Parameters<typeof ItemHistory>[0]> = {}) {
 }
 
 async function openVersion(user: ReturnType<typeof userEvent.setup>, version: number) {
-  await user.click(screen.getByRole("button", { name: "History", expanded: false }));
+  await openHistory(user);
   await user.click(screen.getByRole("button", { name: new RegExp(`^Version ${version}\\b`) }));
 }
 
@@ -58,7 +59,7 @@ describe("ItemHistory", () => {
     const { user } = renderHistory();
     expect(screen.queryByRole("list", { name: "Published versions" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openHistory(user);
     const list = screen.getByRole("list", { name: "Published versions" });
     expect(
       within(list)
@@ -69,7 +70,7 @@ describe("ItemHistory", () => {
 
   it("says when nothing has been published", async () => {
     const { user } = renderHistory({ entries: [] });
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openHistory(user);
     expect(screen.getByText("Nothing published yet.")).toBeInTheDocument();
   });
 
@@ -158,7 +159,7 @@ describe("ItemHistory", () => {
 
   it("says when the history could not be loaded, instead of claiming there is none", async () => {
     const { user } = renderHistory({ entries: [], loadFailed: true });
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openHistory(user);
     expect(
       screen.getByText("The history could not be loaded. Reload the page to try again."),
     ).toBeInTheDocument();
@@ -179,7 +180,21 @@ describe("ItemHistory", () => {
 
   it("says when older versions are not listed", async () => {
     const { user } = renderHistory({ truncated: true });
-    await user.click(screen.getByRole("button", { name: "History" }));
+    await openHistory(user);
     expect(screen.getByText("Showing the latest 50 versions.")).toBeInTheDocument();
+  });
+
+  it("loads the player only once History is opened, then plays the version in review mode", async () => {
+    const { user } = renderHistory();
+    // Closed: no panel and no player on the page, so the editor's first load can leave them out.
+    expect(screen.queryByRole("region", { name: /question$/ })).not.toBeInTheDocument();
+
+    await openHistory(user);
+    expect(screen.queryByText(HISTORY_LOADING)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Version 2\b/ }));
+    await renderersLoaded();
+
+    const preview = screen.getByRole("region", { name: "Version 2 preview" });
+    expect(within(preview).getByRole("region", { name: "Version 2 question" })).toBeInTheDocument();
   });
 });

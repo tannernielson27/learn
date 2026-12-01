@@ -1,11 +1,93 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { ItemPlayer } from "@/components/question/ItemPlayer";
+import dynamic from "next/dynamic";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/Button";
-import { HISTORY_LIMIT, NO_CHANGES } from "@/lib/authoring/versionHistory";
-import { scoreInProcess } from "@/lib/ngn/submit";
 import type { HistoryEntry } from "./historyEntries";
+import type { ItemHistoryPanelProps } from "./ItemHistoryPanel";
+
+/** What a screen reader hears while the opened panel's chunk loads. */
+export const HISTORY_LOADING = "Loading the history";
+
+/** Shown in the panel's place when its chunk could not load. */
+export const HISTORY_FAILED = "History could not load.";
+
+/**
+ * Still, with no shimmer, and the height of one row of version buttons (py-2, a text-sm and a
+ * text-xs line, a 1px border), so the editor below moves once at most when the list arrives. A
+ * polite status, so opening History says why nothing is there yet.
+ */
+export function HistoryLoading() {
+  return (
+    <div role="status" className="mt-3 min-h-[3.375rem]">
+      <span className="sr-only">{HISTORY_LOADING}</span>
+    </div>
+  );
+}
+
+// The opened panel brings the question player, scoring and the version checks. History starts
+// closed, so they load when the author first opens it rather than with the editor page.
+const ItemHistoryPanel = dynamic(
+  () => import("./ItemHistoryPanel").then((module) => module.ItemHistoryPanel),
+  { ssr: false, loading: () => <HistoryLoading /> },
+);
+
+/*
+ * The same import again, for a retry after the chunk failed. `next/dynamic` is `React.lazy`, which
+ * keeps a rejected load for the life of the page, so remounting it would rethrow without fetching.
+ * After a failure the panel is swapped for a fresh `React.lazy` over a new `import()`, as
+ * withLoadRecovery does for question renderers (RendererRecovery.tsx).
+ */
+let Panel: ComponentType<ItemHistoryPanelProps> = ItemHistoryPanel;
+function retryPanel() {
+  Panel = lazy(() =>
+    import("./ItemHistoryPanel").then((module) => ({ default: module.ItemHistoryPanel })),
+  );
+}
+
+/**
+ * Holds a failed panel load to the History area, so the editor below stays mounted with its unsaved
+ * changes. Reset by remounting (its key). Nothing about the error is shown, since its message can
+ * name a chunk URL, and nothing is logged: React already reports caught errors.
+ */
+class PanelBoundary extends Component<
+  { onError: () => void; onRetry: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <p role="alert" className="text-sm text-ink-1">
+          {HISTORY_FAILED}
+        </p>
+        <Button size="sm" variant="ghost" onClick={this.props.onRetry}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+}
 
 export type RestorableEntry = Extract<HistoryEntry, { ok: true }>;
 
@@ -41,7 +123,7 @@ export function ItemHistory({
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const entry = entries.find((candidate) => candidate.version === selected);
+  const [retries, setRetries] = useState(0);
 
   // Cancelling the confirmation returns focus to the button that asked for it.
   const refocusRestore = useRef(false);
@@ -71,142 +153,34 @@ export function ItemHistory({
       </Button>
 
       {open ? (
-        <div id={`${ids}-panel`} className="mt-3 flex flex-col gap-4">
-          {loadFailed ? (
-            <p className="text-sm text-ink-2">
-              The history could not be loaded. Reload the page to try again.
-            </p>
-          ) : entries.length === 0 ? (
-            <p className="text-sm text-ink-2">Nothing published yet.</p>
-          ) : (
-            <>
-              <ul aria-label="Published versions" className="flex flex-wrap gap-2">
-                {entries.map((candidate) => (
-                  <li key={candidate.version}>
-                    <button
-                      type="button"
-                      aria-pressed={candidate.version === selected}
-                      onClick={() => {
-                        setSelected(candidate.version);
-                        setConfirming(false);
-                      }}
-                      className="tap-target flex flex-col items-start rounded-sm border border-field-border bg-surface-1 px-3 py-2 text-left hover:bg-surface-2 aria-pressed:border-accent aria-pressed:bg-accent-soft"
-                    >
-                      <span className="text-sm font-medium text-ink-1">
-                        Version {candidate.version}
-                      </span>{" "}
-                      <span className="text-xs text-ink-2">{candidate.published}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {truncated ? (
-                <p className="text-sm text-ink-2">Showing the latest {HISTORY_LIMIT} versions.</p>
-              ) : null}
-            </>
-          )}
-
-          {entry ? (
-            <section
-              aria-labelledby={`${ids}-version`}
-              className="flex flex-col gap-4 rounded-sm border border-line bg-surface-1 p-4"
-            >
-              <h2 id={`${ids}-version`} className="text-sm font-medium text-ink-1">
-                Version {entry.version}
-              </h2>
-
-              <div>
-                <p id={`${ids}-changes`} className="text-sm text-ink-2">
-                  Compared with the saved draft
-                </p>
-                {entry.changes.length === 0 ? (
-                  <p className="mt-1 text-sm text-ink-1">{NO_CHANGES}</p>
-                ) : (
-                  <ul
-                    aria-labelledby={`${ids}-changes`}
-                    className="mt-1 flex list-disc flex-col gap-1 pl-5 text-sm text-ink-1"
-                  >
-                    {entry.changes.map((change) => (
-                      <li key={change}>{change}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              {entry.ok ? (
-                <>
-                  <section
-                    aria-label={`Version ${entry.version} preview`}
-                    className="min-w-0 rounded-sm border border-line bg-surface-0 p-4"
-                  >
-                    {/* Review mode: the question as a student reads it, with nothing to answer. */}
-                    <ItemPlayer
-                      key={entry.version}
-                      item={entry.item}
-                      // Review mode has nothing to submit; the author's browser would score it
-                      // if it ever did (ADR 0003, amended 2026-09-13).
-                      submit={scoreInProcess(entry.item)}
-                      initialMode="review"
-                      label={`Version ${entry.version} question`}
-                    />
-                  </section>
-
-                  {confirming ? (
-                    <div className="flex flex-col gap-3">
-                      <p className="text-sm text-ink-1">
-                        Your unsaved changes will be replaced by version {entry.version}.
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          aria-disabled={busy}
-                          onClick={() => {
-                            if (!busy) restore(entry);
-                          }}
-                        >
-                          Replace my changes
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            refocusRestore.current = true;
-                            setConfirming(false);
-                          }}
-                        >
-                          Keep editing
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div>
-                      <Button
-                        id={`${ids}-restore`}
-                        size="sm"
-                        aria-disabled={busy}
-                        aria-describedby={busy ? `${ids}-busy` : undefined}
-                        onClick={() => {
-                          if (busy) return;
-                          if (dirty) setConfirming(true);
-                          else restore(entry);
-                        }}
-                      >
-                        Restore as draft
-                      </Button>
-                      {busy ? (
-                        <p id={`${ids}-busy`} className="mt-2 text-sm text-ink-2">
-                          Wait for the save to finish, then restore.
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="text-sm text-ink-1">{entry.reason}</p>
-              )}
-            </section>
-          ) : null}
+        // The panel's id is here, not on the panel, so aria-controls resolves while it loads or
+        // after it failed.
+        <div id={`${ids}-panel`}>
+          <PanelBoundary
+            key={retries}
+            onError={retryPanel}
+            onRetry={() => setRetries((count) => count + 1)}
+          >
+            <Suspense fallback={<HistoryLoading />}>
+              <Panel
+                ids={ids}
+                entries={entries}
+                truncated={truncated}
+                loadFailed={loadFailed}
+                dirty={dirty}
+                busy={busy}
+                selected={selected}
+                onSelect={setSelected}
+                confirming={confirming}
+                onConfirming={setConfirming}
+                onKeepEditing={() => {
+                  refocusRestore.current = true;
+                  setConfirming(false);
+                }}
+                restore={restore}
+              />
+            </Suspense>
+          </PanelBoundary>
         </div>
       ) : null}
     </section>

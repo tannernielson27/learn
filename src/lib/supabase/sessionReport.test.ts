@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PAGE_SIZE,
   RECENT_SESSION_LIMIT,
@@ -98,6 +98,30 @@ const okReplies = (): Record<string, Reply> => ({
 });
 
 describe("readSessionReport", () => {
+  it("reads an ended session's long tables past the first page a few pages at a time", async () => {
+    const replies = okReplies();
+    const responses = Array.from({ length: 2_500 }, (_, index) => ({
+      participant_id: "p-ava",
+      item_position: index + 1,
+      points: "1.00",
+      max_points: 1,
+    }));
+    replies.session_responses = { data: responses, error: null };
+    const fake = fakeClient(replies);
+    const read = await readSessionReport(fake.client, SESSION);
+    expect(read?.input?.responses.map((row) => row.itemPosition)).toEqual(
+      responses.map((row) => row.item_position),
+    );
+    const froms = (table: string) =>
+      fake.calls
+        .filter((call) => call.table === table && call.method === "range")
+        .map((call) => call.args[0]);
+    // The first page alone, then the next four together: the third (short) one ends the read.
+    expect(froms("session_responses")).toEqual([0, 1000, 2000, 3000, 4000]);
+    // A short first page is one request, as before.
+    expect(froms("participants")).toEqual([0]);
+  });
+
   it("reads a session another org's author cannot see as not there", async () => {
     const fake = fakeClient({ sessions: { data: null, error: null } });
     expect(await readSessionReport(fake.client, SESSION)).toBeNull();
@@ -298,6 +322,117 @@ describe("readAllPages", () => {
       "rows",
     );
     expect(read).toHaveLength(PAGE_SIZE);
+  });
+
+  describe("with a concurrency", () => {
+    const LATENCY = 10;
+
+    /** Pages of `rows`, each answered after LATENCY ms, recording how deep the reads go. */
+    function fakePages(rows: readonly number[], fail: Record<number, string> = {}) {
+      const asked: number[] = [];
+      let inFlight = 0;
+      let mostInFlight = 0;
+      const page = (from: number, to: number) => {
+        asked.push(from);
+        inFlight += 1;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        return new Promise<{ data: number[] | null; error: { message: string } | null }>(
+          (resolve) =>
+            setTimeout(() => {
+              inFlight -= 1;
+              const message = fail[from];
+              resolve(
+                message === undefined
+                  ? { data: rows.slice(from, to + 1), error: null }
+                  : { data: null, error: { message } },
+              );
+            }, LATENCY),
+        );
+      };
+      return { page, asked, most: () => mostInFlight };
+    }
+
+    async function timed<T>(read: Promise<T>): Promise<{ value: T; depth: number }> {
+      const start = Date.now();
+      const settled = read.then(
+        (value) => ({ value, error: null }),
+        (error: unknown) => ({ value: null as T, error }),
+      );
+      await vi.runAllTimersAsync();
+      const { value, error } = await settled;
+      if (error) throw error;
+      return { value, depth: (Date.now() - start) / LATENCY };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const range = (n: number) => Array.from({ length: n }, (_, index) => index);
+
+    it.each([
+      // rows, round trips in sequence, round trips at 4 at a time
+      [500, 1, 1],
+      [2_500, 3, 2],
+      [3_000, 4, 2],
+      [9_500, 10, 4],
+    ])("reads %i rows in the same order, %i round trips deep -> %i", async (n, seq, par) => {
+      const rows = range(n);
+      const one = fakePages(rows);
+      const before = await timed(readAllPages(one.page, "rows"));
+      const four = fakePages(rows);
+      const after = await timed(readAllPages(four.page, "rows", { concurrency: 4 }));
+      expect(before.value).toEqual(rows);
+      expect(after.value).toEqual(rows);
+      expect(before.depth).toBe(seq);
+      expect(after.depth).toBe(par);
+      expect(one.most()).toBe(1);
+      expect(four.most()).toBeLessThanOrEqual(4);
+    });
+
+    it("reads an exact multiple of the page size once, stopping at the empty page", async () => {
+      const rows = range(PAGE_SIZE * 2);
+      const one = fakePages(rows);
+      const before = await timed(readAllPages(one.page, "rows"));
+      const four = fakePages(rows);
+      const after = await timed(readAllPages(four.page, "rows", { concurrency: 4 }));
+      expect(after.value).toEqual(rows);
+      expect(before.depth).toBe(3);
+      expect(after.depth).toBe(2);
+      // The first page goes alone, so a short read is still one request.
+      expect(four.asked[0]).toBe(0);
+      expect(four.asked).toHaveLength(5);
+    });
+
+    it("still throws when a page before the end fails", async () => {
+      const four = fakePages(range(3_000), { [PAGE_SIZE * 2]: "page three" });
+      await expect(timed(readAllPages(four.page, "rows", { concurrency: 4 }))).rejects.toThrow(
+        "could not read rows: page three",
+      );
+    });
+
+    it("throws a rejected page as it is", async () => {
+      const boom = new Error("network");
+      const read = readAllPages<number>(
+        (from) =>
+          from === PAGE_SIZE
+            ? Promise.reject(boom)
+            : Promise.resolve({ data: range(PAGE_SIZE), error: null }),
+        "rows",
+        { concurrency: 4 },
+      );
+      await expect(read).rejects.toBe(boom);
+    });
+
+    it("ignores a page past the short one, as the sequential read never asks for it", async () => {
+      const rows = range(1_500);
+      const four = fakePages(rows, { [PAGE_SIZE * 3]: "never asked in sequence" });
+      const after = await timed(readAllPages(four.page, "rows", { concurrency: 4 }));
+      expect(after.value).toEqual(rows);
+    });
   });
 });
 

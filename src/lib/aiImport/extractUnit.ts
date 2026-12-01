@@ -28,7 +28,7 @@ import { estimateCallCost, reserveUsage, settleUsage, type UsageRpc } from "./le
 import { mergeSegments, type MergedQuestion } from "./merge";
 import { takeExtractCall, type ParseAllowance } from "./parseLimit";
 import { POSITIONS_PER_FILE } from "./places";
-import { loadFileSegments, type FileSegmentsResult } from "./segmentStore";
+import { loadFileSegments, type FileSegments, type FileSegmentsResult } from "./segmentStore";
 import { formatReason, type StagedEntry } from "./stage";
 import { cutEnd } from "./textCut";
 
@@ -97,6 +97,18 @@ export interface ExtractUnitRequest extends FileRef {
   userId: string;
   /** `ExtractUnit.index`, from 0. */
   unit: number;
+  /**
+   * The file's segments and place as the route's already-staged check read them moments ago, so
+   * they are not read twice. Staged places are always read again: another request may have
+   * staged the unit between that check and the claim.
+   */
+  read?: UnitReads;
+}
+
+/** What `unitState` read, passed on to `extractUnit` (A5). */
+export interface UnitReads {
+  segments: FileSegments;
+  place: number;
 }
 
 export type ExtractUnitResult =
@@ -263,9 +275,16 @@ async function plan(
   deps: ExtractUnitDeps,
   ref: FileRef,
   unit: number,
+  read: FileSegments | undefined,
 ): Promise<Planned | Extract<ExtractUnitResult, { ok: false }>> {
-  const loaded = await deps.loadSegments(ref);
-  if (!loaded.ok) return { ok: false, code: loaded.code };
+  let loaded: FileSegments;
+  if (read) {
+    loaded = read;
+  } else {
+    const result = await deps.loadSegments(ref);
+    if (!result.ok) return { ok: false, code: result.code };
+    loaded = result;
+  }
   const merged = mergeSegments(loaded.segments).questions;
   const units = planExtraction(merged);
   const chosen = units[unit];
@@ -290,9 +309,9 @@ export async function extractUnit(
   if (allowance !== "ok") return { ok: false, code: allowance };
 
   const ref: FileRef = { orgId: request.orgId, batchId: request.batchId, fileId: request.fileId };
-  const planned = await plan(deps, ref, request.unit);
+  const planned = await plan(deps, ref, request.unit, request.read?.segments);
   if ("ok" in planned) return planned;
-  const place = await deps.filePlace(ref);
+  const place = request.read?.place ?? (await deps.filePlace(ref));
   if (place === "unavailable") return { ok: false, code: "unavailable" };
   if (place === null) return { ok: false, code: "not_found" };
   const base = place * POSITIONS_PER_FILE;

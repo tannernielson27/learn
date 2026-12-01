@@ -1,3 +1,4 @@
+import { reviewPreview } from "@/lib/authoring/aiImportPreview";
 import { cleanup, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderersLoaded } from "@/components/question/testing/renderers";
@@ -29,7 +30,9 @@ describe("AiImportEntryPreview on what the fake client stages", () => {
     );
     expect(staged.length).toBeGreaterThanOrEqual(4);
     for (const entry of staged) {
-      render(<AiImportEntryPreview kind={entry.kind} item={entry.item} label="Question" />);
+      render(
+        <AiImportEntryPreview preview={reviewPreview(entry.kind, entry.item)} label="Question" />,
+      );
       await renderersLoaded();
       cleanup();
     }

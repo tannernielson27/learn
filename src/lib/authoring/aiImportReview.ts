@@ -1,5 +1,7 @@
+import type { StepAttention } from "@/lib/authoring/aiImportCaseStudy";
 import { ITEM_TYPES, ITEM_TYPE_LABELS } from "@/lib/ngn/labels";
-import type { ItemType } from "@/lib/ngn/schemas";
+import type { AnyResponse, EhrRecord, ItemType } from "@/lib/ngn/schemas";
+import type { KeylessItem, Reveal } from "@/lib/ngn/submit";
 
 /**
  * The browser half of AI import's review screen (#346): what each entry's status means, the
@@ -41,6 +43,43 @@ export interface ReviewEntryView {
   /** The learn.v1 item or case study, with its key (a teacher of the workspace only); or null. */
   item: unknown;
   group: { title: string; step: number | null } | null;
+}
+
+/**
+ * One question of a staged entry as its preview draws it, worked out on the server
+ * (`aiImportPreview.ts`) so the review's bundle carries no schemas: a whole question split into
+ * what the player holds, its key and the key as an answer (#467); one with no key yet as staged;
+ * or nothing that can be drawn.
+ */
+export type PreviewQuestion =
+  | { state: "keyed"; item: KeylessItem; key: Reveal; response: AnyResponse }
+  | { state: "unkeyed"; item: Record<string, unknown> }
+  | { state: "none" };
+
+/** A staged entry's preview: a question, a case study's six steps and its record, or nothing. */
+export type ReviewPreview =
+  | { kind: "none" }
+  | { kind: "item"; question: PreviewQuestion }
+  | {
+      kind: "case_study";
+      /** The patient record, when it is whole; a step is still shown without it. */
+      record: EhrRecord | null;
+      steps: PreviewQuestion[];
+    };
+
+/**
+ * An entry as the review list sends it: its preview and a case study's steps to finish worked
+ * out on the server, in place of the staged item itself.
+ */
+/** What every entry carries, whether it is the staged item's view or the list's. */
+export type ReviewEntryFields = Omit<ReviewEntryView, "item">;
+
+export interface ReviewListEntry extends ReviewEntryFields {
+  preview: ReviewPreview;
+  /** A case study's steps a teacher can open to finish it (`stepsNeedingAttention`). */
+  attention: StepAttention[];
+  /** False when the staged item could not be built at all (it is null). */
+  built: boolean;
 }
 
 /** Entries sit at `file order * POSITIONS_PER_FILE + place`; copied from `extractUnit.ts`. */
@@ -114,13 +153,13 @@ export function editHref(
 export const needsAttention = (entry: Pick<ReviewEntryView, "status">): boolean =>
   entry.status === "needs_answer" || entry.status === "needs_fix";
 
-export function matchesFilter(entry: ReviewEntryView, filter: ReviewFilter): boolean {
+export function matchesFilter(entry: ReviewEntryFields, filter: ReviewFilter): boolean {
   if (filter === "all") return true;
   if (filter === "duplicate") return entry.status !== "dropped" && isDuplicate(entry);
   return entry.status === filter;
 }
 
-export function filterCounts(entries: readonly ReviewEntryView[]): Record<ReviewFilter, number> {
+export function filterCounts(entries: readonly ReviewEntryFields[]): Record<ReviewFilter, number> {
   return Object.fromEntries(
     REVIEW_FILTERS.map(({ value }) => [
       value,
@@ -161,7 +200,7 @@ export interface ImportSummary {
 }
 
 function blocker(
-  entries: readonly ReviewEntryView[],
+  entries: readonly ReviewEntryFields[],
   status: "needs_answer" | "needs_fix",
 ): string | null {
   const count = entries.filter((entry) => entry.status === status).length;
@@ -182,7 +221,7 @@ function blocker(
  * What "Import" would bring in: every kept entry (not dropped, not "not importable"). It is blocked
  * while any of them needs an answer or a fix, and says why.
  */
-export function importSummary(entries: readonly ReviewEntryView[]): ImportSummary {
+export function importSummary(entries: readonly ReviewEntryFields[]): ImportSummary {
   const kept = entries.filter(
     (entry) => entry.status !== "dropped" && entry.status !== "not_importable",
   );
@@ -204,7 +243,7 @@ export function importSummary(entries: readonly ReviewEntryView[]): ImportSummar
  * out, each in one sentence.
  */
 export function importConfirmation(
-  entries: readonly ReviewEntryView[],
+  entries: readonly ReviewEntryFields[],
   quizName: string,
 ): string[] {
   const summary = importSummary(entries);
@@ -254,16 +293,16 @@ export function answerNotes(answers: { unmatched: number; dropped: number }): st
   ].filter((note): note is string => note !== null);
 }
 
-export interface FileGroup {
+export interface FileGroup<T extends ReviewEntryFields = ReviewEntryView> {
   name: string;
-  entries: ReviewEntryView[];
+  entries: T[];
 }
 
 /** Entries under their file, in upload order and source order; files with none are left out. */
-export function groupByFile(
-  entries: readonly ReviewEntryView[],
+export function groupByFile<T extends ReviewEntryFields>(
+  entries: readonly T[],
   fileNames: readonly string[],
-): FileGroup[] {
+): FileGroup<T>[] {
   const sorted = [...entries].sort((a, b) => a.position - b.position);
   const named = fileNames.map((name, place) => ({
     name,
