@@ -291,6 +291,20 @@ export default function InstructorGuide() {
             first.
           </p>
         </Topic>
+        <Topic id="class-trend" title="Over time">
+          <p>
+            Under <Ui>Progress</Ui>, <Ui>Over time</Ui> shows how the class is doing at each
+            clinical judgment step, one column per live session and closed assignment, oldest first.
+            Each step says its first and latest figure and how far it has moved, and the step that
+            is lowest now is named above them. A figure from fewer than 5 students is marked{" "}
+            <Ui>few answers</Ui> and left out of the change. Select{" "}
+            <Ui>Show the figures as a table</Ui> to read every figure.{" "}
+            <Ui>By client needs category</Ui> lists the eight categories and <Ui>No category</Ui>,
+            weakest first; one the class has not answered a question in says{" "}
+            <Ui>Not covered yet</Ui>. Trends appear after two live sessions or assignments.{" "}
+            <Ui>Download over time CSV</Ui> has the same figures.
+          </p>
+        </Topic>
         <Topic id="remove" title="Remove a student">
           <p>
             A removed student cannot rejoin with the link or code they have. To stop both working

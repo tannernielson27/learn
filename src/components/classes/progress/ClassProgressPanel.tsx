@@ -16,6 +16,8 @@ import {
 } from "@/lib/classes/progress";
 import { classTabPath } from "@/lib/classes/classTabs";
 import { formatPercent } from "@/lib/live/reportFormat";
+import type { ClassTrend } from "@/lib/classes/trend";
+import { ClassTrendSection } from "./ClassTrendSection";
 import { ProgressGrid } from "./ProgressGrid";
 import { SECTION_HEADING_CLASSES } from "@/components/ui/PageHeader";
 
@@ -24,6 +26,8 @@ export interface ClassProgressPanelProps {
   /** Null when it could not be read. */
   progress: ClassProgress | null;
   sort: ProgressSort;
+  /** The class over time (#619): null when it could not be read, left out when not read. */
+  trend?: ClassTrend | null;
 }
 
 const HEADING = SECTION_HEADING_CLASSES;
@@ -39,11 +43,12 @@ export const PROGRESS_EMPTY_BODY =
 /**
  * How each student in the class is doing (the class page's Progress tab): the students with the
  * lowest overall percent, the class's mean by clinical judgment step in the reports' bars, and a
+ * section on how the class is doing over time by step and client needs category (#619), and a
  * grid of students by live sessions and assignments, sortable by name or overall in the address.
  * Students taken off the class who left something behind have a grid of their own below, and count
  * in none of the class's figures. A Server Component: sorting is a link, so it needs no script.
  */
-export function ClassProgressPanel({ classId, progress, sort }: ClassProgressPanelProps) {
+export function ClassProgressPanel({ classId, progress, sort, trend }: ClassProgressPanelProps) {
   if (progress === null) {
     return (
       <section aria-labelledby="progress-heading">
@@ -147,6 +152,8 @@ export function ClassProgressPanel({ classId, progress, sort }: ClassProgressPan
               )}
             </div>
           </div>
+
+          {trend === undefined ? null : <ClassTrendSection classId={classId} trend={trend} />}
 
           <section aria-labelledby="grid-heading" className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">

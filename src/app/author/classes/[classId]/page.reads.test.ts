@@ -15,6 +15,7 @@ const STUDENT = "00000000-0000-4000-8000-0000000000d1";
 let rt = roundTrips();
 let detail: unknown;
 let progressFails: boolean;
+let trendFails: boolean;
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -44,6 +45,11 @@ vi.mock("@/lib/supabase/classProgress", () => ({
     rt.trip("progress", () => {
       if (progressFails) throw new Error("class progress could not be read");
       return { rows: [], steps: [] };
+    }),
+  readClassProgressTrend: () =>
+    rt.trip("trend", () => {
+      if (trendFails) throw new Error("class progress trend could not be read");
+      return { rows: [], term: [] };
     }),
   listClassSessions: () => rt.trip("sessions", []),
 }));
@@ -105,6 +111,7 @@ beforeEach(() => {
     timeZone: "America/Denver",
   };
   progressFails = false;
+  trendFails = false;
 });
 
 describe("the class page's round trips", () => {
@@ -125,6 +132,36 @@ describe("the class page's round trips", () => {
     detail = null;
     const result = await classPage("progress");
     expect(!result.ok && (result.error as Error).message).toBe("notFound");
+  });
+
+  // #619: the class over time is one more read on the Progress tab, beside the others.
+  it("adds exactly one read to the Progress tab, the trend, in the same wave", async () => {
+    const result = await classPage("progress");
+    expect(result.ok).toBe(true);
+    const names = rt.log.map((read) => read.name).filter((name) => name !== "auth");
+    expect(names.sort()).toEqual(["class", "progress", "roster", "trend"]);
+    expect(rt.log.filter((read) => read.name === "trend")).toHaveLength(1);
+    expect(rt.waveOf("trend")).toBe(2);
+    expect(rt.waveOf("progress")).toBe(2);
+    expect(result.waves).toBe(2);
+  });
+
+  it.each(["overview", "students", "sessions", "assignments", "settings"])(
+    "does not read the trend on the %s tab",
+    async (tab) => {
+      await classPage(tab);
+      expect(rt.waveOf("trend")).toBeUndefined();
+    },
+  );
+
+  it("still draws the Progress tab when only the trend read fails", async () => {
+    trendFails = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await classPage("progress");
+    expect(result.ok).toBe(true);
+    const props = (result.ok && (result.value as { props: Record<string, unknown> }).props) || {};
+    expect(props.trend).toBeNull();
+    expect(props.progress).not.toBeNull();
   });
 });
 

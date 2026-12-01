@@ -15,6 +15,10 @@ const GUARDED = [
   path.join(SRC, "lib", "classes", "progressCsv.ts"),
   path.join(SRC, "lib", "classes", "progressCsvRoute.ts"),
   path.join(SRC, "lib", "classes", "classProgressFixture.ts"),
+  // #619: the class over time, its CSV and its fixture.
+  path.join(SRC, "lib", "classes", "trend.ts"),
+  path.join(SRC, "lib", "classes", "trendCsv.ts"),
+  path.join(SRC, "lib", "classes", "trendFixture.ts"),
   path.join(SRC, "lib", "supabase", "classProgress.ts"),
 ];
 const GUARDED_DIR = path.join(SRC, "components", "classes", "progress");
@@ -60,5 +64,25 @@ describe("a class's progress stays with its teacher", () => {
   it("would catch it: the teacher's class page does reach it", () => {
     const classPage = path.join(SRC, "app", "author", "classes", "[classId]", "page.tsx");
     expect(offenders(classPage).length).toBeGreaterThan(0);
+  });
+
+  it("would catch the class over time too: the class page reaches the trend and its section", () => {
+    const classPage = path.join(SRC, "app", "author", "classes", "[classId]", "page.tsx");
+    const reached = [...reachable(classPage).keys()];
+    expect(reached).toContain(path.join(SRC, "lib", "classes", "trend.ts"));
+    expect(reached).toContain(path.join(GUARDED_DIR, "ClassTrendSection.tsx"));
+    const csvRoute = path.join(
+      SRC,
+      "app",
+      "author",
+      "classes",
+      "[classId]",
+      "progress",
+      "trend-csv",
+      "route.ts",
+    );
+    expect([...reachable(csvRoute).keys()]).toContain(
+      path.join(SRC, "lib", "classes", "trendCsv.ts"),
+    );
   });
 });

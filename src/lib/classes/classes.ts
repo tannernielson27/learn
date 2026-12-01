@@ -60,6 +60,11 @@ export function classProgressCsvPath(classId: string): string {
   return `${classPath(classId)}/progress/csv`;
 }
 
+/** The class over time (#619) as CSV, beside the grid's. */
+export function classTrendCsvPath(classId: string): string {
+  return `${classPath(classId)}/progress/trend-csv`;
+}
+
 /** Where a teacher picks a quiz to start a live session for this class. */
 export function classStartPath(classId: string): string {
   return `${classPath(classId)}/start`;

@@ -6,6 +6,7 @@ import { Notice } from "@/components/ui/Notice";
 import { classStartPath } from "@/lib/classes/classes";
 import { summarizeClass } from "@/lib/classes/classOverview";
 import type { ClassProgress, ProgressSort } from "@/lib/classes/progress";
+import type { ClassTrend } from "@/lib/classes/trend";
 import type { ClassTab } from "@/lib/classes/classTabs";
 import { stopSharingWarning } from "@/lib/practice/shares";
 import type { AssignmentSummary } from "@/lib/supabase/assignments";
@@ -49,6 +50,8 @@ export interface ClassPageViewProps {
   banks: readonly { id: string; name: string }[] | null;
   /** The class's progress, read on the Progress tab only; null when unread or unreadable. */
   progress?: ClassProgress | null;
+  /** The class over time (#619), read beside the progress; null when unread or unreadable. */
+  trend?: ClassTrend | null;
   /** How the Progress tab's grid is sorted, from the address. */
   progressSort?: ProgressSort;
   /** The class's live sessions, read on the Live sessions tab only. */
@@ -82,6 +85,7 @@ export function ClassPageView({
   shares,
   banks,
   progress = null,
+  trend = null,
   progressSort = "name",
   sessions = null,
   zones,
@@ -123,7 +127,12 @@ export function ClassPageView({
     ),
 
     progress: () => (
-      <ClassProgressPanel classId={detail.id} progress={progress} sort={progressSort} />
+      <ClassProgressPanel
+        classId={detail.id}
+        progress={progress}
+        sort={progressSort}
+        trend={trend}
+      />
     ),
 
     sessions: () => <ClassSessionsPanel classId={detail.id} sessions={sessions} />,

@@ -3,6 +3,8 @@ import {
   CLASS_NAME_ERROR,
   CLASSES_PATH,
   classPath,
+  classProgressCsvPath,
+  classTrendCsvPath,
   clipInviteToken,
   invitePath,
   inviteUrl,
@@ -22,6 +24,11 @@ describe("class routes", () => {
     expect(STUDENT_HOME).toBe("/learn");
     expect(CLASSES_PATH).toBe("/author/classes");
     expect(classPath("abc")).toBe("/author/classes/abc");
+  });
+
+  it("puts the progress grid's CSV and the over time CSV side by side", () => {
+    expect(classProgressCsvPath("abc")).toBe("/author/classes/abc/progress/csv");
+    expect(classTrendCsvPath("abc")).toBe("/author/classes/abc/progress/trend-csv");
   });
 
   it("builds the invite link from the site origin and the token", () => {

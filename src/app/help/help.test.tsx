@@ -138,6 +138,7 @@ describe("/help/instructor", () => {
       "class-code",
       "time-zone",
       "class-progress",
+      "class-trend",
       "remove",
       "assign-students",
       "assign-close",
