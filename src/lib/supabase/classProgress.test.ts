@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { buildClassProgress } from "@/lib/classes/progress";
+import { studentProgress } from "@/lib/classes/studentProgress";
 import {
   listClassSessions,
   NO_CATEGORY_KEY,
@@ -364,6 +366,146 @@ describe("listClassSessions", () => {
   it("is null when the list cannot be read", async () => {
     expect(
       await listClassSessions(fakeQuery({ data: null, error: { message: "x" } }).client, CLASS_ID),
+    ).toBeNull();
+  });
+});
+
+describe("readClassProgress for one student", () => {
+  const OTHER = "00000000-0000-4000-8000-0000000000d2";
+  const SESSION_2 = "00000000-0000-4000-8000-0000000000e2";
+  const ASSIGNMENT = "00000000-0000-4000-8000-0000000000f1";
+
+  /**
+   * The class as `class_progress` returns it: one row per student per activity (it cross-joins
+   * the students with the activities), so a student who missed a session still has its row, with
+   * `attended` false. STUDENT missed SESSION_2 and has not started ASSIGNMENT.
+   */
+  const classRows = [
+    progressRow(),
+    progressRow({
+      activity_id: SESSION_2,
+      title: "Renal",
+      occurred_at: "2026-10-20T15:00:00Z",
+      attended: false,
+      points: null,
+      possible: null,
+      percent: null,
+    }),
+    progressRow({
+      activity_kind: "assignment",
+      activity_id: ASSIGNMENT,
+      title: "Fluids",
+      occurred_at: "2026-10-25T15:00:00Z",
+      activity_state: "open",
+      attended: false,
+      status: "not_started",
+      attempts_used: 0,
+      points: null,
+      possible: null,
+      percent: null,
+    }),
+    ...[SESSION, SESSION_2].map((activity_id, index) =>
+      progressRow({
+        profile_id: OTHER,
+        display_name: "Ava Diaz",
+        email: "ava@example.test",
+        activity_id,
+        title: index === 0 ? "Cardiac" : "Renal",
+        occurred_at: index === 0 ? "2026-10-13T15:00:00Z" : "2026-10-20T15:00:00Z",
+        percent: "90.00",
+      }),
+    ),
+    progressRow({
+      profile_id: OTHER,
+      display_name: "Ava Diaz",
+      email: "ava@example.test",
+      activity_kind: "assignment",
+      activity_id: ASSIGNMENT,
+      title: "Fluids",
+      occurred_at: "2026-10-25T15:00:00Z",
+      activity_state: "open",
+      status: "submitted",
+      attempts_used: 1,
+      attempt_number: 1,
+      points: null,
+      possible: null,
+      percent: null,
+    }),
+  ];
+  const classSteps = [
+    { profile_id: STUDENT, step: 2, answered: 3, points: 2, possible: 3, mean_percent: "66.67" },
+    { profile_id: OTHER, step: 2, answered: 4, points: 4, possible: 4, mean_percent: "100" },
+    { profile_id: OTHER, step: 5, answered: 1, points: 0, possible: 1, mean_percent: "0" },
+  ];
+
+  /** `rpc(name).eq(column, value)?.range(from, to)`, filtering the class's rows as PostgREST would. */
+  function fakeFilteringRpc() {
+    const served: Record<string, number> = {};
+    const filters: [string, string, unknown][] = [];
+    const tables: Record<string, Record<string, unknown>[]> = {
+      class_progress: classRows,
+      class_progress_steps: classSteps,
+    };
+    const rpc = vi.fn((name: string) => {
+      const where: [string, unknown][] = [];
+      const builder = {
+        eq: (column: string, value: unknown) => {
+          filters.push([name, column, value]);
+          where.push([column, value]);
+          return builder;
+        },
+        range: async (from: number, to: number) => {
+          const rows = (tables[name] ?? []).filter((row) =>
+            where.every(([column, value]) => row[column] === value),
+          );
+          const data = rows.slice(from, to + 1);
+          served[name] = (served[name] ?? 0) + data.length;
+          return { data, error: null };
+        },
+      };
+      return builder;
+    });
+    return { client: { rpc } as unknown as Client, served, filters };
+  }
+
+  it("builds the same student page from that student's rows as from the whole class", async () => {
+    const whole = fakeFilteringRpc();
+    const before = studentProgress(
+      buildClassProgress(await readClassProgress(whole.client, CLASS_ID)),
+      STUDENT,
+    );
+    const one = fakeFilteringRpc();
+    const after = studentProgress(
+      buildClassProgress(await readClassProgress(one.client, CLASS_ID, STUDENT)),
+      STUDENT,
+    );
+    expect(before).not.toBeNull();
+    // Every activity is still on the timeline, the missed session and the unstarted assignment too.
+    expect(after?.timeline.map((entry) => entry.activity.id)).toEqual([
+      ASSIGNMENT,
+      SESSION_2,
+      SESSION,
+    ]);
+    expect(after).toEqual(before);
+    // Only the one student's rows cross the wire: 3 of 6, and 1 of 3 steps.
+    expect(whole.served).toEqual({ class_progress: 6, class_progress_steps: 3 });
+    expect(one.served).toEqual({ class_progress: 3, class_progress_steps: 1 });
+    expect(one.filters).toEqual([
+      ["class_progress", "profile_id", STUDENT],
+      ["class_progress_steps", "profile_id", STUDENT],
+    ]);
+    expect(whole.filters).toEqual([]);
+  });
+
+  it("is still not-found for someone with no rows in the class", async () => {
+    const one = fakeFilteringRpc();
+    const read = await readClassProgress(
+      one.client,
+      CLASS_ID,
+      "00000000-0000-4000-8000-0000000000d9",
+    );
+    expect(
+      studentProgress(buildClassProgress(read), "00000000-0000-4000-8000-0000000000d9"),
     ).toBeNull();
   });
 });

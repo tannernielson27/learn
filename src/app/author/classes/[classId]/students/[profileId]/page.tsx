@@ -29,7 +29,8 @@ export default async function ClassStudentPage({
   // Both start together; the class is awaited first, so a class this teacher cannot see is still
   // a 404 even when `class_progress` would have failed for it.
   const detailRead = readClass(supabase, classId);
-  const progressRead = readClassProgress(supabase, classId);
+  // Only this student's rows: their timeline still names every activity (see readClassProgress).
+  const progressRead = readClassProgress(supabase, classId, profileId);
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   progressRead.catch(() => undefined);
   const detail = await detailRead;
