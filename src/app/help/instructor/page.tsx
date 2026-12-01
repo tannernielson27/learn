@@ -142,9 +142,9 @@ export default function InstructorGuide() {
 
       <Section id="ai-import">
         <p>
-          Claude copies the questions in your documents into a quiz. It never writes an answer or a
-          rationale. If a quiz has no <Ui>Import with AI</Ui>, it is not turned on for your
-          workspace.
+          Claude copies the questions in your documents into a quiz. An import never writes an
+          answer or a rationale. If a quiz has no <Ui>Import with AI</Ui>, it is not turned on for
+          your workspace.
         </p>
         <Steps>
           <li>
@@ -205,15 +205,19 @@ export default function InstructorGuide() {
             Once nothing needs an answer or a fix, <Ui>Import</Ui> says what will be added and, once
             you confirm, adds every kept question to the quiz as a draft, all at once.{" "}
             <Ui>Drop the 3 that need attention</Ui> drops whatever still holds it back. Write a
-            rationale and publish each as usual. <Ui>Discard this import</Ui> keeps nothing. Either
-            way the uploaded files are deleted. An import left for 7 days is deleted.
+            rationale, or press <Ui>Suggest a rationale</Ui>, and publish each as usual.{" "}
+            <Ui>Discard this import</Ui> keeps nothing. Either way the uploaded files are deleted.
+            An import left for 7 days is deleted.
           </p>
         </Topic>
         <Topic id="ai-import-limits" title="Limits">
           <List>
-            <li>A missing answer or rationale is flagged for you, never made up.</li>
+            <li>An import flags a missing answer or rationale for you and never makes one up.</li>
             <li>Pictures are not imported. A question that needs one is flagged.</li>
-            <li>Your workspace has a monthly allowance. The upload page shows what is left.</li>
+            <li>
+              Your workspace has one monthly AI allowance for importing and drafting. The upload
+              page shows what is left.
+            </li>
             <li>One import holds up to 5 files, 100 PDF pages and 150 questions.</li>
           </List>
         </Topic>
@@ -241,6 +245,27 @@ export default function InstructorGuide() {
               Quality warnings, such as a select-all-that-apply question with every option correct,
               are advice and never block you.
             </li>
+          </List>
+        </Topic>
+        <Topic id="suggest-rationale" title="Suggest a rationale">
+          <p>
+            Once the question&apos;s answer is marked and saved, press <Ui>Suggest a rationale</Ui>{" "}
+            beside the <Ui>Rationale</Ui> box. Claude explains the answer you set and never changes
+            it. If it cannot explain your answer, it says so instead.
+          </p>
+          <List>
+            <li>
+              Each suggestion shows with <Ui>Use</Ui>, <Ui>Edit</Ui> and <Ui>Dismiss</Ui>.{" "}
+              <Ui>Use all</Ui> takes every one.
+            </li>
+            <li>It fills only empty boxes, never one you have written in.</li>
+            <li>
+              Nothing is saved until you press <Ui>Save draft</Ui> or <Ui>Publish</Ui>.
+            </li>
+            <li>
+              Text you keep is marked <Ui>Drafted with AI</Ui>. Students never see the mark.
+            </li>
+            <li>Each suggestion counts towards your workspace&apos;s monthly AI allowance.</li>
           </List>
         </Topic>
         <Topic id="history" title="History, duplicate and archive">

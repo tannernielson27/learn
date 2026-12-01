@@ -38,6 +38,14 @@ const READ_ONLY_SAFE_ACTIONS = new Set([
   "openPortalAction",
 ]);
 
+/**
+ * #622: Server Functions that answer a non-author with "This question no longer exists" instead of
+ * a redirect, as the route handlers do: the check is `authorForRoute`, handed to a src/lib function
+ * that refuses anyone but an author, and a read-only workspace, before any work. Those functions
+ * are listed below with the route handlers' and have their own tests for both refusals.
+ */
+const ANSWERING_ACTIONS = new Set(["suggestRationale"]);
+
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
@@ -110,6 +118,7 @@ describe("authoring guards", () => {
       const body = bodyOf(source, name);
       const guarded =
         /require(Author|Writer)\(/.test(body) ||
+        (ANSWERING_ACTIONS.has(name) && body.includes("author: authorForRoute")) ||
         helpers.some((helper) => body.includes(`${helper}(`));
       expect(guarded).toBe(true);
     });
@@ -118,6 +127,8 @@ describe("authoring guards", () => {
       const body = bodyOf(source, name);
       const gated =
         body.includes("requireWriter(") ||
+        // `suggestRationaleFor` refuses a read-only workspace itself (`suggest.test.ts`).
+        (ANSWERING_ACTIONS.has(name) && body.includes("author: authorForRoute")) ||
         writerHelpers.some((helper) => body.includes(`${helper}(`));
       expect(gated).toBe(true);
     });
@@ -134,5 +145,14 @@ describe("the guarded route handlers", () => {
     "src/lib/supabase/podiumRoute.ts",
   ])("%s checks the author", (file) => {
     expect(readFileSync(path.resolve(file), "utf8")).toMatch(/await authorForRoute\(\)/);
+  });
+
+  it("src/lib/aiDraft/suggest.ts checks the author, and a read-only workspace, first", () => {
+    const source = readFileSync(path.resolve("src/lib/aiDraft/suggest.ts"), "utf8");
+    const body = source.slice(source.indexOf("export async function suggestRationaleFor("));
+    const checked = body.indexOf('if (author.status !== "ok")');
+    expect(checked).toBeGreaterThan(-1);
+    expect(body.indexOf("if (author.readOnly)")).toBeGreaterThan(checked);
+    expect(body.indexOf('.from("items")')).toBeGreaterThan(body.indexOf("if (author.readOnly)"));
   });
 });

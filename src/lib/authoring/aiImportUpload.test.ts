@@ -82,9 +82,7 @@ describe("allowanceLine", () => {
     expect(allowanceLine(10, null)).toBe("About 40 documents left this month.");
     expect(allowanceLine(0.3, 1)).toBe("About 1 document left this month. 1 page left.");
     expect(allowanceLine(0.3, 12)).toBe("About 1 document left this month. 12 pages left.");
-    expect(allowanceLine(0.1, 50)).toBe(
-      "Your workspace has used this month's AI import allowance.",
-    );
+    expect(allowanceLine(0.1, 50)).toBe("Your workspace has used this month's AI allowance.");
   });
 });
 

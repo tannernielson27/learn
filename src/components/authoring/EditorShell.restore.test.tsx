@@ -35,6 +35,8 @@ describe("an editor opened on a restored version", () => {
       .click(screen.getByRole("button", { name: "Save draft" }));
     expect(onSaveDraft).toHaveBeenCalledWith(
       expect.objectContaining({ stem: "The stem as version 1 had it" }),
+      // The question's "Drafted with AI" marks ride along (#622); none here.
+      [],
     );
     expect(await screen.findByText("Draft saved.")).toBeInTheDocument();
     expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();

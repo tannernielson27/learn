@@ -15,6 +15,7 @@ import {
   RESULTS_PANEL_ID,
 } from "@/components/authoring/results/QuestionResultsPanel";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import { aiDraftEnabled } from "@/lib/ai/config";
 import { isUuid } from "@/lib/authoring/ids";
 import { readQuestionResults } from "@/lib/authoring/questionResultsData";
 import { requireAuthor } from "@/lib/authoring/session";
@@ -23,8 +24,12 @@ import { ITEM_TYPE_LABELS, ITEM_TYPES, type ItemType } from "@/lib/ngn/labels";
 import { fromItemRow } from "@/lib/supabase/itemRows";
 import { readQuestionAnswers } from "@/lib/supabase/questionStatsReads";
 import { Notice } from "@/components/ui/Notice";
+import { suggestRationale } from "./suggestRationale";
 
 export const metadata: Metadata = { title: "Edit question" };
+
+/** Suggest a rationale (#622) is a Server Action on this page, and waits on Claude. */
+export const maxDuration = 180;
 
 export default async function EditItemPage({ params }: PageProps<"/author/items/[itemId]">) {
   const { itemId } = await params;
@@ -35,7 +40,7 @@ export default async function EditItemPage({ params }: PageProps<"/author/items/
   const rowRead = supabase
     .from("items")
     .select(
-      "id, bank_id, type, cjmm_step, tags, version, status, content, answer_key, rationale, scoring",
+      "id, bank_id, type, cjmm_step, tags, version, status, content, answer_key, rationale, scoring, ai_drafted",
     )
     .eq("id", itemId)
     .maybeSingle();
@@ -44,7 +49,7 @@ export default async function EditItemPage({ params }: PageProps<"/author/items/
   // Read beside the item, which they do not depend on, rather than after it.
   const versionsRead = supabase
     .from("item_versions")
-    .select("version, created_at, snapshot")
+    .select("version, created_at, snapshot, ai_drafted")
     .eq("item_id", itemId)
     .order("version", { ascending: false })
     .limit(HISTORY_LIMIT + 1);
@@ -64,7 +69,9 @@ export default async function EditItemPage({ params }: PageProps<"/author/items/
     answers: answersRead,
   });
 
-  const editor = editorFor(row.id, row.type, storedItemOf(row));
+  const opened = editorFor(row.id, row.type, storedItemOf(row));
+  // The "Drafted with AI" marks are author-only (ADR 0018 decision 7), read here for the editor.
+  const editor = opened ? { ...opened, drafted: row.ai_drafted } : null;
 
   // A type with no editor yet has nowhere to show them, so they are left unused.
   const { data: versionRows, error: versionsError } = editor
@@ -127,6 +134,7 @@ export default async function EditItemPage({ params }: PageProps<"/author/items/
               truncated={versions.length > HISTORY_LIMIT}
               loadFailed={Boolean(versionsError)}
               published={row.status === "published"}
+              suggestRationale={aiDraftEnabled() ? suggestRationale.bind(null, row.id) : undefined}
               more={
                 <>
                   {duplicate("menu")}

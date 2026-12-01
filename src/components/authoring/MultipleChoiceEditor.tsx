@@ -11,6 +11,7 @@ import { nextOptionId } from "@/lib/authoring/freeIds";
 import { describeIssues } from "@/lib/authoring/issueMessages";
 import { multipleChoiceItemSchema, type ItemInputOf } from "@/lib/ngn/schemas";
 import { EditorShell, issueMessageId, type SaveResult } from "./EditorShell";
+import { RationaleSuggestionSlot } from "./RationaleSuggestions";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 import { CorrectToggle } from "./CorrectToggle";
 
@@ -19,9 +20,15 @@ export type { SaveResult };
 export interface MultipleChoiceEditorProps {
   initialValues: MultipleChoiceFormValues;
   /** Stores the form as it is, complete or not. Never publishes. */
-  onSaveDraft: (values: MultipleChoiceFormValues) => Promise<SaveResult>;
+  onSaveDraft: (
+    values: MultipleChoiceFormValues,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
   /** Called only with schema-valid item input. */
-  onPublish: (item: ItemInputOf<"multiple_choice">) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"multiple_choice">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 const MAX_OPTIONS = 6;
@@ -78,6 +85,7 @@ export function MultipleChoiceEditor({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">
@@ -150,6 +158,7 @@ export function MultipleChoiceEditor({
                 className={fieldClass}
                 {...register(`options.${index}.rationale`)}
               />
+              <RationaleSuggestionSlot field={`options.${index}.rationale`} />
               {fields.length > MIN_OPTIONS ? (
                 <div>
                   <Button type="button" variant="ghost" size="sm" onClick={() => remove(index)}>

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, type ReactNode } from "react";
+import type { SuggestRationaleResult } from "@/lib/authoring/rationaleSuggestion";
 import type { EhrRecord } from "@/lib/ngn/schemas";
 
 /** Where an editor is open: on its own page, or as a step of a case study. */
@@ -42,6 +43,15 @@ export interface ItemEditorHost {
    * Publish (#563). A standalone question's page passes them; a case study's step has none.
    */
   more?: ReactNode;
+  /**
+   * AI drafting on this question (#622, ADR 0018). `drafted` is the "Drafted with AI" marks it
+   * was saved with; `suggest` is the Server Action bound to the question, present only when
+   * drafting is on. Set by `ItemEditorLoader` from its own props, never by a Save-only host.
+   */
+  ai?: {
+    drafted: readonly string[];
+    suggest?: () => Promise<SuggestRationaleResult>;
+  };
 }
 
 const STANDALONE: ItemEditorHost = { inCaseStudy: false };

@@ -27,7 +27,7 @@ export const PROVIDERS = [
   },
   {
     name: "Anthropic",
-    does: "Provides the AI model behind AI import. It receives the text of the documents a teacher imports, and nothing that identifies the teacher.",
+    does: "Provides the AI model behind AI import and AI drafting. It receives the text of the documents a teacher imports, and the text, answer key and rationale of a question a teacher drafts from, with a case study's patient record up to that step. It receives nothing that identifies the teacher, and nothing about any student.",
   },
   {
     name: "Cloudflare",

@@ -71,12 +71,14 @@ export default defineConfig({
         // #360: with the local stack, the app's own mail (the welcome email) goes to its Mailpit,
         // where e2e/mailbox.ts reads it. A production build sends to Mailpit only when told to.
         // #345: AI import answers from the fake client (src/lib/ai/fakeClaude.ts), so no
-        // e2e run ever calls Claude. The fake is refused on a production deployment.
+        // e2e run ever calls Claude. The fake is refused on a production deployment. #622: AI
+        // drafting (Suggest a rationale) is on here too, answered by the same fake client.
         env:
           process.env.E2E_AUTH === "1"
             ? {
                 SUPABASE_MAILBOX_URL: process.env.SUPABASE_MAILBOX_URL ?? "http://127.0.0.1:55324",
                 AI_IMPORT_FAKE: "1",
+                AI_DRAFT_ENABLED: "1",
               }
             : undefined,
         url: baseURL,

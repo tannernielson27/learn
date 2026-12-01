@@ -21,8 +21,14 @@ import { fieldClasses } from "@/components/ui/fieldClasses";
 
 export interface HighlightTextEditorProps {
   initialValues: HighlightTextFormValues;
-  onSaveDraft: (values: HighlightTextFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"highlight_text">) => Promise<SaveResult>;
+  onSaveDraft: (
+    values: HighlightTextFormValues,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"highlight_text">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 const fieldClass = fieldClasses("px-3 py-2 text-base");
@@ -115,6 +121,7 @@ export function HighlightTextEditor({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">

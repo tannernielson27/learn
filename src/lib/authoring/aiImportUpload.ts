@@ -70,7 +70,7 @@ export function allowanceLine(remainingUsd: number, remainingPages: number | nul
   const documents = Math.max(0, Math.floor(remainingUsd / COST_PER_DOCUMENT_USD));
   const base =
     documents === 0
-      ? "Your workspace has used this month's AI import allowance."
+      ? "Your workspace has used this month's AI allowance."
       : `About ${documents} ${documents === 1 ? "document" : "documents"} left this month.`;
   if (remainingPages === null || documents === 0) return base;
   return `${base} ${remainingPages} ${remainingPages === 1 ? "page" : "pages"} left.`;
@@ -86,8 +86,7 @@ export const AI_IMPORT_MESSAGES = {
   rights: "Confirm you may use this content and that it has no real patient information.",
   rate_limited: "You have sent a lot of requests this hour. Wait a while, then try again.",
   review_limited: "That is a lot of changes at once. Wait a minute, then try again.",
-  cap_reached:
-    "Your workspace has reached this month's AI import allowance. Nothing more was charged.",
+  cap_reached: "Your workspace has reached this month's AI allowance. Nothing more was charged.",
   claude_failed:
     "Claude is unavailable right now. Try again later; nothing was charged for the part that failed.",
   bad_answer: "Claude's answer for part of this file could not be read. Try again.",

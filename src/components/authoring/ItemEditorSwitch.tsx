@@ -65,8 +65,11 @@ const BowtieEditor = dynamic(() => import("./BowtieEditor").then((module) => mod
   loading,
 });
 
-/** An editor to open: the row it edits, its type and the form it opens with. */
-export type ItemEditorLoaderProps =
+/**
+ * An editor to open: the row it edits, its type and the form it opens with, and the "Drafted
+ * with AI" marks it was saved with (#622).
+ */
+export type ItemEditorLoaderProps = { drafted?: readonly string[] } & (
   | { itemId: string; type: "multiple_choice"; initialValues: MultipleChoiceFormValues }
   | { itemId: string; type: "multiple_response"; initialValues: MultipleResponseFormValues }
   | { itemId: string; type: "multiple_response_grouping"; initialValues: GroupingFormValues }
@@ -80,14 +83,15 @@ export type ItemEditorLoaderProps =
   | { itemId: string; type: "dragdrop_cloze"; initialValues: DragDropFormValues }
   | { itemId: string; type: "dragdrop_rationale"; initialValues: DragDropFormValues }
   | { itemId: string; type: "ordered_response"; initialValues: OrderedResponseFormValues }
-  | { itemId: string; type: "bowtie"; initialValues: BowtieFormValues };
+  | { itemId: string; type: "bowtie"; initialValues: BowtieFormValues }
+);
 
 export interface ItemEditorSwitchProps {
   editor: ItemEditorLoaderProps;
   /** Save is handed the form's values; the server reads them with the type's own draft check. */
-  onSaveDraft: (values: unknown) => Promise<SaveResult>;
+  onSaveDraft: (values: unknown, drafted?: readonly string[]) => Promise<SaveResult>;
   /** Publish is handed the item input the form builds. */
-  onPublish: (input: unknown) => Promise<SaveResult>;
+  onPublish: (input: unknown, drafted?: readonly string[]) => Promise<SaveResult>;
 }
 
 /**

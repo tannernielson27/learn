@@ -35,6 +35,7 @@ import { isUuid } from "@/lib/authoring/ids";
 import { withinItemSizeLimit } from "@/lib/authoring/payloadSize";
 import { checkPublishable } from "@/lib/authoring/publishCheck";
 import { checkRateLimit, isRateLimitedError, RATE_LIMIT_ERRORS } from "@/lib/authoring/rateLimit";
+import { keptDraftedMarks } from "@/lib/authoring/rationaleSuggestion";
 import { requireWriter } from "@/lib/authoring/writer";
 import { nextPublishedVersion } from "@/lib/authoring/versions";
 import type { ItemType } from "@/lib/ngn/labels";
@@ -76,6 +77,7 @@ async function saveDraft<Values>(
   values: unknown,
   parse: (values: unknown) => DraftParseResult<Values>,
   toInput: (values: Values) => unknown,
+  drafted: unknown,
 ): Promise<SaveResult> {
   if (!isUuid(itemId)) return GONE;
   if (!withinItemSizeLimit(values)) return TOO_LARGE;
@@ -97,6 +99,8 @@ async function saveDraft<Values>(
       scoring: row.scoring,
       tags: row.tags,
       cjmm_step: pinned ?? row.cjmm_step,
+      // Author-only (ADR 0018 decision 7): which rationale text was drafted with AI and kept.
+      ai_drafted: keptDraftedMarks(drafted, row.rationale),
       status: "draft",
     })
     .eq("id", itemId)
@@ -116,7 +120,12 @@ async function saveDraft<Values>(
  * within the size limit, and appends a snapshot to its version history. The server sets the version
  * (from stored history) and the id (from the route); neither is taken from the submitted item.
  */
-async function publish(itemId: string, type: ItemType, input: unknown): Promise<SaveResult> {
+async function publish(
+  itemId: string,
+  type: ItemType,
+  input: unknown,
+  drafted: unknown,
+): Promise<SaveResult> {
   if (!isUuid(itemId)) return GONE;
   if (!withinItemSizeLimit(input)) return TOO_LARGE;
   const checked = checkPublishable(input, type);
@@ -139,6 +148,7 @@ async function publish(itemId: string, type: ItemType, input: unknown): Promise<
   const pinned = await pinnedStepFor(supabase, itemId);
   const item = { ...checked.item, id: itemId, version, ...(pinned ? { cjmmStep: pinned } : {}) };
   const row = toItemRow(item);
+  const aiDrafted = keptDraftedMarks(drafted, row.rationale);
 
   const { data, error } = await supabase
     .from("items")
@@ -150,6 +160,7 @@ async function publish(itemId: string, type: ItemType, input: unknown): Promise<
       tags: row.tags,
       cjmm_step: row.cjmm_step,
       version,
+      ai_drafted: aiDrafted,
       status: "published",
     })
     .eq("id", itemId)
@@ -165,6 +176,8 @@ async function publish(itemId: string, type: ItemType, input: unknown): Promise<
     org_id: orgId,
     version,
     snapshot: JSON.parse(JSON.stringify(item)) as Json,
+    // Beside the snapshot, never in it: learn.v1 does not carry the marks (ADR 0018).
+    ai_drafted: aiDrafted,
   });
   if (isRateLimitedError(versionError)) return LIMITED;
   if (versionError) {
@@ -181,6 +194,7 @@ async function publish(itemId: string, type: ItemType, input: unknown): Promise<
 export async function saveMultipleChoiceDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -188,16 +202,22 @@ export async function saveMultipleChoiceDraft(
     values,
     parseMultipleChoiceDraft,
     fromMultipleChoiceForm,
+    drafted,
   );
 }
 
-export async function publishMultipleChoice(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "multiple_choice", input);
+export async function publishMultipleChoice(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "multiple_choice", input, drafted);
 }
 
 export async function saveMultipleResponseDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -205,30 +225,45 @@ export async function saveMultipleResponseDraft(
     values,
     parseMultipleResponseDraft,
     fromMultipleResponseForm,
+    drafted,
   );
 }
 
-export async function publishMultipleResponse(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "multiple_response", input);
+export async function publishMultipleResponse(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "multiple_response", input, drafted);
 }
 
-export async function saveGroupingDraft(itemId: string, values: unknown): Promise<SaveResult> {
+export async function saveGroupingDraft(
+  itemId: string,
+  values: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
   return saveDraft(
     itemId,
     "multiple_response_grouping",
     values,
     parseGroupingDraft,
     fromGroupingForm,
+    drafted,
   );
 }
 
-export async function publishGrouping(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "multiple_response_grouping", input);
+export async function publishGrouping(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "multiple_response_grouping", input, drafted);
 }
 
 export async function saveMatrixMultipleChoiceDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -236,19 +271,22 @@ export async function saveMatrixMultipleChoiceDraft(
     values,
     parseMatrixDraft,
     fromMatrixMultipleChoiceForm,
+    drafted,
   );
 }
 
 export async function publishMatrixMultipleChoice(
   itemId: string,
   input: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
-  return publish(itemId, "matrix_multiple_choice", input);
+  return publish(itemId, "matrix_multiple_choice", input, drafted);
 }
 
 export async function saveMatrixMultipleResponseDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -256,41 +294,68 @@ export async function saveMatrixMultipleResponseDraft(
     values,
     parseMatrixDraft,
     fromMatrixMultipleResponseForm,
+    drafted,
   );
 }
 
 export async function publishMatrixMultipleResponse(
   itemId: string,
   input: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
-  return publish(itemId, "matrix_multiple_response", input);
+  return publish(itemId, "matrix_multiple_response", input, drafted);
 }
 
-export async function saveDropdownTableDraft(itemId: string, values: unknown): Promise<SaveResult> {
+export async function saveDropdownTableDraft(
+  itemId: string,
+  values: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
   return saveDraft(
     itemId,
     "dropdown_table",
     values,
     parseDropdownTableDraft,
     fromDropdownTableForm,
+    drafted,
   );
 }
 
-export async function publishDropdownTable(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "dropdown_table", input);
+export async function publishDropdownTable(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "dropdown_table", input, drafted);
 }
 
-export async function saveDropdownClozeDraft(itemId: string, values: unknown): Promise<SaveResult> {
-  return saveDraft(itemId, "dropdown_cloze", values, parseClozeDraft, fromDropdownClozeForm);
+export async function saveDropdownClozeDraft(
+  itemId: string,
+  values: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return saveDraft(
+    itemId,
+    "dropdown_cloze",
+    values,
+    parseClozeDraft,
+    fromDropdownClozeForm,
+    drafted,
+  );
 }
 
-export async function publishDropdownCloze(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "dropdown_cloze", input);
+export async function publishDropdownCloze(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "dropdown_cloze", input, drafted);
 }
 
 export async function saveDropdownRationaleDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -298,33 +363,45 @@ export async function saveDropdownRationaleDraft(
     values,
     parseClozeDraft,
     fromDropdownRationaleForm,
+    drafted,
   );
 }
 
 export async function publishDropdownRationale(
   itemId: string,
   input: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
-  return publish(itemId, "dropdown_rationale", input);
+  return publish(itemId, "dropdown_rationale", input, drafted);
 }
 
-export async function saveHighlightTextDraft(itemId: string, values: unknown): Promise<SaveResult> {
+export async function saveHighlightTextDraft(
+  itemId: string,
+  values: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
   return saveDraft(
     itemId,
     "highlight_text",
     values,
     parseHighlightTextDraft,
     fromHighlightTextForm,
+    drafted,
   );
 }
 
-export async function publishHighlightText(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "highlight_text", input);
+export async function publishHighlightText(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "highlight_text", input, drafted);
 }
 
 export async function saveHighlightTableDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -332,24 +409,45 @@ export async function saveHighlightTableDraft(
     values,
     parseHighlightTableDraft,
     fromHighlightTableForm,
+    drafted,
   );
 }
 
-export async function publishHighlightTable(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "highlight_table", input);
+export async function publishHighlightTable(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "highlight_table", input, drafted);
 }
 
-export async function saveDragdropClozeDraft(itemId: string, values: unknown): Promise<SaveResult> {
-  return saveDraft(itemId, "dragdrop_cloze", values, parseDragDropDraft, fromDragdropClozeForm);
+export async function saveDragdropClozeDraft(
+  itemId: string,
+  values: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return saveDraft(
+    itemId,
+    "dragdrop_cloze",
+    values,
+    parseDragDropDraft,
+    fromDragdropClozeForm,
+    drafted,
+  );
 }
 
-export async function publishDragdropCloze(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "dragdrop_cloze", input);
+export async function publishDragdropCloze(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "dragdrop_cloze", input, drafted);
 }
 
 export async function saveDragdropRationaleDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -357,19 +455,22 @@ export async function saveDragdropRationaleDraft(
     values,
     parseDragDropDraft,
     fromDragdropRationaleForm,
+    drafted,
   );
 }
 
 export async function publishDragdropRationale(
   itemId: string,
   input: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
-  return publish(itemId, "dragdrop_rationale", input);
+  return publish(itemId, "dragdrop_rationale", input, drafted);
 }
 
 export async function saveOrderedResponseDraft(
   itemId: string,
   values: unknown,
+  drafted?: unknown,
 ): Promise<SaveResult> {
   return saveDraft(
     itemId,
@@ -377,17 +478,30 @@ export async function saveOrderedResponseDraft(
     values,
     parseOrderedResponseDraft,
     fromOrderedResponseForm,
+    drafted,
   );
 }
 
-export async function publishOrderedResponse(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "ordered_response", input);
+export async function publishOrderedResponse(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "ordered_response", input, drafted);
 }
 
-export async function saveBowtieDraft(itemId: string, values: unknown): Promise<SaveResult> {
-  return saveDraft(itemId, "bowtie", values, parseBowtieDraft, fromBowtieForm);
+export async function saveBowtieDraft(
+  itemId: string,
+  values: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return saveDraft(itemId, "bowtie", values, parseBowtieDraft, fromBowtieForm, drafted);
 }
 
-export async function publishBowtie(itemId: string, input: unknown): Promise<SaveResult> {
-  return publish(itemId, "bowtie", input);
+export async function publishBowtie(
+  itemId: string,
+  input: unknown,
+  drafted?: unknown,
+): Promise<SaveResult> {
+  return publish(itemId, "bowtie", input, drafted);
 }

@@ -15,8 +15,8 @@ import { CorrectToggle } from "./CorrectToggle";
 
 export interface BowtieEditorProps {
   initialValues: BowtieFormValues;
-  onSaveDraft: (values: BowtieFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"bowtie">) => Promise<SaveResult>;
+  onSaveDraft: (values: BowtieFormValues, drafted?: readonly string[]) => Promise<SaveResult>;
+  onPublish: (item: ItemInputOf<"bowtie">, drafted?: readonly string[]) => Promise<SaveResult>;
 }
 
 const DIRTY = { shouldDirty: true } as const;
@@ -133,6 +133,7 @@ export function BowtieEditor({ initialValues, onSaveDraft, onPublish }: BowtieEd
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">

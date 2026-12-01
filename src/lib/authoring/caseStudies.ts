@@ -184,7 +184,7 @@ export async function reorderSteps(
  * tables, so PostgREST refuses an unnamed embed as ambiguous.
  */
 export const CASE_STUDY_WITH_STEPS =
-  "id, bank_id, title, tags, status, ehr, case_study_items!case_study_items_case_org_fkey (position, item_id, items!case_study_items_item_org_fkey (id, type, cjmm_step, tags, version, status, content, answer_key, rationale, scoring))" as const;
+  "id, bank_id, title, tags, status, ehr, case_study_items!case_study_items_case_org_fkey (position, item_id, items!case_study_items_item_org_fkey (id, type, cjmm_step, tags, version, status, content, answer_key, rationale, scoring, ai_drafted))" as const;
 
 /** A step item as the builder reads it: its stored columns and whether it is published. */
 type StoredStepItem = Parameters<typeof fromItemRow>[0] & { status: string };

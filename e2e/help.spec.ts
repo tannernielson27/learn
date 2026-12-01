@@ -124,7 +124,7 @@ test("the teacher guide explains AI import, with its review screen", async ({ pa
     page.getByRole("heading", { level: 2, name: "Import questions with AI", exact: true }),
   ).toBeInViewport();
   const section = page.locator("section#ai-import");
-  await expect(section).toContainText("It never writes an answer or a rationale.");
+  await expect(section).toContainText("An import never writes an answer or a rationale.");
   await expect(section.getByRole("img")).toBeVisible();
 });
 

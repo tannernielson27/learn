@@ -132,6 +132,7 @@ describe("/help/instructor", () => {
       "ai-import-finish",
       "ai-import-limits",
       "publish",
+      "suggest-rationale",
       "history",
       "case-studies",
       "invite",
@@ -192,7 +193,9 @@ describe("/help/instructor", () => {
       /Needs a fix/,
       /Not importable/,
       /Pictures are not imported/,
-      /monthly allowance/,
+      /one monthly AI allowance for importing and drafting/,
+      /press Suggest a rationale/,
+      /An import flags a missing answer or rationale/,
       /uploaded files are deleted/,
     ]) {
       expect(section).toHaveTextContent(words);
@@ -201,6 +204,29 @@ describe("/help/instructor", () => {
       "alt",
       expect.stringMatching(/review/i),
     );
+  });
+
+  // #622: what Suggest a rationale does, and what it will not do.
+  it("says what Suggest a rationale drafts, keeps and marks", () => {
+    const { container } = render(<InstructorGuide />);
+    const topic = container.querySelector("#suggest-rationale") as HTMLElement;
+    expect(within(topic).getByRole("heading", { level: 3 })).toHaveTextContent(
+      "Suggest a rationale",
+    );
+    for (const words of [
+      /answer is marked and saved/,
+      /beside the Rationale box/,
+      /explains the answer you set and never changes it/,
+      /If it cannot explain your answer, it says so instead/,
+      /Use, Edit and Dismiss/,
+      /Use all takes every one/,
+      /fills only empty boxes/,
+      /Nothing is saved until you press Save/,
+      /marked Drafted with AI\. Students never see the mark/,
+      /monthly AI allowance/,
+    ]) {
+      expect(topic).toHaveTextContent(words);
+    }
   });
 
   it("gives every image alt text and its size", () => {

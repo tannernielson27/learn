@@ -22,8 +22,11 @@ import { CorrectToggle } from "./CorrectToggle";
 
 export interface GroupingEditorProps {
   initialValues: GroupingFormValues;
-  onSaveDraft: (values: GroupingFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"multiple_response_grouping">) => Promise<SaveResult>;
+  onSaveDraft: (values: GroupingFormValues, drafted?: readonly string[]) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"multiple_response_grouping">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 // Limits from the schema: 2 to 8 groups, 2 to 4 options per group.
@@ -202,6 +205,7 @@ export function GroupingEditor({ initialValues, onSaveDraft, onPublish }: Groupi
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">

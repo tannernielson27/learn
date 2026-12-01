@@ -22,8 +22,14 @@ import { CorrectToggle } from "./CorrectToggle";
 
 export interface DropdownTableEditorProps {
   initialValues: DropdownTableFormValues;
-  onSaveDraft: (values: DropdownTableFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"dropdown_table">) => Promise<SaveResult>;
+  onSaveDraft: (
+    values: DropdownTableFormValues,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"dropdown_table">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 // Limits from the schema: 2 to 8 rows, 2 to 6 choices per row.
@@ -209,6 +215,7 @@ export function DropdownTableEditor({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">

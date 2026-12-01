@@ -176,6 +176,8 @@ describe("tags in every item editor", () => {
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     expect(onSaveDraft).toHaveBeenCalledWith(
       expect.objectContaining({ tags: ["Physiological Adaptation", "sepsis"], cjmmStep: 1 }),
+      // The question's "Drafted with AI" marks ride along (#622); none here.
+      [],
     );
     expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
   });

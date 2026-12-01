@@ -11,12 +11,19 @@ import {
 import { describeIssues } from "@/lib/authoring/issueMessages";
 import { orderedResponseItemSchema, type ItemInputOf } from "@/lib/ngn/schemas";
 import { EditorShell, issueMessageId, type SaveResult } from "./EditorShell";
+import { RationaleSuggestionSlot } from "./RationaleSuggestions";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 
 export interface OrderedResponseEditorProps {
   initialValues: OrderedResponseFormValues;
-  onSaveDraft: (values: OrderedResponseFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"ordered_response">) => Promise<SaveResult>;
+  onSaveDraft: (
+    values: OrderedResponseFormValues,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"ordered_response">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 // Limits from the schema: 4 to 6 steps.
@@ -127,6 +134,7 @@ export function OrderedResponseEditor({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">
@@ -169,11 +177,13 @@ export function OrderedResponseEditor({
                 id={`${stepId(index)}-why`}
                 rows={2}
                 className={fieldClass}
+                name={`steps.${index}.rationale`}
                 value={step.rationale}
                 onChange={(event) =>
                   setValue(`steps.${index}.rationale`, event.target.value, DIRTY)
                 }
               />
+              <RationaleSuggestionSlot field={`steps.${index}.rationale`} />
               <div className="flex flex-wrap gap-2">
                 <Button
                   id={`${stepId(index)}-up`}
