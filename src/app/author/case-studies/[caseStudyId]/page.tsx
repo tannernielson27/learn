@@ -57,6 +57,11 @@ export default async function CaseStudyPage({
   if (!isUuid(caseStudyId)) notFound();
 
   const { supabase } = await requireAuthor(`/author/case-studies/${caseStudyId}`);
+  // Both start together; the case study is awaited first, so one this author cannot see is still
+  // a 404 whatever the classes read does.
+  const classesRead = listClasses(supabase);
+  // Awaited below; this only keeps a failure from going unobserved if the page stops first.
+  classesRead.catch(() => undefined);
   // Authors may read their own org's keys (ADR 0003): each step's editor needs them.
   const { data: row } = await supabase
     .from("case_studies")
@@ -65,7 +70,7 @@ export default async function CaseStudyPage({
     .maybeSingle();
   if (!row) notFound();
   // ADR 0013: "For a class" beside Start, only where a published case study can be started.
-  const classes = row.status === "published" ? await listClasses(supabase) : null;
+  const classes = row.status === "published" ? await classesRead : null;
 
   // The rail and the blockers describe publishing, so a step is ready once it is published and
   // carries the rationale publishing now needs.
