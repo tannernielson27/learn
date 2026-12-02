@@ -180,7 +180,9 @@ test("a student's phone is handed no Drafted with AI mark, before or after the r
 
   // After the reveal the student reads the teacher's rationale, and still no mark.
   await page.getByRole("button", { name: "Show answer", exact: true }).click();
-  await expect(phone.getByRole("complementary", { name: "Score", exact: true })).toBeVisible({
+  // The phone did not answer, so its reveal is RevealedItem's "did not answer" view (with the
+  // rationale beneath), not the Score aside a phone that answered gets.
+  await expect(phone.getByText("You did not answer this question.", { exact: true })).toBeVisible({
     timeout: 15_000,
   });
   const view = await context.request.post("/api/live/view", {
