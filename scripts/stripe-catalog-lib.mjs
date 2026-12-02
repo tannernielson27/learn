@@ -1,23 +1,62 @@
-// #518: what `scripts/stripe-catalog.mjs` decides, kept free of I/O so it can be unit-tested
+// #518, #660: what `scripts/stripe-catalog.mjs` decides, kept free of I/O so it can be unit-tested
 // (scripts/stripe-catalog.test.ts). The runner builds the Stripe client and prints.
 //
-// Idempotent by lookup, never by memory: the price is found by its lookup key, the product by the
-// price (or by its metadata), the Customer Portal configuration by its metadata. Something that
-// exists is reported and never changed; something that exists with the wrong terms is reported
-// as a mismatch for the owner to settle in the dashboard, and the run exits non-zero.
+// Idempotent by lookup, never by memory: each price is found by its lookup key, each product by
+// its metadata (or by one of its prices), the Customer Portal configuration by its metadata.
+// Something that exists is reported and left alone, with one exception: a product whose name (or
+// missing metadata) is not the catalog's is updated, which is how #518's "LeaRN workspace" becomes
+// "LeaRN Team" (ADR 0020). Something that exists with the wrong terms is reported as a mismatch
+// for the owner to settle in the dashboard; the run then writes nothing at all and exits non-zero.
 
-export const PRODUCT_NAME = "LeaRN workspace";
-export const PRODUCT_DESCRIPTION = "LeaRN for one workspace, up to 10 teachers.";
-export const PRODUCT_METADATA = { learn_catalog: "workspace" };
+/**
+ * The two products (ADR 0020). Team keeps #518's metadata, so the live product is found and renamed
+ * rather than made again.
+ */
+export const CATALOG_PRODUCTS = [
+  {
+    plan: "individual",
+    name: "LeaRN Individual",
+    description: "LeaRN for one teacher.",
+    metadata: { learn_catalog: "individual" },
+  },
+  {
+    plan: "team",
+    name: "LeaRN Team",
+    description: "LeaRN for one workspace, up to 10 teachers.",
+    metadata: { learn_catalog: "workspace" },
+  },
+];
 
-export const PRICE_LOOKUP_KEY = "learn_monthly_v1";
-export const PRICE_TERMS = {
-  unit_amount: 3999,
-  currency: "usd",
-  interval: "month",
-  interval_count: 1,
-};
+/**
+ * The six prices (ADR 0020), US cents. `interval: null` is a one-time price: the semester pass,
+ * whose five months the app grants. `cadence` matches PRICE_LOOKUP_KEYS in
+ * src/lib/billing/stripeConfig.ts, which the test holds to this list. A price's terms never change:
+ * new terms are a new lookup key.
+ */
+export const CATALOG_PRICES = [
+  price("individual", "month", "learn_individual_monthly_v1", 1499, "month", "monthly"),
+  price("individual", "year", "learn_individual_annual_v1", 12900, "year", "annual"),
+  price("individual", "semester", "learn_individual_semester_v1", 6900, null, "semester"),
+  price("team", "month", "learn_monthly_v1", 3999, "month", "monthly"),
+  price("team", "year", "learn_team_annual_v1", 39900, "year", "annual"),
+  price("team", "semester", "learn_team_semester_v1", 19900, null, "semester"),
+];
 
+function price(product, cadence, lookupKey, unitAmount, interval, label) {
+  const name = CATALOG_PRODUCTS.find((candidate) => candidate.plan === product).name;
+  return {
+    product,
+    cadence,
+    lookupKey,
+    unitAmount,
+    currency: "usd",
+    interval,
+    intervalCount: 1,
+    nickname: `${name} ${label}`,
+  };
+}
+
+export const PORTAL_NAME = "LeaRN";
 export const PORTAL_METADATA = { learn_catalog: "portal_v1" };
 
 /** ADR 0016: cancel at period end, card and invoices, no plan changes, a trial keeps going. */
@@ -32,9 +71,10 @@ export const PORTAL_FEATURES = {
 export const USAGE = `Usage: pnpm stripe:catalog [-- --live]
 
 Reads STRIPE_SECRET_KEY from the environment (pnpm stripe:catalog loads .env.local if it exists;
-or: node --env-file=.env.local scripts/stripe-catalog.mjs). Finds or creates the "${PRODUCT_NAME}"
-product, its $39.99 monthly price with lookup key ${PRICE_LOOKUP_KEY}, and the Customer Portal
-configuration. Running it again changes nothing.
+or: node --env-file=.env.local scripts/stripe-catalog.mjs). Finds or creates two products
+(${CATALOG_PRODUCTS.map((product) => product.name).join(", ")}), six prices by lookup key
+(${CATALOG_PRICES.map((price) => price.lookupKey).join(", ")}),
+and the Customer Portal configuration. Running it again changes nothing.
 
   --live   required to run with a live key (sk_live_, rk_live_). Without it a live key is refused.
   --help   this text.`;
@@ -110,18 +150,46 @@ function hasMetadata(metadata, want) {
   return Object.entries(want).every(([key, value]) => metadata?.[key] === value);
 }
 
-/** What is wrong with a price that carries the lookup key, or an empty list. */
-export function priceProblems(price) {
+/** @param {{ interval: string | null, intervalCount: number }} terms */
+function describeBilling(terms) {
+  if (!terms.interval) return "one-time";
+  return terms.intervalCount === 1
+    ? `recurring every ${terms.interval}`
+    : `recurring every ${terms.intervalCount} ${terms.interval}s`;
+}
+
+/** The id of a Stripe object field that may be expanded. */
+function idOf(field) {
+  return typeof field === "string" ? field : field?.id;
+}
+
+/**
+ * What is wrong with a price that carries a catalog lookup key, or an empty list.
+ * @param {any} price the Stripe price
+ * @param {(typeof CATALOG_PRICES)[number]} want
+ */
+export function priceProblems(price, want) {
   const problems = [];
   if (!price.active) problems.push("it is archived");
-  if (price.unit_amount !== PRICE_TERMS.unit_amount)
-    problems.push(`unit_amount is ${price.unit_amount}`);
-  if (price.currency !== PRICE_TERMS.currency) problems.push(`currency is ${price.currency}`);
-  if (price.recurring?.interval !== PRICE_TERMS.interval) {
-    problems.push(`interval is ${price.recurring?.interval ?? "none (one-time)"}`);
+  if (price.unit_amount !== want.unitAmount) {
+    problems.push(`unit_amount is ${price.unit_amount}, not ${want.unitAmount}`);
   }
-  if ((price.recurring?.interval_count ?? 1) !== PRICE_TERMS.interval_count) {
-    problems.push(`interval_count is ${price.recurring?.interval_count}`);
+  if (price.currency !== want.currency) {
+    problems.push(`currency is ${price.currency}, not ${want.currency}`);
+  }
+  const recurring = price.recurring ?? null;
+  if (!recurring !== !want.interval) {
+    const have = recurring
+      ? describeBilling({ interval: recurring.interval, intervalCount: recurring.interval_count })
+      : "one-time";
+    problems.push(`it is ${have}, not ${describeBilling(want)}`);
+  } else if (recurring) {
+    if (recurring.interval !== want.interval) {
+      problems.push(`interval is ${recurring.interval}, not ${want.interval}`);
+    }
+    if ((recurring.interval_count ?? 1) !== want.intervalCount) {
+      problems.push(`interval_count is ${recurring.interval_count}, not ${want.intervalCount}`);
+    }
   }
   return problems;
 }
@@ -140,64 +208,172 @@ export function portalProblems(configuration) {
 }
 
 /**
- * @typedef {{ what: "product" | "price" | "portal", outcome: "found" | "created" | "mismatch", id: string, detail?: string }} CatalogLine
+ * @typedef {{ what: "product" | "price" | "portal", outcome: "found" | "created" | "updated" | "mismatch" | "skipped", id: string, detail?: string }} CatalogLine
  */
 
+const SKIPPED = "not created until the mismatch is settled";
+
 /**
- * Finds or creates the product, the price and the portal configuration.
+ * Finds or creates the two products, the six prices and the portal configuration. Everything is
+ * read first; if any price or product mismatches, nothing at all is written, and every line that
+ * would have been a write says so (`skipped`).
  * @param {any} stripe a Stripe client, or a test double with the same few methods
  * @returns {Promise<CatalogLine[]>}
  */
 export async function ensureCatalog(stripe) {
-  const lines = [];
+  // Stripe takes up to 10 lookup keys in one list, archived prices included unless filtered.
+  const existingPrices = (
+    await stripe.prices.list({
+      lookup_keys: CATALOG_PRICES.map((want) => want.lookupKey),
+      limit: 10,
+    })
+  ).data;
+  const priceOf = (lookupKey) => existingPrices.find((found) => found.lookup_key === lookupKey);
 
-  const [existingPrice] = (await stripe.prices.list({ lookup_keys: [PRICE_LOOKUP_KEY], limit: 1 }))
-    .data;
+  // Read: each product by metadata, else by the product one of its prices sits on.
+  const activeProducts = await listAll((params) => stripe.products.list(params), { active: true });
+  const productPlans = [];
+  for (const want of CATALOG_PRODUCTS) {
+    let found = activeProducts.find((candidate) => hasMetadata(candidate.metadata, want.metadata));
+    if (!found) {
+      const viaPrice = CATALOG_PRICES.filter((p) => p.product === want.plan)
+        .map((p) => priceOf(p.lookupKey))
+        .find(Boolean);
+      if (viaPrice) {
+        const id = idOf(viaPrice.product);
+        found =
+          activeProducts.find((candidate) => candidate.id === id) ??
+          (await stripe.products.retrieve(id));
+      }
+    }
+    productPlans.push({ want, found });
+  }
 
-  let productId;
-  if (existingPrice) {
-    productId =
-      typeof existingPrice.product === "string" ? existingPrice.product : existingPrice.product.id;
-    lines.push({ what: "product", outcome: "found", id: productId, detail: "the price's product" });
-  } else {
-    const products = await listAll((params) => stripe.products.list(params), { active: true });
-    const product = products.find((candidate) => hasMetadata(candidate.metadata, PRODUCT_METADATA));
-    if (product) {
-      productId = product.id;
-      lines.push({ what: "product", outcome: "found", id: product.id, detail: product.name });
-    } else {
-      const created = await stripe.products.create({
-        name: PRODUCT_NAME,
-        description: PRODUCT_DESCRIPTION,
-        metadata: PRODUCT_METADATA,
+  /** @type {Map<string, CatalogLine>} */
+  const mismatches = new Map();
+  const claimed = new Map();
+  for (const { want, found } of productPlans) {
+    if (!found) continue;
+    const other = claimed.get(found.id);
+    if (other) {
+      mismatches.set(want.plan, {
+        what: "product",
+        outcome: "mismatch",
+        id: found.id,
+        detail: `${want.name}: ${found.id} already holds ${other.name}'s prices`,
       });
-      productId = created.id;
-      lines.push({ what: "product", outcome: "created", id: created.id, detail: PRODUCT_NAME });
+    } else {
+      claimed.set(found.id, want);
+    }
+  }
+  for (const want of CATALOG_PRICES) {
+    const existing = priceOf(want.lookupKey);
+    if (!existing) continue;
+    const problems = priceProblems(existing, want);
+    const product = productPlans.find((plan) => plan.want.plan === want.product);
+    const productId = idOf(existing.product);
+    if (product?.found && productId !== product.found.id) {
+      problems.push(
+        `it is on product ${productId}, not ${product.want.name} (${product.found.id})`,
+      );
+    }
+    if (problems.length > 0) {
+      mismatches.set(want.lookupKey, {
+        what: "price",
+        outcome: "mismatch",
+        id: existing.id,
+        detail: `${want.lookupKey}: ${problems.join("; ")}. A new price needs a new lookup key`,
+      });
+    }
+  }
+  const write = mismatches.size === 0;
+
+  /** @type {CatalogLine[]} */
+  const lines = [];
+  const productIds = new Map();
+  for (const { want, found } of productPlans) {
+    const mismatch = mismatches.get(want.plan);
+    if (mismatch) {
+      lines.push(mismatch);
+    } else if (!found) {
+      if (write) {
+        const created = await stripe.products.create({
+          name: want.name,
+          description: want.description,
+          metadata: want.metadata,
+        });
+        productIds.set(want.plan, created.id);
+        lines.push({ what: "product", outcome: "created", id: created.id, detail: want.name });
+      } else {
+        lines.push({
+          what: "product",
+          outcome: "skipped",
+          id: "-",
+          detail: `${want.name}: ${SKIPPED}`,
+        });
+      }
+    } else {
+      productIds.set(want.plan, found.id);
+      const update = {};
+      if (found.name !== want.name) update.name = want.name;
+      if (!hasMetadata(found.metadata, want.metadata)) update.metadata = want.metadata;
+      if (Object.keys(update).length === 0) {
+        lines.push({ what: "product", outcome: "found", id: found.id, detail: want.name });
+      } else if (write) {
+        const detail = update.name
+          ? `renamed ${JSON.stringify(found.name)} to ${JSON.stringify(want.name)}`
+          : `${want.name}: metadata added`;
+        await stripe.products.update(found.id, update);
+        lines.push({ what: "product", outcome: "updated", id: found.id, detail });
+      } else {
+        lines.push({
+          what: "product",
+          outcome: "skipped",
+          id: found.id,
+          detail: `${want.name}: not updated until the mismatch is settled`,
+        });
+      }
     }
   }
 
-  if (existingPrice) {
-    const problems = priceProblems(existingPrice);
-    lines.push(
-      problems.length === 0
-        ? { what: "price", outcome: "found", id: existingPrice.id, detail: PRICE_LOOKUP_KEY }
-        : {
-            what: "price",
-            outcome: "mismatch",
-            id: existingPrice.id,
-            detail: `${PRICE_LOOKUP_KEY}: ${problems.join("; ")}. A new price needs a new lookup key`,
-          },
-    );
-  } else {
-    const created = await stripe.prices.create({
-      product: productId,
-      unit_amount: PRICE_TERMS.unit_amount,
-      currency: PRICE_TERMS.currency,
-      recurring: { interval: PRICE_TERMS.interval, interval_count: PRICE_TERMS.interval_count },
-      lookup_key: PRICE_LOOKUP_KEY,
-      nickname: "LeaRN monthly",
+  for (const want of CATALOG_PRICES) {
+    const mismatch = mismatches.get(want.lookupKey);
+    const existing = priceOf(want.lookupKey);
+    if (mismatch) {
+      lines.push(mismatch);
+    } else if (existing) {
+      lines.push({ what: "price", outcome: "found", id: existing.id, detail: want.lookupKey });
+    } else if (write) {
+      const created = await stripe.prices.create({
+        product: productIds.get(want.product),
+        unit_amount: want.unitAmount,
+        currency: want.currency,
+        // A one-time price is made without `recurring` at all.
+        ...(want.interval
+          ? { recurring: { interval: want.interval, interval_count: want.intervalCount } }
+          : {}),
+        lookup_key: want.lookupKey,
+        nickname: want.nickname,
+      });
+      lines.push({ what: "price", outcome: "created", id: created.id, detail: want.lookupKey });
+    } else {
+      lines.push({
+        what: "price",
+        outcome: "skipped",
+        id: "-",
+        detail: `${want.lookupKey}: ${SKIPPED}`,
+      });
+    }
+  }
+
+  if (!write) {
+    lines.push({
+      what: "portal",
+      outcome: "skipped",
+      id: "-",
+      detail: "the portal configuration: not checked until the mismatch is settled",
     });
-    lines.push({ what: "price", outcome: "created", id: created.id, detail: PRICE_LOOKUP_KEY });
+    return lines;
   }
 
   const configurations = await listAll(
@@ -216,7 +392,7 @@ export async function ensureCatalog(stripe) {
     );
   } else {
     const created = await stripe.billingPortal.configurations.create({
-      name: PRODUCT_NAME,
+      name: PORTAL_NAME,
       features: PORTAL_FEATURES,
       metadata: PORTAL_METADATA,
     });

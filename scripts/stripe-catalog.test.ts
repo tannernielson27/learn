@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { PRICE_LOOKUP_KEYS } from "../src/lib/billing/stripeConfig";
 import {
+  CATALOG_PRICES,
+  CATALOG_PRODUCTS,
   PORTAL_FEATURES,
   PORTAL_METADATA,
-  PRICE_LOOKUP_KEY,
-  PRODUCT_METADATA,
   catalogExitCode,
   checkCatalogKey,
   ensureCatalog,
@@ -14,7 +15,7 @@ import {
 
 type Obj = Record<string, unknown> & { id: string };
 
-/** A Stripe account in memory: just the lists and creates the catalog uses. */
+/** A Stripe account in memory: just the lists, retrieves, creates and updates the catalog uses. */
 function fakeAccount(seed: { products?: Obj[]; prices?: Obj[]; portals?: Obj[] } = {}) {
   const products = [...(seed.products ?? [])];
   const prices = [...(seed.prices ?? [])];
@@ -26,9 +27,20 @@ function fakeAccount(seed: { products?: Obj[]; prices?: Obj[]; portals?: Obj[] }
       list: vi.fn((params: { active?: boolean }) =>
         page(products.filter((p) => params.active === undefined || p.active === params.active)),
       ),
+      retrieve: vi.fn(async (id: string) => {
+        const product = products.find((p) => p.id === id);
+        if (!product) throw new Error(`No such product: '${id}'`);
+        return product;
+      }),
       create: vi.fn(async (params: Record<string, unknown>) => {
         const product = { id: `prod_${++n}`, active: true, ...params };
         products.push(product);
+        return product;
+      }),
+      update: vi.fn(async (id: string, params: Record<string, unknown>) => {
+        const product = products.find((p) => p.id === id);
+        if (!product) throw new Error(`No such product: '${id}'`);
+        Object.assign(product, params);
         return product;
       }),
     },
@@ -37,8 +49,10 @@ function fakeAccount(seed: { products?: Obj[]; prices?: Obj[]; portals?: Obj[] }
         page(prices.filter((p) => params.lookup_keys.includes(p.lookup_key as string))),
       ),
       create: vi.fn(async (params: Record<string, unknown>) => {
-        const { recurring, ...rest } = params as { recurring: object };
-        const price = { id: `price_${++n}`, active: true, recurring, ...rest };
+        // Stripe answers recurring: null and type one_time for a price made without recurring.
+        const { recurring = null, ...rest } = params as { recurring?: object };
+        const type = recurring ? "recurring" : "one_time";
+        const price = { id: `price_${++n}`, active: true, type, recurring, ...rest };
         prices.push(price);
         return price;
       }),
@@ -57,25 +71,113 @@ function fakeAccount(seed: { products?: Obj[]; prices?: Obj[]; portals?: Obj[] }
   return { stripe, products, prices, portals };
 }
 
+const TEAM_METADATA = { learn_catalog: "workspace" };
+const INDIVIDUAL_METADATA = { learn_catalog: "individual" };
+
+/** The $39.99 monthly price as #518 made it, live and in the sandbox, on "LeaRN workspace". */
+const legacyAccount = () =>
+  fakeAccount({
+    products: [{ id: "prod_ws", active: true, name: "LeaRN workspace", metadata: TEAM_METADATA }],
+    prices: [
+      {
+        id: "price_team_month",
+        active: true,
+        product: "prod_ws",
+        lookup_key: "learn_monthly_v1",
+        unit_amount: 3999,
+        currency: "usd",
+        type: "recurring",
+        recurring: { interval: "month", interval_count: 1 },
+      },
+    ],
+  });
+
+describe("the catalog's prices", () => {
+  it("are the six of ADR 0020, in US cents", () => {
+    expect(
+      CATALOG_PRICES.map(({ lookupKey, product, unitAmount, currency, interval }) => [
+        lookupKey,
+        product,
+        unitAmount,
+        currency,
+        interval,
+      ]),
+    ).toEqual([
+      ["learn_individual_monthly_v1", "individual", 1499, "usd", "month"],
+      ["learn_individual_annual_v1", "individual", 12900, "usd", "year"],
+      ["learn_individual_semester_v1", "individual", 6900, "usd", null],
+      ["learn_monthly_v1", "team", 3999, "usd", "month"],
+      ["learn_team_annual_v1", "team", 39900, "usd", "year"],
+      ["learn_team_semester_v1", "team", 19900, "usd", null],
+    ]);
+    expect(CATALOG_PRODUCTS.map(({ plan, name }) => [plan, name])).toEqual([
+      ["individual", "LeaRN Individual"],
+      ["team", "LeaRN Team"],
+    ]);
+  });
+
+  it("carry exactly the lookup keys the app asks Checkout for (stripeConfig.ts)", () => {
+    const fromApp = Object.entries(PRICE_LOOKUP_KEYS).flatMap(([plan, cadences]) =>
+      Object.entries(cadences).map(([cadence, key]) => [plan, cadence, key]),
+    );
+    const fromCatalog = CATALOG_PRICES.map(({ product, cadence, lookupKey }) => [
+      product,
+      cadence,
+      lookupKey,
+    ]);
+    expect(fromCatalog.sort()).toEqual(fromApp.sort());
+  });
+});
+
 describe("ensureCatalog", () => {
-  it("creates the product, the $39.99 monthly price and the portal on an empty account", async () => {
+  it("creates two products, six prices and the portal on an empty account", async () => {
     const account = fakeAccount();
     const lines = await ensureCatalog(account.stripe);
-    expect(lines.map((l) => [l.what, l.outcome])).toEqual([
-      ["product", "created"],
-      ["price", "created"],
-      ["portal", "created"],
+    expect(lines.map((l) => [l.what, l.outcome, l.detail])).toEqual([
+      ["product", "created", "LeaRN Individual"],
+      ["product", "created", "LeaRN Team"],
+      ["price", "created", "learn_individual_monthly_v1"],
+      ["price", "created", "learn_individual_annual_v1"],
+      ["price", "created", "learn_individual_semester_v1"],
+      ["price", "created", "learn_monthly_v1"],
+      ["price", "created", "learn_team_annual_v1"],
+      ["price", "created", "learn_team_semester_v1"],
+      ["portal", "created", undefined],
     ]);
-    expect(account.stripe.products.create).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "LeaRN workspace", metadata: PRODUCT_METADATA }),
-    );
-    expect(account.stripe.prices.create).toHaveBeenCalledWith({
+    expect(account.products).toHaveLength(2);
+    expect(account.prices).toHaveLength(6);
+    expect(account.stripe.products.create).toHaveBeenNthCalledWith(1, {
+      name: "LeaRN Individual",
+      description: "LeaRN for one teacher.",
+      metadata: INDIVIDUAL_METADATA,
+    });
+    expect(account.stripe.products.create).toHaveBeenNthCalledWith(2, {
+      name: "LeaRN Team",
+      description: "LeaRN for one workspace, up to 10 teachers.",
+      metadata: TEAM_METADATA,
+    });
+    const created = account.stripe.prices.create.mock.calls.map(([params]) => params);
+    expect(created[0]).toEqual({
       product: "prod_1",
+      unit_amount: 1499,
+      currency: "usd",
+      recurring: { interval: "month", interval_count: 1 },
+      lookup_key: "learn_individual_monthly_v1",
+      nickname: "LeaRN Individual monthly",
+    });
+    expect(created[3]).toEqual({
+      product: "prod_2",
       unit_amount: 3999,
       currency: "usd",
       recurring: { interval: "month", interval_count: 1 },
       lookup_key: "learn_monthly_v1",
-      nickname: "LeaRN monthly",
+      nickname: "LeaRN Team monthly",
+    });
+    expect(created[4]).toMatchObject({
+      product: "prod_2",
+      unit_amount: 39900,
+      recurring: { interval: "year", interval_count: 1 },
+      lookup_key: "learn_team_annual_v1",
     });
     const portal = account.stripe.billingPortal.configurations.create.mock.calls[0][0];
     expect(portal.metadata).toEqual(PORTAL_METADATA);
@@ -89,73 +191,251 @@ describe("ensureCatalog", () => {
     expect(catalogExitCode(lines)).toBe(0);
   });
 
+  it("makes the two semester prices one-time: no recurring at all", async () => {
+    const account = fakeAccount();
+    await ensureCatalog(account.stripe);
+    const semester = account.stripe.prices.create.mock.calls
+      .map(([params]) => params)
+      .filter((params) => String(params.lookup_key).endsWith("_semester_v1"));
+    expect(semester).toEqual([
+      {
+        product: "prod_1",
+        unit_amount: 6900,
+        currency: "usd",
+        lookup_key: "learn_individual_semester_v1",
+        nickname: "LeaRN Individual semester",
+      },
+      {
+        product: "prod_2",
+        unit_amount: 19900,
+        currency: "usd",
+        lookup_key: "learn_team_semester_v1",
+        nickname: "LeaRN Team semester",
+      },
+    ]);
+    for (const params of semester) expect(params).not.toHaveProperty("recurring");
+  });
+
   it("finds everything on a second run and creates nothing", async () => {
     const account = fakeAccount();
     await ensureCatalog(account.stripe);
     const second = await ensureCatalog(account.stripe);
-    expect(second.map((l) => l.outcome)).toEqual(["found", "found", "found"]);
-    expect(account.products).toHaveLength(1);
-    expect(account.prices).toHaveLength(1);
+    expect(second.map((l) => l.outcome)).toEqual(Array(9).fill("found"));
+    expect(account.products).toHaveLength(2);
+    expect(account.prices).toHaveLength(6);
     expect(account.portals).toHaveLength(1);
-    expect(account.stripe.products.create).toHaveBeenCalledTimes(1);
-    expect(account.stripe.prices.create).toHaveBeenCalledTimes(1);
+    expect(account.stripe.products.create).toHaveBeenCalledTimes(2);
+    expect(account.stripe.products.update).not.toHaveBeenCalled();
+    expect(account.stripe.prices.create).toHaveBeenCalledTimes(6);
+    expect(catalogExitCode(second)).toBe(0);
   });
 
-  it("finds the product by its metadata when the price is missing, and adds only the price", async () => {
+  it("reuses the existing learn_monthly_v1, renames its product LeaRN Team, and adds the rest", async () => {
+    const account = legacyAccount();
+    const lines = await ensureCatalog(account.stripe);
+    expect(lines.map((l) => [l.what, l.outcome, l.id])).toEqual([
+      ["product", "created", "prod_1"],
+      ["product", "updated", "prod_ws"],
+      ["price", "created", "price_2"],
+      ["price", "created", "price_3"],
+      ["price", "created", "price_4"],
+      ["price", "found", "price_team_month"],
+      ["price", "created", "price_5"],
+      ["price", "created", "price_6"],
+      ["portal", "created", "bpc_7"],
+    ]);
+    expect(lines[1].detail).toBe('renamed "LeaRN workspace" to "LeaRN Team"');
+    expect(account.stripe.products.update).toHaveBeenCalledTimes(1);
+    expect(account.stripe.products.update).toHaveBeenCalledWith("prod_ws", { name: "LeaRN Team" });
+    expect(account.prices.filter((p) => p.lookup_key === "learn_monthly_v1")).toHaveLength(1);
+    const team = account.prices.filter((p) => p.product === "prod_ws").map((p) => p.lookup_key);
+    expect(team).toEqual(["learn_monthly_v1", "learn_team_annual_v1", "learn_team_semester_v1"]);
+
+    const again = await ensureCatalog(account.stripe);
+    expect(again.map((l) => l.outcome)).toEqual(Array(9).fill("found"));
+    expect(account.stripe.products.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("finds the team product through learn_monthly_v1 when its metadata is gone, and adds the metadata", async () => {
+    const account = legacyAccount();
+    account.products[0].metadata = {};
+    const lines = await ensureCatalog(account.stripe);
+    expect(lines[1]).toMatchObject({ what: "product", outcome: "updated", id: "prod_ws" });
+    expect(account.stripe.products.retrieve).not.toHaveBeenCalled();
+    expect(account.stripe.products.update).toHaveBeenCalledWith("prod_ws", {
+      name: "LeaRN Team",
+      metadata: TEAM_METADATA,
+    });
+  });
+
+  it("fetches the price's product when it is not among the active ones", async () => {
+    const account = legacyAccount();
+    Object.assign(account.products[0], { active: false, metadata: {}, name: "LeaRN Team" });
+    const lines = await ensureCatalog(account.stripe);
+    expect(account.stripe.products.retrieve).toHaveBeenCalledWith("prod_ws");
+    expect(lines[1]).toEqual({
+      what: "product",
+      outcome: "updated",
+      id: "prod_ws",
+      detail: "LeaRN Team: metadata added",
+    });
+    expect(account.stripe.products.update).toHaveBeenCalledWith("prod_ws", {
+      metadata: TEAM_METADATA,
+    });
+  });
+
+  it("finds a product by its metadata and adds only its missing prices", async () => {
     const account = fakeAccount({
       products: [
         { id: "prod_other", active: true, name: "Something else", metadata: {} },
-        { id: "prod_ws", active: true, name: "LeaRN workspace", metadata: PRODUCT_METADATA },
+        { id: "prod_ind", active: true, name: "LeaRN Individual", metadata: INDIVIDUAL_METADATA },
       ],
     });
     const lines = await ensureCatalog(account.stripe);
-    expect(lines[0]).toMatchObject({ what: "product", outcome: "found", id: "prod_ws" });
-    expect(account.stripe.prices.create.mock.calls[0][0].product).toBe("prod_ws");
-    expect(account.stripe.products.create).not.toHaveBeenCalled();
+    expect(lines[0]).toMatchObject({ what: "product", outcome: "found", id: "prod_ind" });
+    expect(account.stripe.products.create).toHaveBeenCalledTimes(1);
+    expect(account.stripe.prices.create.mock.calls[0][0].product).toBe("prod_ind");
   });
 
-  it("reports a price with the lookup key but other terms, and changes nothing", async () => {
+  it.each([
+    [
+      "another amount",
+      { unit_amount: 2999 },
+      "learn_monthly_v1: unit_amount is 2999, not 3999. A new price needs a new lookup key",
+    ],
+    [
+      "another interval",
+      { recurring: { interval: "year", interval_count: 1 } },
+      "learn_monthly_v1: interval is year, not month. A new price needs a new lookup key",
+    ],
+    [
+      "another interval count",
+      { recurring: { interval: "month", interval_count: 3 } },
+      "learn_monthly_v1: interval_count is 3, not 1. A new price needs a new lookup key",
+    ],
+    [
+      "one-time where recurring is wanted",
+      { type: "one_time", recurring: null },
+      "learn_monthly_v1: it is one-time, not recurring every month. A new price needs a new lookup key",
+    ],
+    [
+      "another currency, archived",
+      { currency: "eur", active: false },
+      "learn_monthly_v1: it is archived; currency is eur, not usd. A new price needs a new lookup key",
+    ],
+  ])(
+    "refuses a price with the right key but %s, and creates nothing at all",
+    async (_, terms, detail) => {
+      const account = legacyAccount();
+      Object.assign(account.prices[0], terms);
+      const lines = await ensureCatalog(account.stripe);
+      expect(lines.find((l) => l.outcome === "mismatch")).toEqual({
+        what: "price",
+        outcome: "mismatch",
+        id: "price_team_month",
+        detail,
+      });
+      expect(account.stripe.products.create).not.toHaveBeenCalled();
+      expect(account.stripe.products.update).not.toHaveBeenCalled();
+      expect(account.stripe.prices.create).not.toHaveBeenCalled();
+      expect(account.stripe.billingPortal.configurations.create).not.toHaveBeenCalled();
+      expect(lines.filter((l) => l.outcome === "skipped").map((l) => l.detail)).toEqual([
+        "LeaRN Individual: not created until the mismatch is settled",
+        "LeaRN Team: not updated until the mismatch is settled",
+        "learn_individual_monthly_v1: not created until the mismatch is settled",
+        "learn_individual_annual_v1: not created until the mismatch is settled",
+        "learn_individual_semester_v1: not created until the mismatch is settled",
+        "learn_team_annual_v1: not created until the mismatch is settled",
+        "learn_team_semester_v1: not created until the mismatch is settled",
+        "the portal configuration: not checked until the mismatch is settled",
+      ]);
+      expect(catalogExitCode(lines)).toBe(1);
+    },
+  );
+
+  it("refuses a recurring price under a semester key", async () => {
     const account = fakeAccount({
+      products: [
+        { id: "prod_ind", active: true, name: "LeaRN Individual", metadata: INDIVIDUAL_METADATA },
+      ],
       prices: [
         {
-          id: "price_old",
+          id: "price_sem",
           active: true,
-          product: { id: "prod_ws" },
-          lookup_key: PRICE_LOOKUP_KEY,
-          unit_amount: 2999,
+          product: { id: "prod_ind" },
+          lookup_key: "learn_individual_semester_v1",
+          unit_amount: 6900,
           currency: "usd",
-          recurring: { interval: "year", interval_count: 1 },
+          type: "recurring",
+          recurring: { interval: "month", interval_count: 5 },
         },
       ],
     });
     const lines = await ensureCatalog(account.stripe);
-    expect(lines[0]).toMatchObject({ what: "product", id: "prod_ws", outcome: "found" });
-    expect(lines[1]).toMatchObject({ what: "price", outcome: "mismatch", id: "price_old" });
-    expect(lines[1].detail).toContain("unit_amount is 2999");
-    expect(lines[1].detail).toContain("interval is year");
+    expect(lines.find((l) => l.outcome === "mismatch")?.detail).toBe(
+      "learn_individual_semester_v1: it is recurring every 5 months, not one-time. A new price needs a new lookup key",
+    );
     expect(account.stripe.prices.create).not.toHaveBeenCalled();
-    expect(catalogExitCode(lines)).toBe(1);
   });
 
-  it("reports an archived or one-time price under the key", async () => {
-    const account = fakeAccount({
-      prices: [
-        {
-          id: "price_x",
-          active: false,
-          product: "prod_ws",
-          lookup_key: PRICE_LOOKUP_KEY,
-          unit_amount: 3999,
-          currency: "eur",
-          recurring: null,
-        },
-      ],
+  it("refuses a price that sits on the other plan's product", async () => {
+    const account = legacyAccount();
+    account.products.push({
+      id: "prod_ind",
+      active: true,
+      name: "LeaRN Individual",
+      metadata: INDIVIDUAL_METADATA,
     });
-    const [, price] = await ensureCatalog(account.stripe);
-    expect(price.outcome).toBe("mismatch");
-    expect(price.detail).toContain("archived");
-    expect(price.detail).toContain("currency is eur");
-    expect(price.detail).toContain("one-time");
+    account.prices.push({
+      id: "price_wrong",
+      active: true,
+      product: "prod_ws",
+      lookup_key: "learn_individual_monthly_v1",
+      unit_amount: 1499,
+      currency: "usd",
+      type: "recurring",
+      recurring: { interval: "month", interval_count: 1 },
+    });
+    const lines = await ensureCatalog(account.stripe);
+    expect(lines.find((l) => l.outcome === "mismatch")).toMatchObject({
+      id: "price_wrong",
+      detail:
+        "learn_individual_monthly_v1: it is on product prod_ws, not LeaRN Individual (prod_ind). A new price needs a new lookup key",
+    });
+    expect(account.stripe.prices.create).not.toHaveBeenCalled();
+    expect(account.stripe.products.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses when both plans would share one product", async () => {
+    const account = legacyAccount();
+    account.products[0].metadata = {};
+    account.prices.push({
+      id: "price_ind",
+      active: true,
+      product: "prod_ws",
+      lookup_key: "learn_individual_monthly_v1",
+      unit_amount: 1499,
+      currency: "usd",
+      type: "recurring",
+      recurring: { interval: "month", interval_count: 1 },
+    });
+    const lines = await ensureCatalog(account.stripe);
+    expect(lines.find((l) => l.outcome === "mismatch")).toMatchObject({
+      what: "product",
+      id: "prod_ws",
+      detail: "LeaRN Team: prod_ws already holds LeaRN Individual's prices",
+    });
+    expect(account.stripe.products.update).not.toHaveBeenCalled();
+    expect(account.stripe.prices.create).not.toHaveBeenCalled();
+  });
+
+  it("asks Stripe for all six lookup keys in one list", async () => {
+    const account = fakeAccount();
+    await ensureCatalog(account.stripe);
+    expect(account.stripe.prices.list).toHaveBeenCalledWith({
+      lookup_keys: CATALOG_PRICES.map((price) => price.lookupKey),
+      limit: 10,
+    });
   });
 
   it("reports a portal configuration that drifted, and leaves it", async () => {
@@ -174,9 +454,11 @@ describe("ensureCatalog", () => {
       ],
     });
     const lines = await ensureCatalog(account.stripe);
-    expect(lines[2]).toMatchObject({ what: "portal", outcome: "mismatch", id: "bpc_learn" });
-    expect(lines[2].detail).toBe('subscription_cancel.mode is "immediately"');
+    const portal = lines[lines.length - 1];
+    expect(portal).toMatchObject({ what: "portal", outcome: "mismatch", id: "bpc_learn" });
+    expect(portal.detail).toBe('subscription_cancel.mode is "immediately"');
     expect(account.stripe.billingPortal.configurations.create).not.toHaveBeenCalled();
+    expect(catalogExitCode(lines)).toBe(1);
   });
 });
 
@@ -230,6 +512,7 @@ describe("listAll and formatCatalog", () => {
       [
         { what: "product", outcome: "found", id: "prod_1", detail: "LeaRN workspace" },
         { what: "price", outcome: "created", id: "price_1" },
+        { what: "price", outcome: "skipped", id: "-", detail: "learn_team_annual_v1: not created" },
       ],
       "test",
     );
@@ -238,6 +521,7 @@ describe("listAll and formatCatalog", () => {
         "Stripe catalog (test mode):",
         "FOUND    product prod_1  LeaRN workspace",
         "CREATED  price   price_1",
+        "SKIPPED  price   -  learn_team_annual_v1: not created",
       ].join("\n"),
     );
   });

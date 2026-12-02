@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BILLING_PRICE, BILLING_TRIAL_DAYS } from "@/lib/billing/billingCopy";
+import { PRICE_LOOKUP_KEYS } from "@/lib/billing/stripeConfig";
 import { WORKSPACE_MEMBER_CAP } from "@/lib/workspace/workspace";
 import {
   OFFER_DESCRIPTION,
@@ -41,8 +42,12 @@ describe("the public offer (#563)", () => {
 // The page's price and what checkout charges are kept in two places: tie them together, so a
 // change to one without the other fails here, not on a customer's card statement.
 describe("the offer and the Stripe catalog", () => {
-  it("shows the amount the catalog's monthly price charges", async () => {
-    const { PRICE_TERMS } = await import("../../../scripts/stripe-catalog-lib.mjs");
-    expect(OFFER_PRICE).toBe(`$${(PRICE_TERMS.unit_amount / 100).toFixed(2)}`);
+  it("shows the amount of the catalog's Team monthly price, the one Checkout opens", async () => {
+    const { CATALOG_PRICES } = await import("../../../scripts/stripe-catalog-lib.mjs");
+    const teamMonthly = CATALOG_PRICES.find(
+      (price) => price.lookupKey === PRICE_LOOKUP_KEYS.team.month,
+    );
+    expect(teamMonthly).toMatchObject({ product: "team", interval: "month" });
+    expect(OFFER_PRICE).toBe(`$${((teamMonthly?.unitAmount ?? 0) / 100).toFixed(2)}`);
   });
 });
