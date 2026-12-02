@@ -119,3 +119,51 @@ test("a student's progress: layout, accessibility and its baseline", async ({ pa
 
   await expect(demo).toHaveScreenshot("class-student.png");
 });
+
+// #619: the class over time, from the gallery's fixture: the lowest step named, a row per step,
+// every figure again in a table opened from the keyboard, and the categories weakest first.
+test("the Progress tab's Over time section: keyboard, accessibility and its baseline", async ({
+  page,
+}) => {
+  await page.goto("/gallery/class-page?tab=progress");
+  const demo = page.getByTestId("class-page-demo");
+  await expect(demo).toHaveAttribute("data-hydrated", "true");
+  await page.evaluate(() => document.fonts.ready);
+
+  const trend = demo.getByRole("region", { name: "Over time", exact: true });
+  await expect(trend.getByTestId("trend-lowest")).toHaveText(
+    "Lowest now: Prioritize Hypotheses, 58%",
+  );
+  await expect(trend.getByTestId("trend-step")).toHaveCount(6);
+  await expect(trend.getByTestId("trend-step").nth(2)).toContainText("First 64%, latest 58%");
+  await expect(
+    trend.getByRole("link", { name: "Download over time CSV", exact: true }),
+  ).toHaveAttribute("href", /\/progress\/trend-csv$/);
+
+  // The table opens from the keyboard and reads the same figures.
+  const summary = trend.getByText("Show the figures as a table", { exact: true });
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  const table = trend.getByRole("table", {
+    name: "Each clinical judgment step over time",
+    exact: true,
+  });
+  await expect(table).toBeVisible();
+  await expect(
+    table.getByRole("row", { name: /Prioritize Hypotheses/ }).getByRole("cell"),
+  ).toHaveText(["64%", "61%", "59%", "58%", "Down 6 points since Oct 6, 2026"]);
+
+  const categories = trend.getByRole("table", { name: "By client needs category", exact: true });
+  await expect(categories.getByRole("row")).toHaveCount(10);
+  await expect(categories.getByRole("row", { name: /Basic Care and Comfort/ })).toContainText(
+    "Not covered yet",
+  );
+
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
+  await expect(trend).toHaveScreenshot("class-page-trend.png");
+});

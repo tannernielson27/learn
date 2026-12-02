@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { deleteAssignment, editAssignment } from "@/app/author/assignments/actions";
 import { ClassPageView } from "@/components/classes/ClassPageView";
+import { formatSessionDate } from "@/components/live/report/formatDate";
 import { shareClassWithBank, stopSharing } from "@/app/author/practice/actions";
 import { listBanks } from "@/lib/authoring/banks";
 import { isUuid } from "@/lib/authoring/ids";
@@ -10,10 +11,15 @@ import { requireAuthor } from "@/lib/authoring/session";
 import { inviteUrl } from "@/lib/classes/classes";
 import { buildClassProgress, parseProgressSort } from "@/lib/classes/progress";
 import { classTabPath, classTabReads, parseClassTab } from "@/lib/classes/classTabs";
+import { buildClassTrend } from "@/lib/classes/trend";
 import { supportedTimeZones, timeZoneChoices } from "@/lib/classes/timeZone";
 import { canonicalSiteOrigin } from "@/lib/http/siteOrigin";
 import { listClassAssignments } from "@/lib/supabase/assignments";
-import { listClassSessions, readClassProgress } from "@/lib/supabase/classProgress";
+import {
+  listClassSessions,
+  readClassProgress,
+  readClassProgressTrend,
+} from "@/lib/supabase/classProgress";
 import { classRoster, readClass } from "@/lib/supabase/classes";
 import { listClassShares } from "@/lib/supabase/practiceShares";
 import { removeStudent, renameClass, rotateInvite, setTimeZone } from "../actions";
@@ -60,13 +66,26 @@ export default async function ClassPage({
             return null;
           })
       : null,
+    // The class over time (#619), beside the progress, not after it: one more read in the same
+    // wave. A failed read is the Over time section's own notice; the rest of the tab still draws.
+    reads.has("trend")
+      ? readClassProgressTrend(supabase, classId)
+          .then((trend) => buildClassTrend(trend, formatSessionDate))
+          .catch((error: unknown) => {
+            console.error("[class-progress] could not read a class's trend", {
+              classId,
+              message: error instanceof Error ? error.message : String(error),
+            });
+            return null;
+          })
+      : null,
     reads.has("sessions") ? listClassSessions(supabase, classId) : null,
   ]);
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   tabReads.catch(() => undefined);
   const detail = await detailRead;
   if (!detail) notFound();
-  const [roster, assignments, shares, banks, progress, sessions] = await tabReads;
+  const [roster, assignments, shares, banks, progress, trend, sessions] = await tabReads;
   const url = inviteUrl(canonicalSiteOrigin(await headers()), detail.inviteToken);
 
   return (
@@ -78,6 +97,7 @@ export default async function ClassPage({
       shares={shares}
       banks={banks}
       progress={progress}
+      trend={trend}
       progressSort={parseProgressSort(query.sort)}
       sessions={sessions}
       zones={timeZoneChoices(supportedTimeZones(), detail.timeZone)}

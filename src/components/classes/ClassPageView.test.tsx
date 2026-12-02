@@ -1,4 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
+import { formatSessionDate } from "@/components/live/report/formatDate";
+import { buildClassTrend } from "@/lib/classes/trend";
+import { TREND_FIXTURE } from "@/lib/classes/trendFixture";
 import { describe, expect, it } from "vitest";
 import {
   CLASS_PAGE_FIXTURE_ASSIGNMENTS,
@@ -19,6 +22,7 @@ import { ClassPageView, type ClassPageViewProps } from "./ClassPageView";
 import { onLoadNotice, onLoadNotices } from "@/components/ui/testing/onLoadNotice";
 
 const PROGRESS = buildClassProgress(PROGRESS_FIXTURE);
+const TREND = buildClassTrend(TREND_FIXTURE, formatSessionDate);
 const URL_TEXT = "https://learn.example/c/Gx7_q2LmVb9TzR4wKc1NpHs8YdQe3UaJ";
 const ACTIONS: ClassPageViewProps["actions"] = {
   rename: async () => ({ status: "saved" }),
@@ -65,6 +69,7 @@ describe("ClassPageView", () => {
         shares: reads.has("shares") ? CLASS_PAGE_FIXTURE_SHARES : null,
         banks: reads.has("banks") ? CLASS_PAGE_FIXTURE_BANKS : null,
         progress: reads.has("progress") ? PROGRESS : null,
+        trend: reads.has("trend") ? TREND : null,
         sessions: reads.has("sessions") ? PROGRESS_FIXTURE_SESSION_LIST : null,
       });
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();

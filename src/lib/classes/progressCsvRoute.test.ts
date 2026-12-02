@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLASS_PAGE_FIXTURE_CLASS } from "./classPageFixture";
 import { PROGRESS_FIXTURE } from "./classProgressFixture";
+import { TREND_FIXTURE } from "./trendFixture";
 
 const authorForRoute = vi.fn();
 const readClass = vi.fn();
 const readClassProgress = vi.fn();
+const readClassProgressTrend = vi.fn();
 
 vi.mock("@/lib/authoring/session", () => ({ authorForRoute: () => authorForRoute() }));
 vi.mock("@/lib/supabase/classes", () => ({
@@ -12,9 +14,10 @@ vi.mock("@/lib/supabase/classes", () => ({
 }));
 vi.mock("@/lib/supabase/classProgress", () => ({
   readClassProgress: (...args: unknown[]) => readClassProgress(...args),
+  readClassProgressTrend: (...args: unknown[]) => readClassProgressTrend(...args),
 }));
 
-const { classProgressCsvDownload } = await import("./progressCsvRoute");
+const { classProgressCsvDownload, classTrendCsvDownload } = await import("./progressCsvRoute");
 
 const CLASS = CLASS_PAGE_FIXTURE_CLASS.id;
 const NOW = new Date("2026-10-27T15:00:00Z");
@@ -28,6 +31,7 @@ beforeEach(() => {
   authorForRoute.mockReset();
   readClass.mockReset();
   readClassProgress.mockReset();
+  readClassProgressTrend.mockReset();
 });
 
 describe("classProgressCsvDownload", () => {
@@ -87,5 +91,46 @@ describe("classProgressCsvDownload", () => {
     const body = await response.text();
     expect(body.startsWith("Student,Email,")).toBe(true);
     expect(body).toContain("Kai Ortiz,kai.ortiz@example.test,60,Absent,52");
+  });
+});
+
+// #619: the class over time, the second CSV beside the grid's, through the same checks.
+describe("classTrendCsvDownload", () => {
+  it("refuses what the grid's download refuses, reading nothing", async () => {
+    expect((await classTrendCsvDownload(fromPage(), "nope", NOW)).status).toBe(404);
+    expect((await classTrendCsvDownload(fromPage("cross-site"), CLASS, NOW)).status).toBe(403);
+    authorForRoute.mockResolvedValue({ status: "forbidden" });
+    expect((await classTrendCsvDownload(fromPage(), CLASS, NOW)).status).toBe(403);
+    authorForRoute.mockResolvedValue({ status: "ok", supabase: "other-workspace" });
+    readClass.mockResolvedValue(null);
+    expect((await classTrendCsvDownload(fromPage(), CLASS, NOW)).status).toBe(404);
+    expect(readClassProgressTrend).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 when the trend read fails", async () => {
+    authorForRoute.mockResolvedValue({ status: "ok", supabase: "client" });
+    readClass.mockResolvedValue(CLASS_PAGE_FIXTURE_CLASS);
+    readClassProgressTrend.mockRejectedValue(new Error("boom"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await classTrendCsvDownload(fromPage(), CLASS, NOW);
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("boom");
+  });
+
+  it("downloads the trend as the teacher, uncached, without reading the grid", async () => {
+    authorForRoute.mockResolvedValue({ status: "ok", supabase: "client" });
+    readClass.mockResolvedValue(CLASS_PAGE_FIXTURE_CLASS);
+    readClassProgressTrend.mockResolvedValue(TREND_FIXTURE);
+    const response = await classTrendCsvDownload(fromPage(), CLASS, NOW);
+    expect(readClassProgressTrend).toHaveBeenCalledWith("client", CLASS);
+    expect(readClassProgress).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toBe(
+      'attachment; filename="nur-310-adult-health-fall-over-time-2026-10-27.csv"',
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.text();
+    expect(body).toContain("Group,Name,Activity type,");
+    expect(body).toContain("Step 3: Prioritize Hypotheses");
   });
 });

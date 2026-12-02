@@ -18,6 +18,9 @@ import {
 } from "@/lib/classes/classProgressFixture";
 import type { ClassTab } from "@/lib/classes/classTabs";
 import { buildClassProgress, type ProgressSort } from "@/lib/classes/progress";
+import { buildClassTrend } from "@/lib/classes/trend";
+import { TREND_FIXTURE } from "@/lib/classes/trendFixture";
+import { formatSessionDate } from "@/components/live/report/formatDate";
 
 const NOT_HERE = "Not in the gallery.";
 
@@ -34,6 +37,7 @@ const ACTIONS: ClassPageActions = {
 };
 
 const PROGRESS = buildClassProgress(PROGRESS_FIXTURE);
+const TREND = buildClassTrend(TREND_FIXTURE, formatSessionDate);
 
 export function ClassPageDemo({
   tab,
@@ -56,6 +60,7 @@ export function ClassPageDemo({
         shares={CLASS_PAGE_FIXTURE_SHARES}
         banks={CLASS_PAGE_FIXTURE_BANKS}
         progress={PROGRESS}
+        trend={TREND}
         progressSort={sort}
         sessions={PROGRESS_FIXTURE_SESSION_LIST}
         zones={zones}

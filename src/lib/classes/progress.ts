@@ -118,7 +118,10 @@ const mean = (values: readonly number[]): number | null =>
   values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 
 /** Live sessions and assignments, oldest first; the same moment goes by kind, then id. */
-function byOccurrence(a: ProgressActivity, b: ProgressActivity): number {
+export function byOccurrence(
+  a: Pick<ProgressActivity, "occurredAt" | "kind" | "id">,
+  b: Pick<ProgressActivity, "occurredAt" | "kind" | "id">,
+): number {
   return (
     a.occurredAt.localeCompare(b.occurredAt) ||
     a.kind.localeCompare(b.kind) ||

@@ -38,7 +38,8 @@ export const CLASS_TAB_LABELS: Readonly<Record<ClassTab, string>> = {
 };
 
 /** What the class page can read besides the class itself, each its own query. */
-export type ClassPageRead = "roster" | "assignments" | "shares" | "banks" | "progress" | "sessions";
+export type ClassPageRead =
+  "roster" | "assignments" | "shares" | "banks" | "progress" | "trend" | "sessions";
 
 /** What the header reads on every tab: the roster, for how many students the class has. */
 export const CLASS_HEADER_READS: readonly ClassPageRead[] = ["roster"];
@@ -48,12 +49,13 @@ export const CLASS_HEADER_READS: readonly ClassPageRead[] = ["roster"];
  * only what it shows: the overview summarises the roster, the assignments and the shares; the
  * share form's choices (the banks) are on Assignments only; Settings works from the class alone.
  * Progress reads the class's progress (`class_progress`, which is the heaviest read here, so no
- * other tab makes it), and Live sessions the class's live sessions.
+ * other tab makes it) and the class over time (`class_progress_trend`, #619), and Live sessions the
+ * class's live sessions.
  */
 export const CLASS_TAB_READS: Readonly<Record<ClassTab, readonly ClassPageRead[]>> = {
   overview: ["roster", "assignments", "shares"],
   students: ["roster"],
-  progress: ["progress"],
+  progress: ["progress", "trend"],
   sessions: ["sessions"],
   assignments: ["assignments", "shares", "banks"],
   settings: [],

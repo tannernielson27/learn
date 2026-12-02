@@ -78,12 +78,16 @@ describe("classTabReads", () => {
     expect(reads("students")).toEqual(["roster"]);
     expect(reads("assignments")).toEqual(["assignments", "banks", "roster", "shares"]);
     expect(reads("settings")).toEqual(["roster"]);
-    expect(reads("progress")).toEqual(["progress", "roster"]);
+    expect(reads("progress")).toEqual(["progress", "roster", "trend"]);
     expect(reads("sessions")).toEqual(["roster", "sessions"]);
   });
 
   it("reads the class's progress, the heaviest read, on Progress only", () => {
     expect(CLASS_TABS.filter((tab) => classTabReads(tab).has("progress"))).toEqual(["progress"]);
+  });
+
+  it("reads the class over time (#619) on Progress only", () => {
+    expect(CLASS_TABS.filter((tab) => classTabReads(tab).has("trend"))).toEqual(["progress"]);
   });
 
   it("reads the banks, the share form's choices, on Assignments only", () => {

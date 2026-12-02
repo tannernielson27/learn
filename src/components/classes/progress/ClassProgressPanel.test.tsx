@@ -4,6 +4,9 @@ import { CLASS_PAGE_FIXTURE_CLASS } from "@/lib/classes/classPageFixture";
 import { PROGRESS_FIXTURE, PROGRESS_FIXTURE_EMPTY } from "@/lib/classes/classProgressFixture";
 import { buildClassProgress, type ProgressSort } from "@/lib/classes/progress";
 import { findRetiredTerms } from "@/lib/copy/retiredTerms";
+import { formatSessionDate } from "@/components/live/report/formatDate";
+import { buildClassTrend } from "@/lib/classes/trend";
+import { TREND_FIXTURE } from "@/lib/classes/trendFixture";
 import { ClassProgressPanel } from "./ClassProgressPanel";
 import { onLoadNotice } from "@/components/ui/testing/onLoadNotice";
 
@@ -182,6 +185,25 @@ describe("ClassProgressPanel", () => {
     expect(onLoadNotice()).toHaveTextContent(
       "The progress could not be loaded. Reload the page to try again.",
     );
+  });
+
+  // #619: the class over time sits between the class's step bars and the grid.
+  it("draws the Over time section after the step bars and before the grid", () => {
+    const trend = buildClassTrend(TREND_FIXTURE, formatSessionDate);
+    render(<ClassProgressPanel classId={CLASS} progress={PROGRESS} sort="name" trend={trend} />);
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings.indexOf("Over time")).toBeGreaterThan(
+      headings.indexOf("Class mean by clinical judgment step"),
+    );
+    expect(headings.indexOf("Over time")).toBeLessThan(headings.indexOf("By student"));
+    expect(screen.getByTestId("trend-lowest")).toHaveTextContent(
+      "Lowest now: Prioritize Hypotheses, 58%",
+    );
+  });
+
+  it("leaves the Over time section out when it was not read", () => {
+    renderPanel();
+    expect(screen.queryByRole("heading", { name: "Over time" })).toBeNull();
   });
 
   it("uses only the glossary's words", () => {
