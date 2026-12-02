@@ -16,6 +16,12 @@ export interface DistributionViewProps {
    * map's scrolling region unique. The console shows one item at a time and passes nothing.
    */
   name?: string;
+  /**
+   * `neutral` (#617, ADR 0014 decision 9): every bar and border in the one neutral ink, the key
+   * still marked with the check and the word. For a page that is not the console, such as a
+   * question's Results panel. Unset, the console draws the key's bars in its colour, as before.
+   */
+  ink?: "neutral";
 }
 
 /**
@@ -25,10 +31,10 @@ export interface DistributionViewProps {
  * Before the reveal the key is taken off the data (`concealKey`) as well as out of the markup, so
  * a projected console cannot give the answer away through a component that forgot to check.
  */
-export function DistributionView({ distribution, revealed, name }: DistributionViewProps) {
+export function DistributionView({ distribution, revealed, name, ink }: DistributionViewProps) {
   const shown = revealed ? distribution : concealKey(distribution);
   return (
-    <div data-testid="results-view" data-kind={shown.kind}>
+    <div data-testid="results-view" data-kind={shown.kind} data-ink={ink} className="group/results">
       <p className="tabular mb-4 text-sm text-ink-2">
         {shown.responded} {shown.responded === 1 ? "answer" : "answers"} counted
       </p>

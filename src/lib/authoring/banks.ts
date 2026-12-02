@@ -111,7 +111,8 @@ export async function listBanks(client: Client): Promise<BankSummary[]> {
  * One page of a bank's items in a folder view, through `list_bank_items` under RLS: the tag filter,
  * a full-text search with its type and status, ranked by relevance when searching and in the quiz's
  * order otherwise (#468), step questions last. The function reads content only for the stem and
- * scoring only for its maximum; answer_key and rationale text are never returned.
+ * scoring only for its maximum; answer_key and rationale text are never returned. Under Needs a
+ * look (#617), `needsALook` holds the ids of the questions whose results raise a flag.
  */
 export async function listItems(
   client: Client,
@@ -119,10 +120,12 @@ export async function listItems(
   view: FolderView = { kind: "all" },
   filter: BankFilter = NO_BANK_FILTER,
   page = 1,
+  needsALook: ReadonlySet<string> = new Set(),
 ): Promise<ItemPage> {
-  // Has warnings cannot be asked of the database, so that one filter reads a wider slice of the
-  // same ranked list and narrows it here, after counting each item's warnings on the server.
-  const scanning = filter.warnings === true;
+  // Has warnings and Needs a look cannot be asked of the database, so those filters read a wider
+  // slice of the same ranked list and narrow it here, after counting each item's warnings on the
+  // server or against the questions the results flagged.
+  const scanning = filter.warnings === true || filter.look === true;
   const offset = pageOffset(page, ITEM_PAGE_SIZE);
   const { data, error } = await client.rpc("list_bank_items", {
     target_bank: bankId,
@@ -157,7 +160,10 @@ export async function listItems(
     const total = data[0]?.total_count ?? 0;
     return { items: rows, total, page, pageCount: pageCount(total, ITEM_PAGE_SIZE) };
   }
-  const warned = rows.filter((item) => item.warningCount > 0);
+  const warned = rows.filter(
+    (item) =>
+      (!filter.warnings || item.warningCount > 0) && (!filter.look || needsALook.has(item.id)),
+  );
   return {
     items: warned.slice(offset, offset + ITEM_PAGE_SIZE),
     total: warned.length,

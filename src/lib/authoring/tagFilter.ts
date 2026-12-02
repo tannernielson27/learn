@@ -3,15 +3,21 @@ import { CJMM_STEP_LABELS, type CjmmStep } from "@/lib/ngn/types";
 import { UNFILED, type FolderView } from "./folders";
 
 /**
- * The bank page's filter, kept in the URL as `tag` (repeated), `step` and `warnings=1`: an item is
- * listed only when it carries every chosen tag, has the chosen CJMM step if one is chosen, and has
- * quality warnings when Has warnings is on.
+ * The bank page's filter, kept in the URL as `tag` (repeated), `step`, `warnings=1` and `look=1`:
+ * an item is listed only when it carries every chosen tag, has the chosen CJMM step if one is
+ * chosen, has quality warnings when Has warnings is on, and raises a results flag when Needs a look
+ * is on (#617).
  */
 export interface TagFilter {
   tags: string[];
   step: CjmmStep | null;
   /** Has warnings: only items with quality warnings. Present only when on. */
   warnings?: true;
+  /**
+   * Needs a look (#617): only questions whose results raise a flag. Present only when on. The tag
+   * counts know nothing of results, so they leave it out (`tagFacets`).
+   */
+  look?: true;
 }
 
 export const NO_FILTER: TagFilter = Object.freeze({ tags: [], step: null }) as TagFilter;
@@ -53,7 +59,7 @@ const asList = (value: Param): string[] =>
   value === undefined ? [] : Array.isArray(value) ? value : [value];
 
 /** Reads the filter from search parameters. Anything unreadable or past the limits is dropped. */
-export function parseTagFilter(tag: Param, step: Param, warnings?: Param): TagFilter {
+export function parseTagFilter(tag: Param, step: Param, warnings?: Param, look?: Param): TagFilter {
   const tags = [
     ...new Set(
       asList(tag)
@@ -65,11 +71,27 @@ export function parseTagFilter(tag: Param, step: Param, warnings?: Param): TagFi
   const rawStep = asList(step)[0];
   const parsedStep = rawStep !== undefined && /^[1-6]$/.test(rawStep) ? Number(rawStep) : null;
   const hasWarnings = asList(warnings)[0] === "1";
-  return { tags, step: parsedStep as CjmmStep | null, ...(hasWarnings ? { warnings: true } : {}) };
+  const needsALook = asList(look)[0] === "1";
+  return {
+    tags,
+    step: parsedStep as CjmmStep | null,
+    ...(hasWarnings ? { warnings: true } : {}),
+    ...(needsALook ? { look: true } : {}),
+  };
 }
 
 export function isFiltering(filter: TagFilter): boolean {
-  return filter.tags.length > 0 || filter.step !== null || filter.warnings === true;
+  return (
+    filter.tags.length > 0 ||
+    filter.step !== null ||
+    filter.warnings === true ||
+    filter.look === true
+  );
+}
+
+/** Whether tags, a step or Has warnings are chosen: what the tag counts can speak for. */
+export function isTagFiltering(filter: TagFilter): boolean {
+  return isFiltering({ ...filter, look: undefined });
 }
 
 /** Adds a tag, or takes it away when chosen. Anything else the filter holds (a search) is kept. */
@@ -89,9 +111,14 @@ export function toggleWarnings<F extends TagFilter>(filter: F): F {
   return { ...filter, warnings: filter.warnings ? undefined : true };
 }
 
-/** The filter with no tags, no step and no warnings, keeping anything else it holds. */
+/** Turns Needs a look on, or off when it is on. Anything else the filter holds is kept. */
+export function toggleLook<F extends TagFilter>(filter: F): F {
+  return { ...filter, look: filter.look ? undefined : true };
+}
+
+/** The filter with no tags, no step, no warnings and no Needs a look, keeping anything else. */
 export function withoutTags<F extends TagFilter>(filter: F): F {
-  return { ...filter, tags: [], step: null, warnings: undefined };
+  return { ...filter, tags: [], step: null, warnings: undefined, look: undefined };
 }
 
 /** The search fields of the bank page's URL (see bankSearch.ts), each optional here. */
@@ -103,7 +130,7 @@ interface SearchParams {
 
 /**
  * The bank page for a folder view, a filter and a page, all kept in the URL: `folder`, `tag`
- * (repeated), `step`, `warnings`, `q`, `type`, `status` and `page`, each only when set.
+ * (repeated), `step`, `warnings`, `look`, `q`, `type`, `status` and `page`, each only when set.
  */
 export function bankViewHref(
   bankId: string,
@@ -117,6 +144,7 @@ export function bankViewHref(
   for (const tag of filter.tags) params.append("tag", tag);
   if (filter.step !== null) params.set("step", String(filter.step));
   if (filter.warnings) params.set("warnings", "1");
+  if (filter.look) params.set("look", "1");
   if (filter.query) params.set("q", filter.query);
   if (filter.type) params.set("type", filter.type);
   if (filter.status) params.set("status", filter.status);

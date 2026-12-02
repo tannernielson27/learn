@@ -72,6 +72,30 @@ describe("DistributionView: every item type (#180)", () => {
   });
 });
 
+describe("DistributionView: one neutral ink (#617)", () => {
+  it.each(ROOMS)(
+    "$type: keeps every bar and border neutral, and still marks the key in words",
+    ({ distribution }) => {
+      render(<DistributionView distribution={distribution} revealed ink="neutral" />);
+      const view = screen.getByTestId("results-view");
+      expect(view).toHaveAttribute("data-ink", "neutral");
+      expect(view.className).toContain("group/results");
+      // Whatever takes the key's colour on the console is set back to the neutral ink here.
+      for (const marked of document.querySelectorAll(".bg-correct, .border-correct")) {
+        expect(marked.className).toMatch(/group-data-\[ink=neutral\]\/results:(bg|border)-ink/);
+      }
+      const correct = choicesOf(distribution).filter((choice) => choice.correct);
+      expect(screen.getAllByTestId("result-correct")).toHaveLength(correct.length);
+    },
+  );
+
+  it("draws in the key's colour on the console, as before", () => {
+    const [{ distribution }] = ROOMS.filter((room) => room.type === "multiple_choice");
+    render(<DistributionView distribution={distribution!} revealed />);
+    expect(screen.getByTestId("results-view")).not.toHaveAttribute("data-ink");
+  });
+});
+
 describe("DistributionView: select all that apply", () => {
   const item = itemSchema.parse(FIXTURES.multiple_response.canonical) as Item & {
     type: "multiple_response";

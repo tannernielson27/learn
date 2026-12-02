@@ -16,6 +16,9 @@ const BANK = "00000000-0000-4000-8000-0000000000b1";
 let rt = roundTrips();
 let row: Record<string, unknown> | null;
 const asked: string[] = [];
+let answersAsked: string[] = [];
+let resultsAsked: { bankId: string; itemId: string; answers: Promise<unknown> }[] = [];
+let answersPromise: Promise<unknown> | null = null;
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -44,6 +47,22 @@ vi.mock("@/app/author/archiveActions", () => ({
   restoreItemAction: vi.fn(),
 }));
 vi.mock("@/app/author/duplicateActions", () => ({ duplicateItemAction: vi.fn() }));
+vi.mock("@/lib/supabase/questionStatsReads", () => ({
+  readQuestionAnswers: (_client: unknown, itemId: string) => {
+    answersAsked.push(itemId);
+    answersPromise = rt.trip("question_answers", []);
+    return answersPromise;
+  },
+}));
+vi.mock("@/lib/authoring/questionResultsData", () => ({
+  readQuestionResults: (
+    _client: unknown,
+    input: { bankId: string; itemId: string; answers: Promise<unknown> },
+  ) => {
+    resultsAsked.push(input);
+    return rt.trip("results", { kind: "failed" });
+  },
+}));
 
 const { default: EditItemPage } = await import("./page");
 
@@ -53,23 +72,39 @@ const render = () =>
 beforeEach(() => {
   rt = roundTrips();
   asked.length = 0;
+  answersAsked = [];
+  resultsAsked = [];
+  answersPromise = null;
   const item = itemSchema.parse({ ...FIXTURES.multiple_choice.canonical, id: ITEM });
   row = { ...toItemRow(item), id: ITEM, bank_id: BANK, status: "draft", version: 1 };
 });
 
 describe("the question editor's round trips", () => {
-  it("reads the item and its versions together: 2 trips in a row, not 3", async () => {
+  it("reads the item and its versions together: the editor waits on 2 trips in a row", async () => {
     const result = await render();
     expect(result.ok).toBe(true);
     expect(rt.waveOf("items")).toBe(2);
     expect(rt.waveOf("item_versions")).toBe(2);
-    expect(result.waves).toBe(2);
     expect(asked).toEqual(["items", "item_versions"]);
+    // #617: the Results panel streams in after; the page itself waits on nothing more.
+    expect(rt.waveOf("results")).toBe(3);
+  });
+
+  it("calls question_answers once, beside the item, and hands it to the results (#617)", async () => {
+    const result = await render();
+    expect(result.ok).toBe(true);
+    expect(answersAsked).toEqual([ITEM]);
+    expect(rt.waveOf("question_answers")).toBe(2);
+    expect(resultsAsked).toHaveLength(1);
+    expect(resultsAsked[0]).toMatchObject({ bankId: BANK, itemId: ITEM });
+    expect(resultsAsked[0]?.answers).toBe(answersPromise);
   });
 
   it("is still a 404 for a question this author cannot see", async () => {
     row = null;
     const result = await render();
     expect(!result.ok && (result.error as Error).message).toBe("notFound");
+    // Nothing of the quiz's results is read for a question that is not there.
+    expect(resultsAsked).toHaveLength(0);
   });
 });

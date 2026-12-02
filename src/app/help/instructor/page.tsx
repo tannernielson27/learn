@@ -419,6 +419,49 @@ export default function InstructorGuide() {
             <Ui>Clinical judgment steps</Ui>. <Ui>Download CSV</Ui> exports it.
           </li>
         </List>
+        <Topic id="question-results" title="How each question did">
+          <p>
+            Once a live session ends or an assignment closes, each question on the quiz page shows
+            its answers and its <Ui>Average</Ui>: the percent of the points students scored on it.
+            Each student counts once for each live session or assignment, with their first submitted
+            attempt. Practice is never counted.
+          </p>
+          <p>
+            A question that may need fixing says why in plain words, and <Ui>Needs a look</Ui> lists
+            only those questions:
+          </p>
+          <List>
+            <li>
+              <Ui>Most students got this right</Ui>: the average is 90% or more.
+            </li>
+            <li>
+              <Ui>Few students got this right</Ui>: the average is 30% or less.
+            </li>
+            <li>
+              <Ui>Did not separate stronger from weaker students</Ui>: the separation is under 0.15.
+            </li>
+            <li>
+              <Ui>A wrong answer was chosen more than the right one</Ui>: shown on the
+              question&rsquo;s own page, which counts what each student chose.
+            </li>
+          </List>
+          <p>
+            Open a question to see its <Ui>Results</Ui> beside the editor: the split of full,
+            partial and no marks, the separation, and how the answers fell, with the right answer
+            marked <Ui>Correct</Ui> and the wrong answer chosen most named.
+          </p>
+          <p>
+            <Ui>Separation</Ui> compares how students did on this question with how they did on the
+            rest of the quiz in the same live session or assignment. It runs from &minus;1 to 1.
+            From 0.3, students who did well overall clearly did better on this question. Near 0 or
+            below, it did not tell them apart: it may be unclear, or its answer key may be wrong.
+            Elsewhere this figure is called a point-biserial, or a discrimination index.
+          </p>
+          <p>
+            Separation and the flags need 20 answers. Answers scored before you changed a
+            question&rsquo;s answer key are not counted; changing its wording does not reset them.
+          </p>
+        </Topic>
       </Section>
 
       <Section id="practice">

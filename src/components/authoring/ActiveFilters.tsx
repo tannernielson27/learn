@@ -7,13 +7,15 @@ import { STATUS_LABELS, type BankFilter } from "@/lib/authoring/bankSearch";
 import type { FolderView } from "@/lib/authoring/folders";
 import {
   bankViewHref,
-  isFiltering,
+  isTagFiltering,
   stepTagLabel,
+  toggleLook,
   toggleStep,
   toggleTag,
   toggleWarnings,
   withoutTags,
 } from "@/lib/authoring/tagFilter";
+import { NEEDS_A_LOOK } from "@/lib/authoring/questionResults";
 import { ITEM_TYPE_LABELS } from "@/lib/ngn/labels";
 import { HAS_WARNINGS, itemCount } from "./TagFilterBar";
 
@@ -79,6 +81,7 @@ function activeChips(bankId: string, view: FolderView, filter: BankFilter): Chip
     ...(filter.warnings
       ? [{ key: "warnings", label: HAS_WARNINGS, href: href(toggleWarnings(filter)) }]
       : []),
+    ...(filter.look ? [{ key: "look", label: NEEDS_A_LOOK, href: href(toggleLook(filter)) }] : []),
   ];
 }
 
@@ -91,7 +94,8 @@ function activeChips(bankId: string, view: FolderView, filter: BankFilter): Chip
 export function ActiveFilters({ bankId, view, filter, matching }: ActiveFiltersProps) {
   const chips = activeChips(bankId, view, filter);
   if (chips.length === 0) return null;
-  const tagged = isFiltering(filter);
+  // The count is of tags, a step and Has warnings; it knows nothing of results (#617).
+  const tagged = isTagFiltering(filter) && !filter.look;
   const chosenTags = [
     ...(filter.step === null ? [] : [stepTagLabel(filter.step)]),
     ...filter.tags,

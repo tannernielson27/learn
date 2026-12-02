@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NO_QUESTIONS_YET, type BankEmptyContent } from "@/lib/authoring/bankEmpty";
@@ -22,6 +23,11 @@ export interface ItemListProps {
   restoreAction?: (itemId: string) => ArchiveButtonProps["action"];
   /** The selection form a row's own Archive sends (#471); without one, no Archive. */
   archiveFormId?: string;
+  /**
+   * A question's results on its row (#617): its answers, its average and its flags, which the page
+   * streams in. Without it, the rows carry none.
+   */
+  resultsFor?: (itemId: string) => ReactNode;
 }
 
 const STATUS_LABELS: Record<ItemSummary["status"], string> = {
@@ -61,6 +67,7 @@ export function ItemList({
   moveFormId,
   restoreAction,
   archiveFormId,
+  resultsFor,
 }: ItemListProps) {
   if (items.length === 0) {
     // A search or a filter that hid everything says so in a line, with the way to clear it.
@@ -121,6 +128,7 @@ export function ItemList({
               ) : null}
             </span>
             <TagChips labels={tagLabels(item.cjmmStep, item.tags)} />
+            {resultsFor ? resultsFor(item.id) : null}
           </Link>
           {/* Only a published item has a version to play, and the scorer only accepts those. */}
           {item.status === "published" ? (
