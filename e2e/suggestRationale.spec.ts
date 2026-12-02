@@ -5,7 +5,7 @@ import { FIXTURES } from "../src/lib/ngn/fixtures";
 import { wireText, bytesOf } from "./bytes";
 import { publishOpenItem } from "./authoringHelpers";
 import { seedQuiz } from "./seedQuiz";
-import { signInAsNewAuthor } from "./signIn";
+import { signInAsInstructorInEmptyOrg, updateAsAdmin } from "./signIn";
 
 // #622: Suggest a rationale, end to end with the fake Claude client (playwright.config.ts turns
 // AI_DRAFT_ENABLED and AI_IMPORT_FAKE on for these runs). A teacher opens a keyed select-all
@@ -52,7 +52,10 @@ async function openSeededQuestion(
   request: Parameters<typeof seedQuiz>[1],
   label: string,
 ) {
-  await signInAsNewAuthor(page, request, label);
+  // A workspace of its own with AI on (orgs.ai_import_enabled governs drafting too, ADR 0018
+  // decision 2); a new workspace starts with it off, and drafting says "AI is off".
+  const orgId = await signInAsInstructorInEmptyOrg(page, request, label);
+  await updateAsAdmin(request, "orgs", `id=eq.${orgId}`, { ai_import_enabled: true });
   await page.goto("/author");
   await page.getByRole("textbox", { name: "Quiz name" }).fill(`Suggest ${label} ${Date.now()}`);
   await page.getByRole("button", { name: "Create quiz" }).click();
