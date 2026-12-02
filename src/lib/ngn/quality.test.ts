@@ -223,6 +223,31 @@ describe("publishBlockers", () => {
     expect(publishBlockers(item)).toEqual([]);
   });
 
+  it("blocks a key that is not confirmed (#623, ADR 0018 rule 3), whatever else holds", () => {
+    const item = parse(FIXTURES.multiple_choice.canonical);
+    expect(publishBlockers(item, { answerKeyConfirmed: false }).map((w) => w.code)).toEqual([
+      "answer_key_unconfirmed",
+    ]);
+    const bare = parse({ ...FIXTURES.multiple_choice.canonical, rationale: {} });
+    expect(publishBlockers(bare, { answerKeyConfirmed: false }).map((w) => w.code)).toEqual([
+      "answer_key_unconfirmed",
+      "rationale_missing",
+    ]);
+  });
+
+  it("lets a confirmed key through, and a key nobody says anything about is confirmed", () => {
+    const item = parse(FIXTURES.multiple_choice.canonical);
+    expect(publishBlockers(item, { answerKeyConfirmed: true })).toEqual([]);
+    expect(publishBlockers(item, {})).toEqual([]);
+    expect(publishBlockers(item)).toEqual([]);
+  });
+
+  it("never turns an unconfirmed key into quality advice", () => {
+    expect(codes(parse(FIXTURES.multiple_choice.canonical))).not.toContain(
+      "answer_key_unconfirmed",
+    );
+  });
+
   it("treats a blank rationale as missing", () => {
     const item = parse({
       ...FIXTURES.multiple_choice.canonical,

@@ -33,7 +33,7 @@ import { ARCHIVE_ERRORS, isArchivedError } from "@/lib/authoring/archive";
 import { pinnedStepFor } from "@/lib/authoring/caseStudies";
 import { isUuid } from "@/lib/authoring/ids";
 import { withinItemSizeLimit } from "@/lib/authoring/payloadSize";
-import { checkPublishable } from "@/lib/authoring/publishCheck";
+import { checkPublishable, PUBLISH_CHECK_ERRORS } from "@/lib/authoring/publishCheck";
 import { checkRateLimit, isRateLimitedError, RATE_LIMIT_ERRORS } from "@/lib/authoring/rateLimit";
 import { keptDraftedMarks } from "@/lib/authoring/rationaleSuggestion";
 import { requireWriter } from "@/lib/authoring/writer";
@@ -55,6 +55,12 @@ const PUBLISH_FAILED: SaveResult = {
 };
 /** The database refuses to change archived content (see the archive migration). */
 const ARCHIVED: SaveResult = { ok: false, error: ARCHIVE_ERRORS.itemArchived };
+/**
+ * `items_guard_variant_marks` refuses to publish a key the teacher has not confirmed (#623), as a
+ * check violation whose message names the answer key.
+ */
+const UNCONFIRMED_KEY_CODE = "23514";
+const KEY_UNCONFIRMED: SaveResult = { ok: false, error: PUBLISH_CHECK_ERRORS.keyUnconfirmed };
 /** The database refuses the write itself past the limit (#123), not only the action above it. */
 const LIMITED: SaveResult = { ok: false, error: RATE_LIMIT_ERRORS.limited };
 
@@ -116,9 +122,11 @@ async function saveDraft<Values>(
 }
 
 /**
- * Publishes only a schema-valid item of the row's own type with a general rationale (spec §6),
+ * Publishes only a schema-valid item of the row's own type with a general rationale (spec §6) and,
+ * for a variant, a key the teacher confirmed (#623, read from the row, never from the request),
  * within the size limit, and appends a snapshot to its version history. The server sets the version
- * (from stored history) and the id (from the route); neither is taken from the submitted item.
+ * (from stored history) and the id (from the route); neither is taken from the submitted item. The
+ * database refuses an unconfirmed key too (`items_guard_variant_marks`), whatever path writes it.
  */
 async function publish(
   itemId: string,
@@ -128,10 +136,21 @@ async function publish(
 ): Promise<SaveResult> {
   if (!isUuid(itemId)) return GONE;
   if (!withinItemSizeLimit(input)) return TOO_LARGE;
-  const checked = checkPublishable(input, type);
-  if (!checked.ok) return { ok: false, error: checked.error };
 
   const { supabase, orgId } = await requireWriter(`/author/items/${itemId}`);
+  const { data: stored, error: storedError } = await supabase
+    .from("items")
+    .select("answer_key_confirmed")
+    .eq("id", itemId)
+    .eq("type", type)
+    .maybeSingle();
+  if (storedError) return PUBLISH_FAILED;
+  if (!stored) return GONE;
+  const checked = checkPublishable(input, type, {
+    answerKeyConfirmed: stored.answer_key_confirmed,
+  });
+  if (!checked.ok) return { ok: false, error: checked.error };
+
   const limit = await checkRateLimit(supabase, "publish");
   if (!limit.ok) return limit;
   const { data: latest, error: latestError } = await supabase
@@ -168,6 +187,10 @@ async function publish(
     .select("id");
   if (isRateLimitedError(error)) return LIMITED;
   if (isArchivedError(error)) return ARCHIVED;
+  // The key was un-confirmed between the read above and this write: the database refused it.
+  if (error?.code === UNCONFIRMED_KEY_CODE && /answer key/.test(error.message)) {
+    return KEY_UNCONFIRMED;
+  }
   if (error) return PUBLISH_FAILED;
   if (data.length === 0) return GONE;
 

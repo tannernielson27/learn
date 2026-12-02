@@ -1008,6 +1008,7 @@ export type Database = {
         Row: {
           ai_drafted: string[];
           answer_key: Json;
+          answer_key_confirmed: boolean;
           archived_from: Database["public"]["Enums"]["content_status"] | null;
           bank_id: string;
           cjmm_step: number | null;
@@ -1025,11 +1026,13 @@ export type Database = {
           tags: string[];
           type: string;
           updated_at: string;
+          variant_of: string | null;
           version: number;
         };
         Insert: {
           ai_drafted?: string[];
           answer_key: Json;
+          answer_key_confirmed?: boolean;
           archived_from?: Database["public"]["Enums"]["content_status"] | null;
           bank_id: string;
           cjmm_step?: number | null;
@@ -1047,11 +1050,13 @@ export type Database = {
           tags?: string[];
           type: string;
           updated_at?: string;
+          variant_of?: string | null;
           version?: number;
         };
         Update: {
           ai_drafted?: string[];
           answer_key?: Json;
+          answer_key_confirmed?: boolean;
           archived_from?: Database["public"]["Enums"]["content_status"] | null;
           bank_id?: string;
           cjmm_step?: number | null;
@@ -1069,6 +1074,7 @@ export type Database = {
           tags?: string[];
           type?: string;
           updated_at?: string;
+          variant_of?: string | null;
           version?: number;
         };
         Relationships: [
@@ -1092,6 +1098,13 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: "bank_folders";
             referencedColumns: ["id", "bank_id"];
+          },
+          {
+            foreignKeyName: "items_variant_of_fkey";
+            columns: ["variant_of", "org_id"];
+            isOneToOne: false;
+            referencedRelation: "items";
+            referencedColumns: ["id", "org_id"];
           },
         ];
       };

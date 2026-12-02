@@ -34,6 +34,27 @@ describe("checkPublishable", () => {
     expect(PUBLISH_CHECK_ERRORS.noRationale).toMatch(/Rationale/);
   });
 
+  it("refuses a variant whose key is not confirmed, before its rationale (#623)", () => {
+    const fixture = FIXTURES.multiple_choice.canonical;
+    expect(checkPublishable(fixture, "multiple_choice", { answerKeyConfirmed: false })).toEqual({
+      ok: false,
+      error: PUBLISH_CHECK_ERRORS.keyUnconfirmed,
+    });
+    expect(
+      checkPublishable({ ...fixture, rationale: {} }, "multiple_choice", {
+        answerKeyConfirmed: false,
+      }),
+    ).toEqual({ ok: false, error: PUBLISH_CHECK_ERRORS.keyUnconfirmed });
+    expect(PUBLISH_CHECK_ERRORS.keyUnconfirmed).toMatch(/Confirm answer key/);
+  });
+
+  it("passes the same variant once its key is confirmed", () => {
+    const result = checkPublishable(FIXTURES.multiple_choice.canonical, "multiple_choice", {
+      answerKeyConfirmed: true,
+    });
+    expect(result.ok).toBe(true);
+  });
+
   it("holds case study step items to the same rule", () => {
     const step = { ...FIXTURES.ordered_response.canonical, cjmmStep: 5, rationale: {} };
     expect(checkPublishable(step, "ordered_response")).toEqual({

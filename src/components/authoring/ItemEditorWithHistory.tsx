@@ -24,6 +24,8 @@ export interface ItemEditorWithHistoryProps {
   more?: ReactNode;
   /** Suggest a rationale, bound to this question; only when AI drafting is on (#622). */
   suggestRationale?: () => Promise<SuggestRationaleResult>;
+  /** A variant whose key the teacher has not confirmed yet (#623): Publish waits for it. */
+  keyUnconfirmed?: boolean;
 }
 
 /** Where to go once the author has agreed to discard unsaved changes. */
@@ -47,6 +49,7 @@ export function ItemEditorWithHistory({
   published: openedPublished = false,
   more,
   suggestRationale,
+  keyUnconfirmed = false,
 }: ItemEditorWithHistoryProps) {
   const router = useRouter();
   const askId = useId();
@@ -68,9 +71,10 @@ export function ItemEditorWithHistory({
       published,
       onPublishedChange: setPublished,
       more,
+      keyUnconfirmed,
       ...(restored ? { savedValues: savedDraft } : {}),
     }),
-    [restored, savedDraft, published, more],
+    [restored, savedDraft, published, more, keyUnconfirmed],
   );
 
   // Every way off the page by link or Duplicate asks first while there are unsaved changes; the

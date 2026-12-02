@@ -33,7 +33,7 @@ const supabase = {
   from: (table: string) => {
     asked.push(table);
     const builder: Record<string, unknown> = {};
-    for (const step of ["select", "eq", "order"]) builder[step] = () => builder;
+    for (const step of ["select", "eq", "neq", "order"]) builder[step] = () => builder;
     builder.maybeSingle = () => rt.trip(table, () => ({ data: row, error: null }));
     builder.limit = () => rt.trip(table, { data: [], error: null });
     return builder;
@@ -47,6 +47,8 @@ vi.mock("@/app/author/archiveActions", () => ({
   restoreItemAction: vi.fn(),
 }));
 vi.mock("@/app/author/duplicateActions", () => ({ duplicateItemAction: vi.fn() }));
+vi.mock("./writeVariant", () => ({ writeVariant: vi.fn() }));
+vi.mock("./confirmKey", () => ({ confirmAnswerKey: vi.fn() }));
 vi.mock("@/lib/supabase/questionStatsReads", () => ({
   readQuestionAnswers: (_client: unknown, itemId: string) => {
     answersAsked.push(itemId);
@@ -85,7 +87,8 @@ describe("the question editor's round trips", () => {
     expect(result.ok).toBe(true);
     expect(rt.waveOf("items")).toBe(2);
     expect(rt.waveOf("item_versions")).toBe(2);
-    expect(asked).toEqual(["items", "item_versions"]);
+    // #623: the variants written from it are read beside them, from the same table.
+    expect(asked).toEqual(["items", "item_versions", "items"]);
     // #617: the Results panel streams in after; the page itself waits on nothing more.
     expect(rt.waveOf("results")).toBe(3);
   });
@@ -98,6 +101,18 @@ describe("the question editor's round trips", () => {
     expect(resultsAsked).toHaveLength(1);
     expect(resultsAsked[0]).toMatchObject({ bankId: BANK, itemId: ITEM });
     expect(resultsAsked[0]?.answers).toBe(answersPromise);
+  });
+
+  it("reads a variant's source after the row, which names it: one more trip, for a variant only (#623)", async () => {
+    row = {
+      ...row,
+      variant_of: "00000000-0000-4000-8000-0000000000e2",
+      answer_key_confirmed: false,
+    };
+    const result = await render();
+    expect(result.ok).toBe(true);
+    expect(asked).toEqual(["items", "item_versions", "items", "items"]);
+    expect(rt.waveOf("results")).toBe(3);
   });
 
   it("is still a 404 for a question this author cannot see", async () => {

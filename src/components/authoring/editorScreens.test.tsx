@@ -105,6 +105,8 @@ vi.mock("@/app/author/duplicateActions", () => ({
   duplicateCaseStudyAction: ok(),
   duplicateItemAction: ok(),
 }));
+vi.mock("@/app/author/items/[itemId]/writeVariant", () => ({ writeVariant: ok() }));
+vi.mock("@/app/author/items/[itemId]/confirmKey", () => ({ confirmAnswerKey: ok() }));
 vi.mock("@/app/live/actions", () => ({ startCaseStudyLiveSession: ok() }));
 vi.mock("@/app/author/actions", () => ({ createItem: vi.fn(async () => ({ error: "" })) }));
 // The players are the student's screens (#415): see the note at the top.
@@ -136,7 +138,7 @@ vi.mock("@/components/authoring/EhrEditorLoader", async () => {
 
 function from(table: string) {
   const builder: Record<string, unknown> = {};
-  for (const step of ["select", "eq", "order"]) builder[step] = () => builder;
+  for (const step of ["select", "eq", "neq", "order"]) builder[step] = () => builder;
   builder.limit = async () => ({ data: [], error: null });
   builder.maybeSingle = async () => ({
     data:
@@ -440,6 +442,31 @@ describe("the question editor's frame (#563)", () => {
       expect(panel.getByRole("button", { name, hidden: true })).toBeInTheDocument();
       // Only the one, inside the menu.
       expect(screen.getAllByRole("button", { name, hidden: true })).toHaveLength(1);
+    }
+  });
+
+  // #623: Write a variant sits beside Duplicate only where drafting is on (ADR 0018 decision 3).
+  it("hides Write a variant while AI drafting is off, as it is by default", async () => {
+    state.itemRow = itemRow(FIXTURES.multiple_choice.canonical);
+    render(await drawItemPage());
+    await screen.findByRole("button", { name: "Publish" });
+    expect(screen.queryByRole("button", { name: "Write a variant", hidden: true })).toBeNull();
+  });
+
+  it("offers Write a variant beside Duplicate when AI drafting is on", async () => {
+    vi.stubEnv("AI_DRAFT_ENABLED", "true");
+    vi.stubEnv("AI_IMPORT_FAKE", "1");
+    try {
+      state.itemRow = itemRow(FIXTURES.multiple_choice.canonical);
+      render(await drawItemPage());
+      const more = await screen.findByRole("button", { name: "More" });
+      const panel = within(document.getElementById(more.getAttribute("popovertarget")!)!);
+      const names = panel
+        .getAllByRole("button", { hidden: true })
+        .map((button) => button.textContent);
+      expect(names.indexOf("Write a variant")).toBe(names.indexOf("Duplicate question") + 1);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

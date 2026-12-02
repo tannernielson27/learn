@@ -39,12 +39,12 @@ const READ_ONLY_SAFE_ACTIONS = new Set([
 ]);
 
 /**
- * #622: Server Functions that answer a non-author with "This question no longer exists" instead of
+ * #622, #623: Server Functions that answer a non-author with "This question no longer exists" instead of
  * a redirect, as the route handlers do: the check is `authorForRoute`, handed to a src/lib function
  * that refuses anyone but an author, and a read-only workspace, before any work. Those functions
  * are listed below with the route handlers' and have their own tests for both refusals.
  */
-const ANSWERING_ACTIONS = new Set(["suggestRationale"]);
+const ANSWERING_ACTIONS = new Set(["suggestRationale", "writeVariant"]);
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -127,7 +127,8 @@ describe("authoring guards", () => {
       const body = bodyOf(source, name);
       const gated =
         body.includes("requireWriter(") ||
-        // `suggestRationaleFor` refuses a read-only workspace itself (`suggest.test.ts`).
+        // `suggestRationaleFor` and `writeVariantFor` refuse a read-only workspace themselves
+        // (`suggest.test.ts`, `writeVariant.test.ts`).
         (ANSWERING_ACTIONS.has(name) && body.includes("author: authorForRoute")) ||
         writerHelpers.some((helper) => body.includes(`${helper}(`));
       expect(gated).toBe(true);
@@ -150,6 +151,15 @@ describe("the guarded route handlers", () => {
   it("src/lib/aiDraft/suggest.ts checks the author, and a read-only workspace, first", () => {
     const source = readFileSync(path.resolve("src/lib/aiDraft/suggest.ts"), "utf8");
     const body = source.slice(source.indexOf("export async function suggestRationaleFor("));
+    const checked = body.indexOf('if (author.status !== "ok")');
+    expect(checked).toBeGreaterThan(-1);
+    expect(body.indexOf("if (author.readOnly)")).toBeGreaterThan(checked);
+    expect(body.indexOf('.from("items")')).toBeGreaterThan(body.indexOf("if (author.readOnly)"));
+  });
+
+  it("src/lib/aiDraft/writeVariant.ts checks the author, and a read-only workspace, first", () => {
+    const source = readFileSync(path.resolve("src/lib/aiDraft/writeVariant.ts"), "utf8");
+    const body = source.slice(source.indexOf("export async function writeVariantFor("));
     const checked = body.indexOf('if (author.status !== "ok")');
     expect(checked).toBeGreaterThan(-1);
     expect(body.indexOf("if (author.readOnly)")).toBeGreaterThan(checked);

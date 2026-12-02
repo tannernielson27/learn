@@ -3,10 +3,12 @@ import { spanIdsOf, type Item, type Labeled } from "./schemas";
 /**
  * Quality checks an author sees beside an item's problems (spec §6). They never make an item
  * invalid; all but a missing rationale are advice. A missing `rationale.general` blocks publishing
- * (owner decision, 2026-09-19), so it is also returned by `publishBlockers`.
+ * (owner decision, 2026-09-19), so it is also returned by `publishBlockers`, beside a variant's
+ * unconfirmed key (#623), which is never advice and never in `itemQualityWarnings`.
  */
 export type ItemWarningCode =
   | "rationale_missing"
+  | "answer_key_unconfirmed"
   | "sata_all_correct"
   | "sata_option_rationale_missing"
   | "highlight_mostly_correct"
@@ -182,11 +184,31 @@ const RATIONALE_MISSING: ItemWarning = {
   message: "Write a rationale. An item needs one before it can be published.",
 };
 
-/** What must be fixed before an otherwise valid item may be published: only a missing rationale. */
-export function publishBlockers(item: Item): ItemWarning[] {
+export const ANSWER_KEY_UNCONFIRMED: ItemWarning = {
+  code: "answer_key_unconfirmed",
+  path: ["answerKey"],
+  message:
+    "Check the answer key Claude wrote, then press Confirm answer key. Until then this question cannot be published.",
+};
+
+/**
+ * What the item does not carry but publishing depends on, kept beside it: whether a key the AI
+ * wrote has been confirmed by the teacher (#623, ADR 0018 rule 3; `items.answer_key_confirmed`).
+ * Left out, the key is the teacher's own, as every key not written by a variant is.
+ */
+export interface PublishMarks {
+  answerKeyConfirmed?: boolean;
+}
+
+/**
+ * What must be fixed before an otherwise valid item may be published: a key the teacher has not
+ * confirmed (a variant's, #623), and a missing rationale. Both are reasons, never advice.
+ */
+export function publishBlockers(item: Item, marks: PublishMarks = {}): ItemWarning[] {
+  const key = marks.answerKeyConfirmed === false ? [{ ...ANSWER_KEY_UNCONFIRMED }] : [];
   return hasText(item.rationale.general)
-    ? []
-    : [{ ...RATIONALE_MISSING, path: ["rationale", "general"] }];
+    ? key
+    : [...key, { ...RATIONALE_MISSING, path: ["rationale", "general"] }];
 }
 
 /** Every quality warning for a valid item, in the order its fields appear in the editor. */

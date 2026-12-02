@@ -119,6 +119,7 @@ type Call = [name: string, run: () => Promise<unknown>];
 const author = await import("./actions");
 const quizOrder = await import("./quizOrderActions");
 const items = await import("./items/[itemId]/actions");
+const confirmKey = await import("./items/[itemId]/confirmKey");
 const aiImport = await import("./aiImportActions");
 const aiFix = await import("./aiImportFixActions");
 const classes = await import("./classes/actions");
@@ -155,6 +156,7 @@ const CALLS: Call[] = [
     "publishMultipleChoice",
     () => items.publishMultipleChoice(ID, FIXTURES.multiple_choice.canonical),
   ],
+  ["confirmAnswerKey", () => confirmKey.confirmAnswerKey(ID)],
   ["startAiImport", () => aiImport.startAiImport(ID, true)],
   ["registerAiImportFile", () => aiImport.registerAiImportFile(ID, "notes.pdf")],
   ["checkAiImportFile", () => aiImport.checkAiImportFile(ID, ID2)],
