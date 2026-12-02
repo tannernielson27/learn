@@ -74,10 +74,11 @@ export async function readMyReviewDue(user: Client): Promise<ReviewDue | null> {
 }
 
 /**
- * Applies the questions missed in the student's released assignments to their list, each only
+ * Applies the questions missed in the student's released assignments and, since #629, in their
+ * ended class live sessions (the questions each reached, a blank a miss) to their list, each only
  * when later than that row's last answer: a question enters, or a waiting or retired one goes back
- * to 1 day. Service role, for the verified student. How many rows were added or moved, or null
- * when the call failed.
+ * to 1 day. The name is #627's, kept so the call did not change. Service role, for the verified
+ * student. How many rows were added or moved, or null when the call failed.
  */
 export async function fillReviewFromAssignments(
   service: Client,

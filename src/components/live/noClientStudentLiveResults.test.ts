@@ -12,6 +12,9 @@ const STUDENT_RESULTS = [
   path.join(SRC, "components", "learn", "LiveSessionHistory.tsx"),
   path.join(SRC, "components", "learn", "LiveSessionResults.tsx"),
   path.join(SRC, "lib", "supabase", "liveResults.ts"),
+  // #629: the review list's pick-up reads ended class live sessions; the phone reaches none of it.
+  path.join(SRC, "lib", "practice", "review.ts"),
+  path.join(SRC, "lib", "supabase", "review.ts"),
 ];
 
 /** Everything a participant's browser runs, and the pages and routes that serve them. */

@@ -94,10 +94,30 @@ describe("LiveSessionResults", () => {
     expect(screen.getByRole("region", { name: "Question 2" })).toHaveFocus();
   });
 
-  it("offers no review of misses when nothing was missed, and offers no practice", async () => {
+  it("says the questions missed are in their review, and offers no practice of them (#629)", async () => {
+    render(
+      <LiveSessionResults
+        entries={[answered(MC, mcWrong(MC), 1), blank(MR, 2), answered(MC, mcRight(MC), 3)]}
+      />,
+    );
+    await renderersLoaded();
+    expect(screen.getByText("The 2 you missed are in your review.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review what I missed" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Practi[cs]e/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Practi[cs]e/ })).toBeNull();
+  });
+
+  it("says one missed question in the singular", async () => {
+    render(<LiveSessionResults entries={[blank(MC, 1)]} />);
+    await renderersLoaded();
+    expect(screen.getByText("The 1 you missed is in your review.")).toBeInTheDocument();
+  });
+
+  it("offers no review of misses and no review line when nothing was missed", async () => {
     render(<LiveSessionResults entries={[answered(MC, mcRight(MC), 1)]} />);
     await renderersLoaded();
     expect(screen.queryByRole("button", { name: /I missed/ })).toBeNull();
+    expect(screen.queryByText(/in your review/)).toBeNull();
   });
 
   it("moves with Previous and Next", async () => {
