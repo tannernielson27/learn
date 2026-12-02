@@ -80,6 +80,12 @@ const keyOf = (entry: LiveResultEntry): Reveal => ({
   scoring: entry.item.scoring,
 });
 
+/** Where the questions missed here went: back on the student's review list (#629). */
+const inYourReview = (missed: number): string =>
+  missed === 1
+    ? "The 1 you missed is in your review."
+    : `The ${missed} you missed are in your review.`;
+
 /** One question in the review view: their answer marked against the key, or the key alone. */
 function ResultItem({ entry }: { entry: LiveResultEntry }) {
   const { outcome } = entry;
@@ -114,12 +120,13 @@ function ResultItem({ entry }: { entry: LiveResultEntry }) {
 /**
  * A student's own results for one ended live session, laid out as an assignment's results
  * (ResultsDesktop and ResultsPhone): their total, "Review what I missed", the share by clinical
- * judgment step, and each question the session reached with its verdict, All or Missed. Below the
- * list the question picked is shown in the review view the phone showed at the reveal: their
- * answer marked against the key with the rationale, or for a question they left blank the key alone
- * with a line saying so. Right and wrong are marked in words as well as colour. One question at a
- * time, with Previous and Next, so a phone at 375px shows one question and its rationale. A step of
- * a case study has its patient record beside it, cut to that step as the phone had it.
+ * judgment step, and each question the session reached with its verdict, All or Missed. When any
+ * was missed, a line says they are in the student's review (#629: the home's pick-up adds them).
+ * Below the list the question picked is shown in the review view the phone showed at the reveal:
+ * their answer marked against the key with the rationale, or for a question they left blank the key
+ * alone with a line saying so. Right and wrong are marked in words as well as colour. One question
+ * at a time, with Previous and Next, so a phone at 375px shows one question and its rationale. A
+ * step of a case study has its patient record beside it, cut to that step as the phone had it.
  */
 export function LiveSessionResults({ entries }: LiveSessionResultsProps) {
   const rows = rowsOf(entries);
@@ -189,9 +196,15 @@ export function LiveSessionResults({ entries }: LiveSessionResultsProps) {
       <div className="flex flex-col gap-6">
         <Total entries={entries} rows={rows} />
         {missed > 0 ? (
-          <Button variant="secondary" block onClick={reviewMissed}>
-            Review what I missed
-          </Button>
+          <>
+            <Button variant="secondary" block onClick={reviewMissed}>
+              Review what I missed
+            </Button>
+            {/* #629: the student home's pick-up puts these on the review list (ADR 0015, 6). */}
+            <p data-testid="live-review-line" className="text-sm text-ink-2">
+              {inYourReview(missed)}
+            </p>
+          </>
         ) : null}
         <StepBars steps={stepShares(rows)} />
       </div>

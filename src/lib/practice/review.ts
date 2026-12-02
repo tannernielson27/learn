@@ -2,9 +2,10 @@
  * The student's review list on the server (#627; the rules are ADR 0019's, in
  * `src/lib/ngn/reviewSchedule.ts`).
  *
- *   - **Filling it from assignments** happens after each student home response (`fillReviewList`,
- *     in `after()`), with no scheduled job: one bounded database call that applies the questions
- *     missed in released assignments as misses elsewhere (a question enters, or a waiting or
+ *   - **Filling it from assignments and class live sessions** happens after each student home
+ *     response (`fillReviewList`, in `after()`), with no scheduled job: one bounded database call
+ *     that applies the questions missed in released assignments and in ended class live sessions
+ *     (#629, ADR 0015's rules) as misses elsewhere (a question enters, or a waiting or
  *     retired one goes back to 1 day), each only when later than the row's last answer. It never
  *     breaks the home: a failure is logged, without the student's id, and the home carries on;
  *     the next load tries again, and applies each miss once however often it runs.

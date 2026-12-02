@@ -1,6 +1,6 @@
 # ADR 0015 — A student sees their own live session results
 
-- **Status:** Accepted, 2026-10-25. Follows ADR 0013 (a live session can be run for a class).
+- **Status:** Accepted, 2026-10-25. Follows ADR 0013 (a live session can be run for a class). Decision 6 amended 2026-12-02 (#629, below).
 - **Deciders:** product owner (the intent: a signed-in student sees their own results from class live sessions, with keys and rationales once a session has ended), Claude (builder; every choice under "Decisions made while building" was made without the owner and is the conservative one)
 
 ## Context
@@ -24,12 +24,24 @@ Each was made without the owner, during a build that merges after the live class
 3. **A question left blank counts at the item's own worth** (`scoring.maxPoints`), which is how an assignment's results count a blank. It is never read from anyone else's answer.
 4. **Not limited to the student's current classes.** A student taken off a class keeps their own record of what they answered, as a removed student keeps their assignment results. A deleted class leaves the session with no class; the list then names none.
 5. **The 50 most recently ended sessions**, as History lists the 50 most recently closed assignments. One partial index (`participants_profile_id_idx`, linked rows only) keeps the read from scanning every participant.
-6. **A separate results component** (`LiveSessionResults`) rather than widening `AssignmentResults`, which a class uses for graded work: its copy speaks of attempts and offers practice of the missed questions, neither of which fits a live session. It reuses the same review parts (`QuestionResults`, `ItemPlayer`, `StepBars`, `ScoreFigure`). No "Practise the N I missed" for a live session; that is later work if wanted.
+6. **A separate results component** (`LiveSessionResults`) rather than widening `AssignmentResults`, which a class uses for graded work: its copy speaks of attempts and offers practice of the missed questions, neither of which fits a live session. It reuses the same review parts (`QuestionResults`, `ItemPlayer`, `StepBars`, `ScoreFigure`). No "Practise the N I missed" for a live session; that is later work if wanted. _Amended by #629: the questions missed are put on the student's review list instead; see "Amendment: missed live questions join review"._
 7. **The patient record beside a case study step is cut to that step**, as the phone had it (`roomRecord`), not shown whole, because an author may hold parts of a record back until a later step.
 8. **A teacher who opens `/learn/live/...` is sent to their own home** by `requireStudent`, as for every `/learn` page; the function would answer them nothing anyway (a teacher is never linked).
 9. **The path is `/learn/live/[sessionId]`.** `/live/[sessionId]` is the teacher's live session page.
+
+## Amendment: missed live questions join review (#629, 2026-12-02)
+
+Decision 6 left a live session's misses with nowhere to go. Since ADR 0019 (#626, #627) a missed question comes back by itself, so a live session's misses now join the same review list as practice and assignment misses, rather than gaining a "Practise the N I missed" of their own.
+
+- **The same pick-up.** `fill_review_from_assignments(student)`, which the student home runs after its response, also reads the student's ended class live sessions (migration `20261201000200_review_from_live_sessions`, replaced in place with the same name, signature and grants, so the app's call is unchanged).
+- **This ADR's rules, read from the one place they are kept** (`private.my_live_places`): only a participant row linked to the student's account, so a session joined as a guest, and every quick session, adds nothing; only a session that has ended; only the questions the session reached; a blank counts as missed at its own worth. The 50 most recently ended sessions, as the results list.
+- **Only a question still published**, since a review run plays a frozen copy of the published question. A question published again is picked up on the next load.
+- **A live miss is timed at the session's end** (`sessions.closed_at`): a blank has no time of its own, and the end is when the student is shown every key. It is applied only when later than the row's last answer, which it then becomes (#627's rule), so a reload adds nothing and a review answered after the session is never undone.
+- **The results page says so.** Below "Review what I missed", which is unchanged: "The 4 you missed are in your review." There is still no practice of them from this page.
+- **The live phone path still imports none of this** (`noClientStudentLiveResults.test.ts` now also guards the review modules).
 
 ## Consequences
 
 - **Migration order.** `20261025010000_student_live_results` must be pushed after `20261024000000_class_live_sessions` (PR #488) and before this app is deployed (docs/05 §7.2, row 63). Without it the home's Live sessions and steps sections say they did not load.
 - **Glossary.** No new term: "Live session", "Results" (a student's word) and "Clinical judgment step" as decided.
+- **Migration order (#629).** `20261201000200_review_from_live_sessions` must be pushed before the app that shows the results page line is deployed (docs/05, row 74); without it the line says the misses are in review while the pick-up does not yet add them.
