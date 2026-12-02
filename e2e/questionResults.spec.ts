@@ -10,21 +10,17 @@ import {
 } from "@playwright/test";
 import { FIXTURES } from "../src/lib/ngn/fixtures";
 import { itemSchema, type Item } from "../src/lib/ngn/schemas";
-import { revealOf } from "../src/lib/ngn/submit";
+import { scoreSubmission } from "../src/lib/ngn/submit";
 import { toItemRow } from "../src/lib/supabase/itemRows";
 import { bytesOf } from "./bytes";
-import {
-  insertAsAdmin,
-  insertManyAsAdmin,
-  rpcAsAdmin,
-  signInAsInstructorInEmptyOrg,
-} from "./signIn";
+import { insertAsAdmin, rpcAsAdmin, selectAsAdmin, signInAsInstructorInEmptyOrg } from "./signIn";
 
 // #617: a teacher sees on the quiz page which questions need a look, and opens one to see why. A
 // quiz of the teacher's own, in a workspace of their own, holds two published multiple choice
-// questions; one ended live session of 24 answerers is written in with the local secret key (the
-// submit route's own rows: points, max points, the response and the key it was scored with). On
-// the hard question 20 of 24 chose the same wrong answer, so it is flagged; the other is not.
+// questions; one ended live session of 24 guests, who join through `join_session` and answer
+// each question while the room is on it through `record_session_response`, the submit route's own
+// writer (points, max points, the response and the key it was scored with). On the hard question
+// 20 of 24 chose the same wrong answer, so it is flagged; the other is not.
 // Then: filter to Needs a look by keyboard, open the question, read the wrong answer that pulled
 // most; a teacher of another workspace gets not-found for it; and the bytes a phone is handed in
 // a live session of the same quiz carry none of it, while the teacher's own page does (the
@@ -102,57 +98,80 @@ async function seedQuiz(request: APIRequestContext, orgId: string, stamp: string
   };
 }
 
+/** Where the room is, read with the local secret key. */
+async function roomOf(request: APIRequestContext, sessionId: string) {
+  const [room] = await selectAsAdmin<{
+    status: string;
+    current_position: number | null;
+    reveal: boolean;
+  }>(request, "sessions", `id=eq.${sessionId}&select=status,current_position,reveal`);
+  return room;
+}
+
 /**
- * Starts a live session of the quiz from its page, lets `ANSWERERS` guests join, writes their
- * scored answers as the submit route writes them, and ends it from the live session page.
+ * Starts a live session of the quiz from its page, lets `ANSWERERS` guests join through
+ * `join_session`, and has each answer both questions while the room is on them, through
+ * `record_session_response`: the function the submit route writes with, with the score
+ * `scoreSubmission` gives and the key it was scored with. Then ends it from the live session page.
  */
-async function endedSession(
-  page: Page,
-  request: APIRequestContext,
-  orgId: string,
-  seeded: Seeded,
-): Promise<void> {
+async function endedSession(page: Page, request: APIRequestContext, seeded: Seeded): Promise<void> {
   await page.goto(`/author/banks/${seeded.bankId}`);
   await page.getByRole("button", { name: "Start a live session", exact: true }).click();
   await expect(page).toHaveURL(/\/live\/[0-9a-f-]{36}$/);
   const sessionId = new URL(page.url()).pathname.split("/").at(-1) ?? "";
 
-  const participants: string[] = [];
-  for (let n = 0; n < ANSWERERS; n += 1) {
-    const [joined] = await rpcAsAdmin<{ participant_id: string }[]>(request, "join_session", {
-      target_session: sessionId,
-      chosen_name: `Student ${n + 1}`,
-    });
-    if (!joined) throw new Error("a guest could not join");
-    participants.push(joined.participant_id);
-  }
+  const participants = await Promise.all(
+    Array.from({ length: ANSWERERS }, async (_, n) => {
+      const [joined] = await rpcAsAdmin<{ participant_id: string }[]>(request, "join_session", {
+        target_session: sessionId,
+        chosen_name: `Student ${n + 1}`,
+      });
+      if (!joined) throw new Error("a guest could not join");
+      return joined.participant_id;
+    }),
+  );
 
-  const answer = (item: Mc, itemId: string, position: number, right: boolean, who: string) => {
+  /** Every guest answers the question the room is on; the first `right` of them pick the key. */
+  const answerAll = async (item: Mc, itemId: string, position: number, right: number) => {
+    await expect
+      .poll(() => roomOf(request, sessionId), { timeout: 15_000 })
+      .toEqual({ status: "running", current_position: position, reveal: false });
     const key = item.answerKey.correctOptionId;
     const wrong = item.content.options.find((option) => option.id !== key)?.id;
-    return {
-      session_id: sessionId,
-      org_id: orgId,
-      participant_id: who,
-      item_id: itemId,
-      item_position: position,
-      response: { type: "multiple_choice", optionId: right ? key : wrong },
-      points: right ? 1 : 0,
-      max_points: 1,
-      model: "zero_one",
-      reveal: revealOf(item),
-    };
+    if (!wrong) throw new Error("the fixture has one option");
+    await Promise.all(
+      participants.map(async (who, n) => {
+        const response = { type: "multiple_choice" as const, optionId: n < right ? key : wrong };
+        const { score, ...reveal } = scoreSubmission(item, response);
+        const [written] = await rpcAsAdmin<{ refusal: string | null }[]>(
+          request,
+          "record_session_response",
+          {
+            target_session: sessionId,
+            participant: who,
+            at_position: position,
+            target_item: itemId,
+            answer: response,
+            earned: score.points,
+            possible: score.maxPoints,
+            scoring_model: score.model,
+            marks: score.breakdown,
+            row_groups: score.groups ?? null,
+            scored_reveal: reveal,
+          },
+        );
+        expect(written?.refusal ?? null, `answer ${n + 1} at ${position}`).toBeNull();
+      }),
+    );
   };
+
   // The few who got the hard one right also got the other one right, so both questions separate
   // the stronger students from the weaker; only the hard one is flagged, as too hard.
-  await insertManyAsAdmin(
-    request,
-    "session_responses",
-    participants.flatMap((who, n) => [
-      answer(seeded.hard, seeded.hardId, 1, n < HARD_RIGHT, who),
-      answer(seeded.fine, seeded.fineId, 2, n < FINE_RIGHT, who),
-    ]),
-  );
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await answerAll(seeded.hard, seeded.hardId, 1, HARD_RIGHT);
+  await page.getByRole("button", { name: "Show answer", exact: true }).click();
+  await page.getByRole("button", { name: "Next question", exact: true }).click();
+  await answerAll(seeded.fine, seeded.fineId, 2, FINE_RIGHT);
 
   await page.getByRole("button", { name: "End live session", exact: true }).click();
   await page.getByRole("button", { name: "End live session", exact: true }).click();
@@ -208,7 +227,7 @@ test("a teacher filters to Needs a look, opens the question and sees the wrong a
   const stamp = `${testInfo.project.name}-${Date.now() % 1_000_000}`;
   const orgId = await signInAsInstructorInEmptyOrg(page, request, `results-${stamp}`);
   const seeded = await seedQuiz(request, orgId, stamp);
-  await endedSession(page, request, orgId, seeded);
+  await endedSession(page, request, seeded);
 
   // 1. The quiz page: each row says its answers and average, and the hard one its flag.
   await page.goto(`/author/banks/${seeded.bankId}`);
@@ -296,7 +315,7 @@ test("a phone in a live session of the same quiz is handed none of its results",
   const stamp = `bytes-${Date.now() % 1_000_000}`;
   const orgId = await signInAsInstructorInEmptyOrg(page, request, `results-${stamp}`);
   const seeded = await seedQuiz(request, orgId, stamp);
-  await endedSession(page, request, orgId, seeded);
+  await endedSession(page, request, seeded);
 
   // The control: the teacher's own question page carries every marker, so the probe can see them.
   const teacher = await bytesOf(page.context(), `/author/items/${seeded.hardId}`);
