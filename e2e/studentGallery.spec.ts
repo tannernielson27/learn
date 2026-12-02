@@ -79,3 +79,53 @@ test("assignment frame: the count and the list agree, Submit quiet until done", 
   await expect(demo.getByRole("link", { name: "Back to your classes", exact: true })).toBeVisible();
   await expectClean(page);
 });
+
+test("the Review card in each state, and the end of a sitting (#628)", async ({
+  page,
+}, testInfo) => {
+  const shot = (name: string) => `test-results/screenshots/${testInfo.project.name}/${name}.png`;
+  const demo = page.getByTestId("student-demo");
+  const review = demo.getByRole("region", { name: "Review", exact: true });
+
+  // Due: the count and Start, above the assignments list.
+  await open(page, "home");
+  await expect(review.getByText("5 questions to review today", { exact: true })).toBeVisible();
+  await expect(review.getByRole("button", { name: "Start", exact: true })).toBeVisible();
+  const cardTop = (await review.boundingBox())!.y;
+  const listTop = (await demo
+    .getByRole("region", { name: "Assignments", exact: true })
+    .boundingBox())!.y;
+  expect(cardTop).toBeLessThan(listTop);
+  await expectClean(page);
+  await demo.screenshot({ path: shot("review-card-due") });
+
+  // Nothing due, some waiting: the next day, and no Start.
+  await open(page, "review-waiting");
+  await expect(
+    review.getByText("Nothing to review today. Next: Thursday.", { exact: true }),
+  ).toBeVisible();
+  await expect(review.getByRole("button")).toHaveCount(0);
+  await expectClean(page);
+  await demo.screenshot({ path: shot("review-card-waiting") });
+
+  // The count did not load: the card says so, and the rest of the home is there.
+  await open(page, "review-failed");
+  await expect(
+    review.getByText("Your review did not load. Reload the page.", { exact: true }),
+  ).toBeVisible();
+  await expect(demo.getByRole("region", { name: "Assignments", exact: true })).toBeVisible();
+  await expectClean(page);
+
+  // Nothing on the list: no card (the first-use home has none).
+  await open(page, "first-use");
+  await expect(review).toHaveCount(0);
+
+  // The end of a sitting.
+  await open(page, "review-done");
+  await expect(demo.getByRole("heading", { level: 2, name: "Review finished" })).toBeVisible();
+  await expect(demo.getByText("2 of 3 right", { exact: true })).toBeVisible();
+  await expect(demo.getByText("2 coming back", { exact: true })).toBeVisible();
+  await expect(demo.getByText("Next: tomorrow.", { exact: true })).toBeVisible();
+  await expectClean(page);
+  await demo.screenshot({ path: shot("review-finished-gallery") });
+});

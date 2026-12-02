@@ -334,3 +334,97 @@ describe("PracticePlayer (#241)", () => {
     expect(screen.getByText("This quiz has no questions yet.")).toBeInTheDocument();
   });
 });
+
+describe("PracticePlayer in a review sitting (#628)", () => {
+  const reviewMore = vi.fn(async () => ({ error: null }));
+  const review = (overrides: Partial<PracticeView> = {}) =>
+    view({ bankName: "Review", kind: "review", ...overrides });
+
+  function setupReview(
+    answer: PracticeAnswerHandler,
+    practice = review(),
+    next: { more: number; next: string | null } | null = { more: 0, next: "Thursday" },
+  ) {
+    const handler = vi.fn(answer);
+    render(
+      <PracticePlayer view={practice} answer={handler} reviewNext={next} reviewMore={reviewMore} />,
+    );
+    return { answer: handler, user: userEvent.setup() };
+  }
+
+  it("says after each answer when the question comes back, as the server said", async () => {
+    refresh.mockClear();
+    const ui = setupReview(async () => ({
+      ...scoreSubmission(MC, CORRECT),
+      review: { kind: "back", days: 3 },
+    }));
+    await renderersLoaded();
+    expect(screen.queryByText(/^Back /)).toBeNull();
+    await ui.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    await ui.user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText("Back in 3 days")).toBeInTheDocument();
+    // In a live region, so a screen reader hears it with the reveal.
+    expect(screen.getByText("Back in 3 days").closest("[aria-live]")).not.toBeNull();
+    // Not the last question: no need to read the page again.
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("shows no line when the server sent none, and invents no schedule", async () => {
+    const ui = setupReview(async () => scoreSubmission(MC, CORRECT));
+    await renderersLoaded();
+    await ui.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    await ui.user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText(MC_RATIONALE)).toBeInTheDocument();
+    expect(screen.queryByText(/^Back |^Learned$/)).toBeNull();
+  });
+
+  it("ends on the review summary, reading the page again for what comes next", async () => {
+    refresh.mockClear();
+    const ui = setupReview(
+      async () => ({ ...scoreSubmission(MC, CORRECT), review: { kind: "learned" } }),
+      review({ total: 1, entries: [view().entries[0]!] }),
+    );
+    await renderersLoaded();
+    await ui.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    await ui.user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText("Learned")).toBeInTheDocument();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await ui.user.click(screen.getByRole("button", { name: "See results" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Review finished" })).toBeInTheDocument();
+    expect(screen.getByText("1 of 1 right")).toBeInTheDocument();
+    expect(screen.getByText("1 learned")).toBeInTheDocument();
+    expect(screen.getByText("Next: Thursday.")).toBeInTheDocument();
+    // Not the practice results: no "Practise the N I missed", no Start over.
+    expect(screen.queryByRole("region", { name: "Practice finished" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Practise the|Start over/ })).toBeNull();
+    await ui.user.click(screen.getByRole("button", { name: "Look at your answers again" }));
+    expect(screen.getByText("Learned")).toBeInTheDocument();
+  });
+
+  it("opens a finished sitting on its summary, with a reloaded miss's line", async () => {
+    const wrong = { type: "multiple_choice" as const, optionId: "opt_b" };
+    setupReview(
+      async () => scoreSubmission(MC, CORRECT),
+      review({
+        total: 1,
+        answered: 1,
+        entries: [
+          {
+            kind: "item",
+            itemId: ROW_1,
+            item: toKeylessItem(MC),
+            answered: {
+              kind: "scored",
+              response: wrong,
+              reveal: { ...scoreSubmission(MC, wrong), review: { kind: "back", days: 1 } },
+            },
+          },
+        ],
+      }),
+      { more: 3, next: null },
+    );
+    expect(screen.getByText("0 of 1 right")).toBeInTheDocument();
+    expect(screen.getByText("1 coming back")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review more" })).toBeInTheDocument();
+  });
+});

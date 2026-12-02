@@ -19,12 +19,15 @@ import {
 import {
   fillReviewFromAssignments,
   readDueReviewItems,
+  readReviewBefore,
+  readReviewRun,
   startReviewRun,
 } from "@/lib/supabase/review";
 import type { PracticeAnswerStore } from "./answerRoute";
 import type { MissedStore } from "./missed";
 import type { PracticePageStore } from "./page";
 import type { ReviewListStore } from "./review";
+import type { ReviewPageStore } from "./reviewPage";
 
 type Client = SupabaseClient<Database>;
 
@@ -49,6 +52,8 @@ export function practiceAnswerStore(service: Client): PracticeAnswerStore {
     slots: (student, runId) => readRunSlots(service, student, runId),
     items: (student, runId, ids) => readRunItems(service, student, runId, ids),
     record: (input) => recordPracticeResponse(service, input),
+    // #628: in a review run, the question's state before the answer, for "Back in 3 days".
+    review: (student, runId, itemId) => readReviewBefore(service, student, runId, itemId),
   };
 }
 
@@ -86,5 +91,13 @@ export function reviewListStore(service: Client): ReviewListStore {
     fill: (student) => fillReviewFromAssignments(service, student),
     due: (student) => readDueReviewItems(service, student),
     start: (student, ids) => startReviewRun(service, student, ids),
+  };
+}
+
+/** A review run's page (#628): the header for this student's own review run, then any run's reads. */
+export function reviewPageStore(service: Client): ReviewPageStore {
+  return {
+    header: (student, runId) => readReviewRun(service, student, runId),
+    ...practicePageStore(service),
   };
 }

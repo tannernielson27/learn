@@ -15,6 +15,12 @@
  *   6. the score is recorded, which re-checks step 3 in the same statement;
  *   7. and only then is that one item's key, rationale, scoring rule and score returned.
  *
+ * #628: in a review run the reveal also carries `review`, when the question comes back ("Back in
+ * 3 days", "Learned"). It is worked out here by the schedule's own rules from the question's
+ * state, read before the answer is recorded (the record moves the row in the same statement), and
+ * it names a gap or "learned", nothing of the question. Any other run's response is unchanged,
+ * and a failed review read leaves the field off rather than failing the answer.
+ *
  * There is no route that returns a key without an answer: this one needs a scored, recorded
  * answer first, and a second answer to the same item in the same run is refused (409).
  *
@@ -30,6 +36,8 @@ import type { ScoreResult } from "@/lib/ngn/types";
 import type { RateLimitStore } from "@/lib/rateLimit/store";
 import { PRACTICE_ANSWER_LIMIT, takePracticeLimit } from "./limits";
 import { PRACTICE_REFUSALS, type PracticeRefusal } from "./refusals";
+import { returnAfterReviewAnswer, type ReviewBefore } from "./reviewAnswer";
+import type { ReviewReturn } from "./reviewReturn";
 import type { PracticeSlot } from "./view";
 
 /** A live run's items, and which of them it has answered. Empty when the run is not live. */
@@ -57,6 +65,11 @@ export interface PracticeAnswerStore {
    */
   items(student: string, runId: string, ids: readonly string[]): Promise<SetItem[] | null>;
   record(input: RecordInput): Promise<RecordOutcome>;
+  /**
+   * #628: whether the run is the student's review run and, if so, the question's state on their
+   * list before this answer. Null when the read failed. Absent, review is never read.
+   */
+  review?(student: string, runId: string, itemId: string): Promise<ReviewBefore | null>;
 }
 
 export interface PracticeAnswerDeps {
@@ -64,7 +77,12 @@ export interface PracticeAnswerDeps {
   student: () => Promise<string | null>;
   store: PracticeAnswerStore;
   limiter: RateLimitStore;
+  /** The clock, epoch ms; injected by tests. */
+  now?: () => number;
 }
+
+/** What the route returns: the reveal, and in a review run when the question comes back. */
+export type PracticeAnswerReveal = ScoreReveal & { review?: ReviewReturn };
 
 export interface PracticeAnswerBody {
   runId: string;
@@ -161,11 +179,14 @@ export async function answerPracticeItem(
     return refusePractice("rate_limited");
   }
 
+  // #628: read beside the run, and settled before the record moves the row it reads.
+  const reviewRead = readReviewBefore(deps.store, student, body);
   const entry = await itemToAnswer(deps.store, student, body);
   if (typeof entry === "string") return refusePractice(entry);
 
   const checked = check(entry, body.response);
   if (typeof checked === "string") return refusePractice(checked);
+  const before = await reviewRead;
 
   const outcome = await deps.store.record({
     student,
@@ -177,11 +198,34 @@ export async function answerPracticeItem(
   if (outcome !== "recorded") return refusePractice(outcome);
 
   // Exactly the reveal: this item's key, rationale and scoring rule, and its score.
-  const reveal: ScoreReveal = {
+  const reveal: PracticeAnswerReveal = {
     score: checked.reveal.score,
     answerKey: checked.reveal.answerKey,
     rationale: checked.reveal.rationale,
     scoring: checked.reveal.scoring,
   };
+  if (before?.inReview) {
+    const { points, maxPoints } = checked.reveal.score;
+    const back = returnAfterReviewAnswer(
+      before.state,
+      { points, maxPoints },
+      (deps.now ?? Date.now)(),
+    );
+    if (back !== null) reveal.review = back;
+  }
   return Response.json(reveal, { headers: NO_STORE });
+}
+
+/** The question's review state before the answer; null on any failure, which only drops a line. */
+async function readReviewBefore(
+  store: PracticeAnswerStore,
+  student: string,
+  body: PracticeAnswerBody,
+): Promise<ReviewBefore | null> {
+  if (!store.review) return null;
+  try {
+    return await store.review(student, body.runId, body.itemId);
+  } catch {
+    return null;
+  }
 }

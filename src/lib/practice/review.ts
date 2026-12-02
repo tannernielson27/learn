@@ -13,7 +13,8 @@
  *     that question's key, and only after a recorded answer.
  *   - **A sitting** takes the due questions as `dueForReview` picks them (the earliest due first,
  *     ten at most), from the workspace of the earliest, since a run belongs to one workspace. The
- *     database checks the list again before it starts the run. No screen calls this yet (#628).
+ *     database checks the list again before it starts the run. The Review card's Start and the
+ *     summary's "Review more" call it (#628).
  */
 import { dueForReview, REVIEW_SITTING_LIMIT } from "@/lib/ngn/reviewSchedule";
 import type { RateLimitStore } from "@/lib/rateLimit/store";
@@ -79,3 +80,10 @@ export async function startReviewSitting(
   // The list was read a moment ago; a refusal of it means it changed under us, a failure to retry.
   return { kind: start.reason === "empty" ? "empty" : "failed" };
 }
+
+/** What the student reads when a sitting does not start (#628). */
+export const REVIEW_REFUSALS: Record<Exclude<StartReviewOutcome["kind"], "started">, string> = {
+  rate_limited: "You are starting review very quickly. Wait a minute, then try again.",
+  empty: "Nothing is due to review now. Reload the page.",
+  failed: "Review could not start. Try again.",
+};

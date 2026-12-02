@@ -5,10 +5,17 @@
 import type { EhrRecordView } from "@/lib/ngn/chartReveal";
 import type { AnyResponse } from "@/lib/ngn/schemas";
 import type { KeylessItem, Reveal, ScoreReveal } from "@/lib/ngn/submit";
+import type { ReviewReturn } from "./reviewReturn";
+
+/**
+ * One answered item's reveal. In a review run (#628) it may also say when the question comes
+ * back, as the server worked it out; nothing else is added to a reveal.
+ */
+export type PracticeReveal = ScoreReveal & { review?: ReviewReturn };
 
 /** How an answered item reopens: with its marks, or (a stored answer that no longer parses) its key. */
 export type PracticeAnswered =
-  { kind: "scored"; response: AnyResponse; reveal: ScoreReveal } | { kind: "key"; key: Reveal };
+  { kind: "scored"; response: AnyResponse; reveal: PracticeReveal } | { kind: "key"; key: Reveal };
 
 export interface PracticeItemEntry {
   /** The item's row id: what an answer names it by. */
@@ -49,9 +56,10 @@ export interface PracticeView {
   bankName: string;
   /**
    * `quiz` for a run of a shared quiz; `missed` for a run of only the questions missed in an
-   * earlier run or an assignment, which has no Start over of its own.
+   * earlier run or an assignment, which has no Start over of its own; `review` for a sitting of
+   * the student's review list (#628), which ends on its own summary.
    */
-  kind?: "quiz" | "missed";
+  kind?: "quiz" | "missed" | "review";
   /** Items and case-study steps in the run. */
   total: number;
   answered: number;

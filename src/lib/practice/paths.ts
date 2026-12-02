@@ -8,6 +8,11 @@ export function missedPracticePath(runId: string): string {
   return `/learn/practice/missed/${runId}`;
 }
 
+/** Where a sitting of the student's review list is played (#628). */
+export function reviewPath(runId: string): string {
+  return `/learn/review/${runId}`;
+}
+
 const questionsLabel = (count: number): string =>
   count === 1 ? "1 question" : `${count} questions`;
 

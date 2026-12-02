@@ -12,6 +12,8 @@ const ASSIGNMENT = "00000000-0000-4000-8000-0000000000a1";
 
 let rt = roundTrips();
 let open: { id: string }[] | null;
+// #628: the student's own review count, for the Review card.
+let reviewDue: () => unknown;
 // #627: what the page hands `after()`, to run once the response has gone.
 let scheduled: Array<() => unknown> = [];
 const fill = vi.fn(async () => undefined);
@@ -50,16 +52,36 @@ vi.mock("@/lib/supabase/attempts", () => ({
 vi.mock("@/lib/supabase/practice", () => ({ readMyPracticeBanks: () => rt.trip("practice", []) }));
 vi.mock("@/lib/supabase/liveResults", () => ({ readMyLiveResults: () => rt.trip("live", []) }));
 vi.mock("@/lib/practice/store", () => ({ reviewListStore: () => ({}) }));
+vi.mock("@/lib/supabase/review", () => ({
+  readMyReviewDue: () => rt.trip("reviewDue", () => reviewDue()),
+}));
 vi.mock("@/lib/practice/review", () => ({ fillReviewList: () => fill() }));
 vi.mock("next/server", () => ({ after: (task: () => unknown) => scheduled.push(task) }));
 vi.mock("@/app/sign-in/actions", () => ({ resendConfirmation: vi.fn() }));
 vi.mock("@/app/learn/actions", () => ({ joinClassWithCode: vi.fn() }));
 
+vi.mock("@/app/learn/review/actions", () => ({ startReviewAction: vi.fn() }));
+
 const { default: StudentHomePage } = await import("./page");
+
+/** The props the page hands `StudentHome`, from the element it returns. */
+function propsOf(page: unknown): Record<string, unknown> {
+  const children = (page as { props: { children: unknown[] } }).props.children;
+  const home = children.find(
+    (child) =>
+      typeof child === "object" &&
+      child !== null &&
+      "props" in child &&
+      "joinClass" in (child as { props: object }).props,
+  ) as { props: Record<string, unknown> } | undefined;
+  if (!home) throw new Error("no StudentHome");
+  return home.props;
+}
 
 beforeEach(() => {
   rt = roundTrips();
   open = [{ id: ASSIGNMENT }];
+  reviewDue = () => ({ due: 2, nextDueAt: null });
   scheduled = [];
   fill.mockClear();
 });
@@ -73,6 +95,37 @@ describe("the student home's round trips (perf-audit #15)", () => {
     expect(rt.waveOf("history")).toBe(3);
     // auth, then the first reads, then the history and the counts side by side.
     expect(result.waves).toBe(3);
+  });
+
+  it("reads the review count once, beside the first reads, adding no round trip (#628)", async () => {
+    const result = await rt.run(() => StudentHomePage());
+    expect(result.ok).toBe(true);
+    expect(rt.log.filter((entry) => entry.name === "reviewDue")).toHaveLength(1);
+    expect(rt.waveOf("reviewDue")).toBe(2);
+    expect(result.waves).toBe(3);
+    if (!result.ok) return;
+    expect(propsOf(result.value).review).toEqual({ kind: "due", count: 2 });
+  });
+
+  it("draws the card as not loaded when the review read fails, and the rest as ever (#628)", async () => {
+    for (const fail of [() => null, () => Promise.reject(new Error("down"))]) {
+      rt = roundTrips();
+      reviewDue = fail;
+      const result = await rt.run(() => StudentHomePage());
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const props = propsOf(result.value);
+      expect(props.review).toEqual({ kind: "failed" });
+      expect(props.practice).toEqual([]);
+      expect(props.classes).toEqual([]);
+    }
+  });
+
+  it("draws no card when nothing is on the list (#628)", async () => {
+    reviewDue = () => ({ due: 0, nextDueAt: null });
+    const result = await rt.run(() => StudentHomePage());
+    if (!result.ok) throw new Error("the home failed");
+    expect(propsOf(result.value).review).toBeNull();
   });
 
   it("fills the review list after the response, never on the way to it (#627)", async () => {
