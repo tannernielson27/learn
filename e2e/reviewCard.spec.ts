@@ -8,6 +8,7 @@ import {
   type Page,
   type TestInfo,
 } from "@playwright/test";
+import { fromItemRow } from "../src/lib/supabase/itemRows";
 import { KEY_MARKERS, wireText } from "./bytes";
 import { latestSignInLink, openSignInLink } from "./mailbox";
 import { makeReviewDueNow } from "./reviewDb";
@@ -41,6 +42,8 @@ interface Question {
   stem: string;
   right: string;
   wrong: string;
+  /** Two more wrong options: a multiple choice has four to six (docs/01-NGN-ITEM-SPEC.md). */
+  others: readonly [string, string];
   rationale: string;
 }
 
@@ -50,6 +53,7 @@ const QUESTIONS: readonly Question[] = [
     stem: "Review e2e 1: a client with heart failure gains 2 kg overnight. What comes first?",
     right: "Auscultate the lung bases",
     wrong: "Encourage oral fluids",
+    others: ["Ambulate the client in the hall", "Offer a low-sodium snack"],
     rationale: "Review rationale one: sudden weight gain points to fluid overload.",
   },
   {
@@ -57,13 +61,19 @@ const QUESTIONS: readonly Question[] = [
     stem: "Review e2e 2: a client on insulin is shaky and sweating. What comes first?",
     right: "Check the blood glucose",
     wrong: "Give the next insulin dose",
+    others: ["Document the findings", "Encourage the client to rest"],
     rationale: "Review rationale two: shaking and sweating suggest hypoglycemia.",
   },
 ];
 
-/** A published multiple choice worth one point. Fictional content. */
+/**
+ * A published multiple choice worth one point. Fictional content. It must be a valid item: the
+ * app reads a run's questions through the item schema and leaves out any that does not parse, so
+ * an invalid row would put a sitting on screen with no question in it. Checked here, before it is
+ * inserted, so a bad row fails as itself.
+ */
 function itemRow(orgId: string, bankId: string, question: Question) {
-  return {
+  const row = {
     org_id: orgId,
     bank_id: bankId,
     type: "multiple_choice",
@@ -77,6 +87,8 @@ function itemRow(orgId: string, bankId: string, question: Question) {
         options: [
           { id: "opt_a", label: question.right },
           { id: "opt_b", label: question.wrong },
+          { id: "opt_c", label: question.others[0] },
+          { id: "opt_d", label: question.others[1] },
         ],
       },
     },
@@ -84,6 +96,10 @@ function itemRow(orgId: string, bankId: string, question: Question) {
     rationale: { general: { kind: "markdown", value: question.rationale } },
     scoring: { model: "zero_one", maxPoints: 1 },
   };
+  const parsed = fromItemRow({ ...row, tags: [], version: 1 });
+  if (!parsed.ok)
+    throw new Error(`${question.marker} is not a valid item: ${parsed.errors.join("; ")}`);
+  return row;
 }
 
 async function expectNoAxeViolations(page: Page): Promise<void> {
