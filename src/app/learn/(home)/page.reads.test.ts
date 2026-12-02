@@ -12,6 +12,9 @@ const ASSIGNMENT = "00000000-0000-4000-8000-0000000000a1";
 
 let rt = roundTrips();
 let open: { id: string }[] | null;
+// #627: what the page hands `after()`, to run once the response has gone.
+let scheduled: Array<() => unknown> = [];
+const fill = vi.fn(async () => undefined);
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -46,6 +49,9 @@ vi.mock("@/lib/supabase/attempts", () => ({
 }));
 vi.mock("@/lib/supabase/practice", () => ({ readMyPracticeBanks: () => rt.trip("practice", []) }));
 vi.mock("@/lib/supabase/liveResults", () => ({ readMyLiveResults: () => rt.trip("live", []) }));
+vi.mock("@/lib/practice/store", () => ({ reviewListStore: () => ({}) }));
+vi.mock("@/lib/practice/review", () => ({ fillReviewList: () => fill() }));
+vi.mock("next/server", () => ({ after: (task: () => unknown) => scheduled.push(task) }));
 vi.mock("@/app/sign-in/actions", () => ({ resendConfirmation: vi.fn() }));
 vi.mock("@/app/learn/actions", () => ({ joinClassWithCode: vi.fn() }));
 
@@ -54,6 +60,8 @@ const { default: StudentHomePage } = await import("./page");
 beforeEach(() => {
   rt = roundTrips();
   open = [{ id: ASSIGNMENT }];
+  scheduled = [];
+  fill.mockClear();
 });
 
 describe("the student home's round trips (perf-audit #15)", () => {
@@ -65,6 +73,15 @@ describe("the student home's round trips (perf-audit #15)", () => {
     expect(rt.waveOf("history")).toBe(3);
     // auth, then the first reads, then the history and the counts side by side.
     expect(result.waves).toBe(3);
+  });
+
+  it("fills the review list after the response, never on the way to it (#627)", async () => {
+    const result = await rt.run(() => StudentHomePage());
+    expect(result.ok).toBe(true);
+    expect(fill).not.toHaveBeenCalled();
+    expect(scheduled).toHaveLength(1);
+    await scheduled[0]?.();
+    expect(fill).toHaveBeenCalledTimes(1);
   });
 
   it("still asks for the counts of no assignments when the open list did not load", async () => {

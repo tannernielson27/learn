@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { resendConfirmation } from "@/app/sign-in/actions";
 import { ConfirmEmailBanner } from "@/components/auth/ConfirmEmailBanner";
 import { StudentHome } from "@/components/learn/StudentHome";
@@ -7,6 +8,8 @@ import { loadStudentRecord } from "@/lib/assignments/history";
 import { isEmailUnconfirmed } from "@/lib/auth/emailConfirmation";
 import { buildLiveHistory } from "@/lib/learn/liveHistory";
 import { requireStudent } from "@/lib/classes/viewer";
+import { fillReviewList } from "@/lib/practice/review";
+import { reviewListStore } from "@/lib/practice/store";
 import { listOpenAssignments } from "@/lib/supabase/assignments";
 import { listMyAttemptProgress } from "@/lib/supabase/attempts";
 import { myClasses } from "@/lib/supabase/classInvites";
@@ -32,10 +35,20 @@ export const metadata: Metadata = { title: "Your classes" };
  * then the lists that have something in them. Its loading screen is `loading.tsx` beside it, in
  * the `(home)` group so that it wraps this page alone: above the players it would turn their 404s
  * into 200s.
+ *
+ * #627: each load also fills the student's review list from their released assignments, in
+ * `after()`, once the response has gone, so it is never on the home's critical path. It shows
+ * nothing yet (the Review card is #628), applies each assignment's misses once however often the
+ * home loads, and a failure is logged and the home carries on. The callback reads no request API
+ * (Server Components may not inside `after`): the service client and the student id are taken
+ * here, before it.
  */
 export default async function StudentHomePage() {
   const { supabase, userId, email } = await requireStudent();
+  const service = createSupabaseServiceClient();
   const now = new Date();
+  // #627: never rejects; a failure is logged inside and the home carries on.
+  after(() => fillReviewList(reviewListStore(service), userId));
   // #208: how this student's attempts stand at each open assignment; a failed read just leaves the
   // counts off. perf-audit #15: read as soon as the open assignments are in, beside the history.
   const openRead = listOpenAssignments(supabase, now);
@@ -53,7 +66,7 @@ export default async function StudentHomePage() {
       myClasses(supabase),
       openRead,
       readMyPracticeBanks(supabase),
-      loadStudentRecord(historyStore(supabase, createSupabaseServiceClient()), userId),
+      loadStudentRecord(historyStore(supabase, service), userId),
       // Ended sessions only, and only the student's own linked participant rows.
       readMyLiveResults(supabase),
       progressRead,
