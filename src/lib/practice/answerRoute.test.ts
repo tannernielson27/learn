@@ -8,6 +8,7 @@ import {
   type PracticeAnswerStore,
 } from "./answerRoute";
 import { PRACTICE_ANSWER_LIMIT } from "./limits";
+import type { ReviewBefore } from "./reviewAnswer";
 import type { PracticeSlot } from "./view";
 
 const MR = itemSchema.parse(FIXTURES.multiple_response.canonical) as Item;
@@ -267,5 +268,112 @@ describe("POST /api/practice/answer, the rate limit", () => {
     expect(response.status).toBe(200);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(warn.mock.calls)).not.toContain(STUDENT);
+  });
+});
+
+describe("POST /api/practice/answer in a review run (#628)", () => {
+  const NOW = Date.UTC(2026, 11, 2, 17, 0, 0);
+  const DUE_GAP_1 = { kind: "waiting", gapDays: 1, dueAt: NOW - 60_000 } as const;
+  if (MR.type !== "multiple_response") throw new Error("fixtures");
+  const RIGHT_SATA = { type: "multiple_response", optionIds: MR.answerKey.correctOptionIds };
+
+  function reviewStore(before: ReviewBefore | null | Error, overrides = {}) {
+    const order: string[] = [];
+    const store = fakeStore({
+      review: vi.fn(async () => {
+        order.push("review");
+        if (before instanceof Error) throw before;
+        return before;
+      }),
+      record: vi.fn(async () => {
+        order.push("record");
+        return "recorded" as const;
+      }),
+      ...overrides,
+    });
+    return { store, order };
+  }
+
+  it("adds when the question returns, from the state read before the answer was recorded", async () => {
+    const { store, order } = reviewStore({ inReview: true, state: DUE_GAP_1 });
+    const response = await answerPracticeItem(
+      answer(MR_ROW, RIGHT_SATA),
+      deps({ store, now: () => NOW }),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.review).toEqual({ kind: "back", days: 3 });
+    expect(Object.keys(body).sort()).toEqual([
+      "answerKey",
+      "rationale",
+      "review",
+      "score",
+      "scoring",
+    ]);
+    // Read first: once recorded, the row has moved and is no longer the state the answer moved.
+    expect(order).toEqual(["review", "record"]);
+    expect(store.review).toHaveBeenCalledWith(STUDENT, RUN, MR_ROW);
+  });
+
+  it("says a miss comes back tomorrow, and a full-marks answer at 14 days is learned", async () => {
+    const missed = reviewStore({ inReview: true, state: { ...DUE_GAP_1, gapDays: 7 } });
+    const wrong = await answerPracticeItem(answer(), deps({ store: missed.store, now: () => NOW }));
+    expect(((await wrong.json()) as { review: unknown }).review).toEqual({ kind: "back", days: 1 });
+
+    const last = reviewStore({ inReview: true, state: { ...DUE_GAP_1, gapDays: 14 } });
+    const right = await answerPracticeItem(
+      answer(MR_ROW, RIGHT_SATA),
+      deps({ store: last.store, now: () => NOW }),
+    );
+    expect(((await right.json()) as { review: unknown }).review).toEqual({ kind: "learned" });
+  });
+
+  it("carries no key in the field it adds: only the answered item's key is in the bytes", async () => {
+    const { store } = reviewStore({ inReview: true, state: DUE_GAP_1 });
+    const response = await answerPracticeItem(answer(), deps({ store, now: () => NOW }));
+    const bytes = await response.text();
+    // The control: the answered item's key is there, so the probe can see one.
+    for (const secret of secretsOf(MR)) expect(bytes).toContain(secret);
+    for (const secret of secretsOf(MC)) expect(bytes).not.toContain(secret);
+    const { review } = JSON.parse(bytes) as { review: unknown };
+    expect(JSON.stringify(review)).toBe('{"kind":"back","days":1}');
+  });
+
+  it("leaves an ordinary run's response exactly as it was", async () => {
+    const { store } = reviewStore({ inReview: false });
+    const response = await answerPracticeItem(answer(), deps({ store, now: () => NOW }));
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["answerKey", "rationale", "score", "scoring"]);
+  });
+
+  it("still answers, without the line, when the review read fails or says nothing", async () => {
+    for (const before of [null, new Error("down"), { inReview: true, state: null } as const]) {
+      const { store } = reviewStore(before);
+      const response = await answerPracticeItem(
+        answer(MR_ROW, RIGHT_SATA),
+        deps({ store, now: () => NOW }),
+      );
+      expect(response.status).toBe(200);
+      expect(Object.keys((await response.json()) as object)).not.toContain("review");
+    }
+  });
+
+  it("reads nothing about review for a request it refuses before the run", async () => {
+    const { store } = reviewStore({ inReview: true, state: DUE_GAP_1 });
+    const response = await answerPracticeItem(answer(), deps({ store, student: async () => null }));
+    expect(response.status).toBe(401);
+    expect(store.review).not.toHaveBeenCalled();
+  });
+
+  it("returns no line, and no key, when the record is refused", async () => {
+    const { store } = reviewStore(
+      { inReview: true, state: DUE_GAP_1 },
+      { record: vi.fn(async () => "not_found" as const) },
+    );
+    const response = await answerPracticeItem(answer(), deps({ store, now: () => NOW }));
+    expect(response.status).toBe(404);
+    const bytes = await response.text();
+    expect(bytes).not.toContain("review");
+    for (const secret of secretsOf(MR)) expect(bytes).not.toContain(secret);
   });
 });

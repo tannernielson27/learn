@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { practicePath, practiceProgressLabel } from "./paths";
+import { practicePath, practiceProgressLabel, reviewPath } from "./paths";
 
 describe("practicePath", () => {
   it("is under the student home", () => {
     expect(practicePath("b1")).toBe("/learn/practice/b1");
+  });
+});
+
+describe("reviewPath (#628)", () => {
+  it("is under the student home, apart from practice", () => {
+    expect(reviewPath("r1")).toBe("/learn/review/r1");
   });
 });
 

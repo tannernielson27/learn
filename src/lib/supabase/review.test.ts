@@ -8,6 +8,8 @@ import {
   fillReviewFromAssignments,
   readDueReviewItems,
   readMyReviewDue,
+  readReviewBefore,
+  readReviewRun,
   reviewStateFromRow,
   reviewStateToRow,
   startReviewRun,
@@ -187,5 +189,99 @@ describe("startReviewRun", () => {
         reason: "failed",
       });
     }
+  });
+});
+
+describe("a review run as the server reads it (#628)", () => {
+  const SEED = "seed-628";
+
+  /** A table read of practice_runs, and the rpc for the due list, each with its own reply. */
+  function client(run: Reply, due: Reply = { data: [], error: null }) {
+    const calls: { method: string; args: unknown[] }[] = [];
+    const query: Record<string, unknown> = {};
+    for (const method of ["select", "eq"]) {
+      query[method] = vi.fn((...args: unknown[]) => {
+        calls.push({ method, args });
+        return query;
+      });
+    }
+    query.maybeSingle = vi.fn(async () => run);
+    const rpc = vi.fn(async () => due);
+    const from = vi.fn(() => query);
+    return { client: { from, rpc } as unknown as SupabaseClient<Database>, calls, from, rpc };
+  }
+
+  it("finds the run only when it is this student's review run, and hands back no key", async () => {
+    const found = client({ data: { id: RUN, seed: SEED, source_review: true }, error: null });
+    expect(await readReviewRun(found.client, STUDENT, RUN)).toEqual({
+      ok: true,
+      run: { runId: RUN, seed: SEED },
+    });
+    expect(found.from).toHaveBeenCalledWith("practice_runs");
+    // Filtered by the run and by the verified student, never by the run alone.
+    expect(found.calls).toEqual(
+      expect.arrayContaining([
+        { method: "eq", args: ["id", RUN] },
+        { method: "eq", args: ["student_id", STUDENT] },
+      ]),
+    );
+
+    for (const data of [null, { id: RUN, seed: SEED, source_review: null }]) {
+      const missing = client({ data, error: null });
+      expect(await readReviewRun(missing.client, STUDENT, RUN)).toEqual({
+        ok: false,
+        reason: "not_found",
+      });
+    }
+    const failed = client({ data: null, error: { message: "down" } });
+    expect(await readReviewRun(failed.client, STUDENT, RUN)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+  });
+
+  it("reads a question's state before a review answer from the student's due list", async () => {
+    const reply = {
+      data: [{ item_id: ITEM, org_id: WORKSPACE, gap_days: 3, due_at: DUE, ...SECRETS }],
+      error: null,
+    };
+    const read = client({ data: { id: RUN, seed: SEED, source_review: true }, error: null }, reply);
+    expect(await readReviewBefore(read.client, STUDENT, RUN, ITEM)).toEqual({
+      inReview: true,
+      state: { kind: "waiting", gapDays: 3, dueAt: Date.parse(DUE) },
+    });
+    expect(read.rpc).toHaveBeenCalledWith("review_due_items", { student: STUDENT });
+
+    // Not on the due list (a stale sitting): in review, with no state.
+    const other = client({ data: { id: RUN, seed: SEED, source_review: true }, error: null });
+    expect(await readReviewBefore(other.client, STUDENT, RUN, ITEM)).toEqual({
+      inReview: true,
+      state: null,
+    });
+  });
+
+  it("reads no list for an ordinary run, and answers null when a read fails", async () => {
+    const ordinary = client({ data: { id: RUN, seed: SEED, source_review: null }, error: null });
+    expect(await readReviewBefore(ordinary.client, STUDENT, RUN, ITEM)).toEqual({
+      inReview: false,
+    });
+    expect(ordinary.rpc).not.toHaveBeenCalled();
+
+    const runFails = client({ data: null, error: { message: "down" } });
+    expect(await readReviewBefore(runFails.client, STUDENT, RUN, ITEM)).toBeNull();
+    const listFails = client(
+      { data: { id: RUN, seed: SEED, source_review: true }, error: null },
+      { data: null, error: { message: "down" } },
+    );
+    expect(await readReviewBefore(listFails.client, STUDENT, RUN, ITEM)).toBeNull();
+  });
+
+  it("never lets a reply's extra columns through", async () => {
+    const read = client({
+      data: { id: RUN, seed: SEED, source_review: true, ...SECRETS },
+      error: null,
+    });
+    const text = JSON.stringify(await readReviewRun(read.client, STUDENT, RUN));
+    for (const secret of SECRET_STRINGS) expect(text).not.toContain(secret);
   });
 });

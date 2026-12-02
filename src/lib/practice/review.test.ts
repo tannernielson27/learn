@@ -5,6 +5,7 @@ import type { DueReviewItem } from "@/lib/supabase/review";
 import {
   fillReviewList,
   pickReviewSitting,
+  REVIEW_REFUSALS,
   startReviewSitting,
   type ReviewListStore,
 } from "./review";
@@ -122,5 +123,15 @@ describe("startReviewSitting", () => {
       start: vi.fn(async () => ({ ok: false as const, reason: "empty" as const })),
     });
     expect(await startReviewSitting(s, limiter(), STUDENT, NOW)).toEqual({ kind: "empty" });
+  });
+});
+
+describe("what a student reads when a sitting does not start (#628)", () => {
+  it("has one sentence for each refusal, none of them blaming the student", () => {
+    expect(Object.keys(REVIEW_REFUSALS).sort()).toEqual(["empty", "failed", "rate_limited"]);
+    for (const text of Object.values(REVIEW_REFUSALS)) {
+      expect(text).toMatch(/^[A-Z].*\.$/);
+      expect(text).not.toMatch(/!/);
+    }
   });
 });

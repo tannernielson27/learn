@@ -1,6 +1,7 @@
 "use client";
 
 import { AttemptPlayer } from "@/components/assignments/AttemptPlayer";
+import { ReviewSummary, type ReviewSummaryProps } from "@/components/practice/ReviewSummary";
 import type { AttemptItemPayload } from "@/lib/assignments/attemptView";
 import type { EhrRecordView } from "@/lib/ngn/chartReveal";
 
@@ -31,4 +32,9 @@ export function AttemptDemo({
       save={saveHere}
     />
   );
+}
+
+/** The end of a review sitting (#628), with "Look at your answers again" doing nothing here. */
+export function ReviewSummaryDemo(props: Omit<ReviewSummaryProps, "onReview">) {
+  return <ReviewSummary {...props} onReview={() => {}} />;
 }

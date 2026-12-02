@@ -96,6 +96,16 @@ export default function HelpIndex() {
               An assignment&apos;s scores, answers and rationales appear after it closes.
             </dd>
           </div>
+          <div id="students-review" className="scroll-mt-8 border-b border-line py-4">
+            <dt className="font-semibold">Review</dt>
+            <dd className="measure mt-1 leading-relaxed">
+              A question you miss in practice, or in an assignment once its results are out, comes
+              back under Review on your home a day later. Each time you answer it right it waits
+              longer: 1, 3, 7 and 14 days. After that it is Learned and stops coming back. Miss it
+              and it is back the next day. Up to 10 at a time. Review is never graded and does not
+              count toward your clinical judgment steps.
+            </dd>
+          </div>
         </dl>
       </section>
     </article>

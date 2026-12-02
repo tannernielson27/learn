@@ -14,6 +14,7 @@ import type { HistoryRow } from "@/lib/assignments/history";
 import { pickUp } from "@/lib/assignments/pickUp";
 import { spansWorkspaces, studentClassInfo } from "@/lib/classes/studentClasses";
 import { homeSections, stepsHaveAnswers } from "@/lib/learn/homeSections";
+import type { ReviewCardState } from "@/lib/learn/reviewCard";
 import type { LiveHistoryRow } from "@/lib/learn/liveHistory";
 import type { StepStandings } from "@/lib/ngn/stepStandings";
 import type { AssignmentSummary } from "@/lib/supabase/assignments";
@@ -21,6 +22,7 @@ import type { StudentClass } from "@/lib/supabase/classInvites";
 import type { PracticeBank } from "@/lib/supabase/practice";
 import { LiveSessionHistory } from "./LiveSessionHistory";
 import { PickUpCard } from "./PickUpCard";
+import { ReviewCard, type ReviewCardProps } from "./ReviewCard";
 
 /** What the home shows, as the page read it. `null` is a part that did not load. */
 export interface StudentHomeProps {
@@ -32,6 +34,13 @@ export interface StudentHomeProps {
   history: readonly HistoryRow[] | null;
   steps: StepStandings | null;
   live: readonly LiveHistoryRow[] | null;
+  /**
+   * #628: the Review card, as `reviewCard` decided it from the student's count; null (or absent)
+   * when nothing is on their review list, so no card is drawn.
+   */
+  review?: ReviewCardState | null;
+  /** The Review card's Start: `startReviewAction`. The card is drawn only with it. */
+  startReview?: ReviewCardProps["start"];
   /** `joinClassWithCode`: the class code form's Server Function. */
   joinClass: JoinByCodeFormProps["action"];
   /** The join code form's Server Function; `openJoinCode` when absent. */
@@ -68,6 +77,8 @@ export function StudentHome({
   history,
   steps,
   live,
+  review,
+  startReview,
   joinClass,
   joinSession,
 }: StudentHomeProps) {
@@ -84,6 +95,7 @@ export function StudentHome({
     live,
     practice,
     stepsAnswered: stepsHaveAnswers(steps),
+    review: review && startReview ? review : { kind: "none" },
   });
 
   return (
@@ -124,6 +136,9 @@ export function StudentHome({
             />
           ) : null}
           {pick ? <PickUpCard pick={pick} classes={classInfo} progress={progress} /> : null}
+          {shown.review && review && startReview ? (
+            <ReviewCard card={review} start={startReview} />
+          ) : null}
           {shown.assignments ? (
             <section aria-labelledby="open-assignments-heading">
               <h2 id="open-assignments-heading" className={H2}>

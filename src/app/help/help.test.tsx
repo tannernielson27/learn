@@ -240,8 +240,23 @@ describe("/help", () => {
       "href",
       "/sign-up",
     );
-    for (const id of ["students", "students-live", "students-class", "students-results"]) {
+    for (const id of [
+      "students",
+      "students-live",
+      "students-class",
+      "students-results",
+      "students-review",
+    ]) {
       expect(document.getElementById(id), `no #${id}`).not.toBeNull();
     }
+  });
+
+  it("says what Review is, in the glossary's words (#628)", () => {
+    render(<HelpIndex />);
+    const review = document.getElementById("students-review");
+    expect(review).toHaveTextContent("Review");
+    expect(review).toHaveTextContent("1, 3, 7 and 14 days");
+    expect(review).toHaveTextContent("Learned");
+    expect(review).toHaveTextContent("never graded");
   });
 });

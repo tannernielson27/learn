@@ -22,6 +22,11 @@ export interface HomeSectionsInput {
   practice: HomePart;
   /** Whether any clinical judgment step has an answer; null when the steps did not load. */
   stepsAnswered: boolean | null;
+  /**
+   * The Review card (#628), as `reviewCard` decided it: `none` when nothing is on the student's
+   * review list, so no card is drawn. A failed read keeps the card, to say it did not load.
+   */
+  review: { kind: "due" | "waiting" | "failed" | "none" };
 }
 
 export interface HomeSections {
@@ -30,6 +35,7 @@ export interface HomeSections {
   live: boolean;
   practice: boolean;
   steps: boolean;
+  review: boolean;
   /** One empty state in place of every part: in a class, and nothing anywhere yet. */
   firstUse: boolean;
 }
@@ -44,6 +50,7 @@ export function homeSections(input: HomeSectionsInput): HomeSections {
     live: shown(input.live),
     practice: shown(input.practice),
     steps: input.stepsAnswered !== false,
+    review: input.review.kind !== "none",
   };
   const inAClass = input.classes !== null && input.classes.length > 0;
   const nothing = Object.values(sections).every((drawn) => !drawn);

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { REVIEW_GAPS_DAYS, type ReviewGap, type ReviewState } from "@/lib/ngn/reviewSchedule";
+import type { ReviewBefore } from "@/lib/practice/reviewAnswer";
 import type { Database } from "./database.types";
 
 /**
@@ -134,4 +135,48 @@ export async function startReviewRun(
     return { ok: false, reason: row.outcome };
   }
   return { ok: false, reason: "failed" };
+}
+
+/** A review run of the student's own (#628): its id and seed, which only the server holds. */
+export type ReviewRunRead =
+  | { ok: true; run: { runId: string; seed: string } }
+  | { ok: false; reason: "not_found" | "failed" };
+
+/**
+ * The run, when it is this student's review run. Service role, for the verified student: another
+ * student's run, and a run that is not a review run, are 'not_found'. Whether it is still open to
+ * the student is checked again by every read of its questions (`practice_run_items`).
+ */
+export async function readReviewRun(
+  service: Client,
+  student: string,
+  runId: string,
+): Promise<ReviewRunRead> {
+  const { data, error } = await service
+    .from("practice_runs")
+    .select("id, seed, source_review")
+    .eq("id", runId)
+    .eq("student_id", student)
+    .maybeSingle();
+  if (error) return { ok: false, reason: "failed" };
+  if (!data || data.source_review !== true) return { ok: false, reason: "not_found" };
+  return { ok: true, run: { runId: data.id, seed: data.seed } };
+}
+
+/**
+ * Before a practice answer is recorded (#628): whether its run is the student's review run and,
+ * if it is, the question's state on their due list (null when it is not due, so not listed). Null
+ * when a read failed. The answer route works out "Back in 3 days" from it.
+ */
+export async function readReviewBefore(
+  service: Client,
+  student: string,
+  runId: string,
+  itemId: string,
+): Promise<ReviewBefore | null> {
+  const run = await readReviewRun(service, student, runId);
+  if (!run.ok) return run.reason === "not_found" ? { inReview: false } : null;
+  const due = await readDueReviewItems(service, student);
+  if (due === null) return null;
+  return { inReview: true, state: due.find((item) => item.questionId === itemId)?.state ?? null };
 }

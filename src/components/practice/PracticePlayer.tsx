@@ -16,21 +16,25 @@ import {
   itemsOf,
   type PracticeAnswered,
   type PracticeEntry,
+  type PracticeReveal,
   type PracticeView,
 } from "@/lib/practice/entries";
+import { reviewReturnLabel } from "@/lib/practice/reviewReturn";
+import type { StartReviewState } from "@/components/learn/ReviewCard";
 import { PRACTICE_REFUSALS } from "@/lib/practice/refusals";
 import { rowsFromPractice } from "@/lib/practice/resultsRows";
 import type { AnyResponse } from "@/lib/ngn/schemas";
-import type { KeylessItem, ScoreReveal } from "@/lib/ngn/submit";
+import type { KeylessItem } from "@/lib/ngn/submit";
 import { PracticeItem } from "./PracticeItem";
 import { PracticeResults } from "./PracticeResults";
 import { PracticeStartOver, type StartOverState } from "./PracticeStartOver";
+import { ReviewSummary, type ReviewNext } from "./ReviewSummary";
 
 export type PracticeAnswerHandler = (
   runId: string,
   itemId: string,
   response: AnyResponse,
-) => Promise<ScoreReveal>;
+) => Promise<PracticeReveal>;
 
 export interface PracticePlayerProps {
   view: PracticeView;
@@ -42,6 +46,10 @@ export interface PracticePlayerProps {
   back?: { href: string; label: string };
   /** Checks one answer. Defaults to `POST /api/practice/answer`; injected by tests. */
   answer?: PracticeAnswerHandler;
+  /** A review sitting (#628): how many more are due and the next day, as the page last read it. */
+  reviewNext?: ReviewNext | null;
+  /** A review sitting's "Review more": the Review card's Start. */
+  reviewMore?: (previous: StartReviewState) => Promise<StartReviewState>;
 }
 
 type Done = Readonly<Record<string, PracticeAnswered>>;
@@ -88,6 +96,12 @@ const pending = (): Promise<never> => new Promise<never>(() => {});
  * with the answers this tab has just been handed back. A refusal that means the screen is out of
  * date reads the page again and says why, once; any other failure is the player's own "could not
  * be checked" beside its Submit.
+ *
+ * A review sitting (#628, `view.kind` "review") plays the same way, one question at a time. Under
+ * each answer one line says when the question comes back ("Back in 3 days", "Learned"), exactly as
+ * the server sent it with the reveal; with no line from the server, none is shown. The last answer
+ * reads the page again, so the end of the sitting says what is due next as the list now stands,
+ * and the sitting ends on its own summary rather than the practice results.
  */
 export function PracticePlayer({
   view,
@@ -95,6 +109,8 @@ export function PracticePlayer({
   practiseMissed,
   back,
   answer = postPracticeAnswer,
+  reviewNext,
+  reviewMore,
 }: PracticePlayerProps) {
   const router = useRouter();
   const [index, setIndex] = useState(0);
@@ -121,12 +137,15 @@ export function PracticePlayer({
   const answered = Object.keys(done).length;
   const finished = view.total > 0 && answered >= view.total;
   const isLast = at === view.entries.length - 1;
+  const inReview = view.kind === "review";
 
-  const check = async (itemId: string, response: AnyResponse): Promise<ScoreReveal> => {
+  const check = async (itemId: string, response: AnyResponse): Promise<PracticeReveal> => {
     setNotice(null);
     try {
       const reveal = await answer(view.runId, itemId, response);
       setChecked((held) => ({ ...held, [itemId]: { kind: "scored", response, reveal } }));
+      // #628: the sitting is done; read the page again for what is due next.
+      if (inReview && done[itemId] === undefined && answered + 1 >= view.total) router.refresh();
       return reveal;
     } catch (error) {
       const refusal = error instanceof PracticeAnswerError ? error.refusal : "failed";
@@ -137,12 +156,31 @@ export function PracticePlayer({
     }
   };
 
+  if (finished && resultsOpen && inReview && reviewMore) {
+    const steps = view.entries.flatMap(itemsOf);
+    return (
+      <ReviewSummary
+        rows={rowsFromPractice(view.entries, done)}
+        returns={steps.map((step) => {
+          const held = done[step.itemId];
+          return held?.kind === "scored" ? held.reveal.review : undefined;
+        })}
+        next={reviewNext ?? null}
+        reviewMore={reviewMore}
+        onReview={() => {
+          setIndex(0);
+          setResultsOpen(false);
+        }}
+      />
+    );
+  }
+
   if (finished && resultsOpen) {
     const rows = rowsFromPractice(view.entries, done);
     return (
       <PracticeResults
         rows={rows}
-        kind={view.kind ?? "quiz"}
+        kind={view.kind === "review" ? "missed" : (view.kind ?? "quiz")}
         startOver={startOver}
         practiseMissed={practiseMissed}
         back={back}
@@ -172,6 +210,8 @@ export function PracticePlayer({
   };
 
   const standaloneDone = entry.kind === "item" && done[entry.itemId] !== undefined;
+  const held = entry.kind === "item" ? done[entry.itemId] : undefined;
+  const comesBack = held?.kind === "scored" ? held.reveal.review : undefined;
   const toResults = () => {
     setResultsOpen(true);
     setIndex(0);
@@ -244,6 +284,22 @@ export function PracticePlayer({
           </section>
         )}
       </div>
+
+      {inReview ? (
+        // #628: when the question comes back, as the server worked it out. Present before the
+        // answer, empty, so the line is announced when it arrives; it fades in by opacity and
+        // transform only, and the motion tokens leave a short fade under reduced motion.
+        <div aria-live="polite" className="measure mt-4">
+          {comesBack ? (
+            <p
+              key={`${entry.kind === "item" ? entry.itemId : entry.id}:back`}
+              className="animate-[fade-up_var(--duration-base)_var(--ease-out-expo)_both] font-semibold text-ink-1"
+            >
+              {reviewReturnLabel(comesBack)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {standaloneDone ? (
         // Answered: Previous and the way on take Submit's place (PracticePhone).

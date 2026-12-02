@@ -42,6 +42,20 @@ describe("postPracticeAnswer", () => {
     });
   });
 
+  it("keeps a review run's line when its shape is one the schedule could give (#628)", async () => {
+    const withLine = { ...REVEAL, review: { kind: "back", days: 3 } };
+    await expect(postPracticeAnswer(RUN, ITEM, ANSWER, replying(200, withLine))).resolves.toEqual(
+      withLine,
+    );
+  });
+
+  it("drops a line it cannot read rather than show it, and keeps the reveal (#628)", async () => {
+    const odd = { ...REVEAL, review: { kind: "back", days: 2 } };
+    const reveal = await postPracticeAnswer(RUN, ITEM, ANSWER, replying(200, odd));
+    expect(reveal).toEqual(REVEAL);
+    expect(Object.keys(reveal)).not.toContain("review");
+  });
+
   it("rejects with the route's refusal", async () => {
     const send = replying(409, { refusal: "answered", error: "…" });
     expect(await refusalFrom(postPracticeAnswer(RUN, ITEM, ANSWER, send))).toBe("answered");
