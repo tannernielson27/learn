@@ -56,6 +56,9 @@ async function openSeededQuestion(
   await page.goto("/author");
   await page.getByRole("textbox", { name: "Quiz name" }).fill(`Suggest ${label} ${Date.now()}`);
   await page.getByRole("button", { name: "Create quiz" }).click();
+  // The workspace's own h1 is visible before the redirect lands; wait for the quiz's address, or
+  // seedQuiz reads "author" as the quiz id.
+  await expect(page).toHaveURL(/\/author\/banks\/[0-9a-f-]{36}$/);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const quizPath = new URL(page.url()).pathname;
   await seedQuiz(page, request, keyedWithoutRationale());
