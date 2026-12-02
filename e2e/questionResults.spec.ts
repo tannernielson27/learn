@@ -12,7 +12,7 @@ import { FIXTURES } from "../src/lib/ngn/fixtures";
 import { itemSchema, type Item } from "../src/lib/ngn/schemas";
 import { scoreSubmission } from "../src/lib/ngn/submit";
 import { toItemRow } from "../src/lib/supabase/itemRows";
-import { bytesOf } from "./bytes";
+import { bytesOf, wireText } from "./bytes";
 import { insertAsAdmin, rpcAsAdmin, selectAsAdmin, signInAsInstructorInEmptyOrg } from "./signIn";
 
 // #617: a teacher sees on the quiz page which questions need a look, and opens one to see why. A
@@ -232,8 +232,10 @@ test("a teacher filters to Needs a look, opens the question and sees the wrong a
   // 1. The quiz page: each row says its answers and average, and the hard one its flag.
   await page.goto(`/author/banks/${seeded.bankId}`);
   const list = page.getByRole("list", { name: "Questions", exact: true });
-  const hardRow = list.getByRole("listitem").filter({ hasText: seeded.hardStem });
-  const fineRow = list.getByRole("listitem").filter({ hasText: seeded.fineStem });
+  // The question rows only: each row holds its own Tags list, whose chips are list items too.
+  const rows = list.locator(":scope > li");
+  const hardRow = rows.filter({ hasText: seeded.hardStem });
+  const fineRow = rows.filter({ hasText: seeded.fineStem });
   await expect(hardRow.getByTestId("question-results")).toHaveText(
     `${ANSWERERS} answers · Average 17%`,
   );
@@ -253,12 +255,12 @@ test("a teacher filters to Needs a look, opens the question and sees the wrong a
   await expect(
     page.getByRole("link", { name: "Remove filter Needs a look", exact: true }),
   ).toBeVisible();
-  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(rows).toHaveCount(1);
   await expect(list.getByText(seeded.hardStem, { exact: true })).toBeVisible();
   await expect(list.getByText(seeded.fineStem, { exact: true })).toHaveCount(0);
   // The address is the record: opening it again lists the same.
   await page.reload();
-  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(rows).toHaveCount(1);
   await checkPage(page, testInfo, "quiz-page-needs-a-look");
 
   // 3. Open the question, by keyboard, and read why.
@@ -343,11 +345,22 @@ test("a phone in a live session of the same quiz is handed none of its results",
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(phone.getByText(seeded.hardStem, { exact: true })).toBeVisible({ timeout: 15_000 });
 
-  // The phone's page names the question it is on (its own control) and nothing of its results.
+  // The phone's page is this phone's (its control: the name it joined with) and carries nothing of
+  // the results. It carries no question either (ADR 0003): the question reaches the phone in the
+  // view it fetches, so that response is checked too, with the stem it delivers as its control.
   const play = await bytesOf(phone.context(), playPath);
-  expect(play).toContain(seeded.hardStem);
+  expect(play).toContain("Results Phone");
   for (const marker of RESULT_MARKERS) expect(play, marker).not.toContain(marker);
   expect(play).not.toContain("Average 17%");
+  const viewed = await phone.context().request.post("/api/live/view", {
+    headers: { "content-type": "application/json" },
+    data: "{}",
+  });
+  expect(viewed.status()).toBe(200);
+  const view = wireText(await viewed.text());
+  expect(view).toContain(seeded.hardStem);
+  for (const marker of RESULT_MARKERS) expect(view, marker).not.toContain(marker);
+  expect(view).not.toContain("Average 17%");
 
   await phone.context().close();
 });
