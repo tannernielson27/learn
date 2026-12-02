@@ -66,13 +66,13 @@ test("a visitor learns what LeaRN is and finds the free trial, Sign in and Join,
     "href",
     "/sign-in",
   );
-  // #563: four numbered sections under the headline.
+  // #563: numbered sections under the headline; #670: none of them is a price.
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
     "How a live session works",
     "Every Next Generation NCLEX format",
     "Assignments and practice",
-    "Pricing",
   ]);
+  await expect(main).not.toContainText(/\$\s?\d|\b(?:per|a) month\b/i);
   await expect(page.getByText(/invite-only/i)).toHaveCount(0);
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
