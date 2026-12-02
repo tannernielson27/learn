@@ -1,5 +1,6 @@
-// #518: makes the Stripe catalog billing needs, once per sandbox and once for live (docs/05 §7.15
-// steps 1 and 5). Idempotent: a second run finds everything and changes nothing.
+// #518, #660: makes the Stripe catalog billing needs (two products, six prices, the portal), once
+// per sandbox and once for live (docs/05 §7.15 steps 1 and 5). Idempotent: a second run finds
+// everything and changes nothing.
 //
 //     pnpm stripe:catalog                 # .env.local's STRIPE_SECRET_KEY, a sandbox key
 //     pnpm stripe:catalog -- --live       # a live key; refused without --live

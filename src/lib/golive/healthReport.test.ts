@@ -7,6 +7,7 @@ import {
   type HealthDeps,
 } from "./healthReport";
 import { REQUIRED_ENV } from "./envVars";
+import { PRICE_LOOKUP_KEYS } from "@/lib/billing/stripeConfig";
 
 const TOKEN = "t".repeat(64);
 
@@ -172,10 +173,11 @@ describe("handleHealth", () => {
     expect(body.billingEnv).toEqual({
       STRIPE_SECRET_KEY: true,
       STRIPE_WEBHOOK_SECRET: false,
-      STRIPE_PRICE_LOOKUP_KEY: false,
       BILLING_ENFORCED: false,
     });
     expect(body.stripe).toBe("incomplete");
+    // The prices Checkout asks for come from code now (#660), so the map is reported, not a variable.
+    expect(body.stripePrices).toEqual(PRICE_LOOKUP_KEYS);
     expect(body.ready).toBe(true);
 
     const anyone = await (await handleHealth(get(), deps({ env }))).text();
