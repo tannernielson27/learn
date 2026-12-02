@@ -37,4 +37,38 @@ describe("DuplicateButton", () => {
     setup({ status: "idle" });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("says a refusal when pressed, without calling the action (#623)", async () => {
+    const action = vi.fn<DuplicateButtonProps["action"]>(async () => ({ status: "idle" }));
+    render(
+      <DuplicateButton
+        action={action}
+        label="Write a variant"
+        appearance="menu"
+        refusal="Not available for this type yet."
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Write a variant" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Not available for this type yet.");
+    expect(alert).toHaveFocus();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("names what it is doing while the action runs", async () => {
+    let finish: (state: DuplicateState) => void = () => {};
+    const action = vi.fn<DuplicateButtonProps["action"]>(
+      () => new Promise<DuplicateState>((resolve) => (finish = resolve)),
+    );
+    render(
+      <DuplicateButton action={action} label="Write a variant" pendingLabel="Writing a variant…" />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Write a variant" }));
+    expect(await screen.findByRole("button", { name: "Writing a variant…" })).toBeDisabled();
+    finish({ status: "error", error: "Try again in a few minutes." });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in a few minutes.");
+    expect(screen.getByRole("button", { name: "Write a variant" })).toBeEnabled();
+  });
 });

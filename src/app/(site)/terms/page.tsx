@@ -202,10 +202,12 @@ const SECTIONS: readonly LegalSection[] = [
     body: (
       <p>
         AI import turns a document you upload into draft questions using an AI model. AI drafting
-        uses the same model to suggest a rationale for a question you have keyed. Their output can
-        be wrong, incomplete or worded badly. Nothing AI drafting writes is kept until you choose to
-        use it. Teachers must review and correct every imported or drafted question before using it,
-        and are responsible for what they publish to students. See the{" "}
+        uses the same model to suggest a rationale for a question you have keyed, or to write a new
+        draft question from one of yours. Their output can be wrong, incomplete or worded badly.
+        Nothing AI drafting writes is kept until you choose to use it, and a question it writes
+        cannot be published until you confirm its answer key. Teachers must review and correct every
+        imported or drafted question before using it, and are responsible for what they publish to
+        students. See the{" "}
         <TextLink href={PRIVACY_PATH} kind="inline">
           Privacy Policy
         </TextLink>{" "}

@@ -605,7 +605,7 @@ Four strands from the 2026-11-25 research: question statistics (#615 to #617), c
 | [#620](https://github.com/tannernielson27/learn/issues/620) | docs(ai): an ADR for AI drafting behind teacher review                                    | none              | Merged (#631); ADR 0018; owner approved the terms and privacy wording 2026-11-28 |
 | [#621](https://github.com/tannernielson27/learn/issues/621) | feat(ai): one Claude call path and one monthly cap for import and drafting                | security, db      | Merged (#636); migration `20261126000300_ai_usage_kind`                          |
 | [#622](https://github.com/tannernielson27/learn/issues/622) | feat(authoring): suggest a rationale with AI in the question editor                       | security, e2e     | In review (#653); migration `20261201000100_ai_drafted_marks`                    |
-| [#623](https://github.com/tannernielson27/learn/issues/623) | feat(authoring): write a variant of a question with AI                                    | security, db, e2e | To do; needs #622; migration                                                     |
+| [#623](https://github.com/tannernielson27/learn/issues/623) | feat(authoring): write a variant of a question with AI                                    | security, db, e2e | Built (branch `feat/623-write-variant`); migration `20261202000100_ai_variants`  |
 | [#624](https://github.com/tannernielson27/learn/issues/624) | test(ai): an eval for AI drafts before the flag goes on                                   | none              | To do; needs #622 and #623; its bar gates `AI_DRAFT_ENABLED` in production       |
 | [#625](https://github.com/tannernielson27/learn/issues/625) | feat(authoring): draft a six-step case study with AI from a teacher's notes (parked)      | none              | Parked by the owner, 2026-11-25; do not build                                    |
 | [#626](https://github.com/tannernielson27/learn/issues/626) | feat(ngn): the review schedule, when a missed question comes back                         | none              | Merged (#632); ADR 0019; no migration                                            |
@@ -648,6 +648,19 @@ Defaults set while filing. These are not owner decisions yet; each issue states 
 - The question page's Results panel sits beside the editor from 1280px and under it on a narrower screen, with a "Go to results" link at the top. It streams in after the editor.
 - "How the answers fell" is the live session's `DistributionView` with `ink="neutral"`, which draws the key's bars and borders in the neutral ink and keeps the check and "Correct". It adds a line naming the wrong answer chosen most.
 - Screenshots at 375, 768 and 1280 are attached by `e2e/questionResults.spec.ts` to the run, not compared with baselines, as `classDayA11y.spec.ts` does.
+
+#623 note (2026-12-02): Write a variant, built on #622's pattern (`src/lib/aiDraft/variant.ts` for the call and its one repair, `writeVariant.ts` for the order, the Server Action `src/app/author/items/[itemId]/writeVariant.ts` bound by the page). Migration `20261202000100_ai_variants` (docs/05 row 75) adds author-only `items.answer_key_confirmed` (default true) and `items.variant_of` (same-workspace composite foreign key, `on delete set null (variant_of)`), a trigger that refuses to publish an unconfirmed key by any path and for any role, and `duplicate_item` copying both. `AI_DRAFT_ENABLED` stays off by default; the button is hidden when it is off.
+
+Differs from the issue:
+
+- The quiz page has no question menu (Duplicate is on the question page only), so Write a variant sits beside Duplicate in the question page's More menu only.
+- Very close to the original is measured when the question page opens (half or more of the variant's three-word runs found in the original's stem), not stored, so a teacher who rewrites the stem clears it.
+- The variant shows Written from with a link; the original lists Variants written from this question (up to 20). Duplicate also copies the link, so a copy of a variant says where it came from.
+- A question whose own key is not confirmed cannot be the source of a variant ("Confirm this question's answer key first"). A type outside the slice says Not available for this type yet when pressed, before the server is called; the server refuses it again.
+- The original's scoring rule is set on the draft before it is converted, whatever the model states, and select N stays select N. The draft and its repair each reserve and settle on the monthly allowance; the hourly limiter counts one per press.
+- Confirm answer key writes only the mark. Publish then sends the form as it stands; the server reads the mark from the row, never from the request.
+- The marks are not mirrored on `item_versions`: a version is only written on publish, which needs a confirmed key.
+- Screenshots at 375, 768 and 1280 are attached by `e2e/writeVariant.spec.ts` to the run, not compared with baselines.
 
 ## No milestone
 

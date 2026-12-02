@@ -38,7 +38,7 @@ function expectGlossaryWording(html: string) {
   expect(text).not.toMatch(BILLING_WORDS);
   expect(text).not.toMatch(EMOJI);
   // The text is a draft for the owner and counsel, but the page carries no draft banner.
-  expect(html).not.toMatch(/\bdraft\b(?! questions| from)/i);
+  expect(html).not.toMatch(/\bdraft\b(?! questions?| from)/i);
 }
 
 describe("the public pages' layout (#522)", () => {

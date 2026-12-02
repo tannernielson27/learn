@@ -52,6 +52,12 @@ export interface ItemEditorHost {
     drafted: readonly string[];
     suggest?: () => Promise<SuggestRationaleResult>;
   };
+  /**
+   * A variant whose key the AI wrote and the teacher has not confirmed (#623, ADR 0018 rule 3):
+   * Publish lists it as a problem and stays off, and Suggest a rationale is not offered (decision
+   * 9). The page reads it from the row; the server checks it again on Publish.
+   */
+  keyUnconfirmed?: boolean;
 }
 
 const STANDALONE: ItemEditorHost = { inCaseStudy: false };

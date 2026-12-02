@@ -11,6 +11,8 @@ import { previewRecord, type EhrFormValues } from "@/lib/authoring/forms/ehr";
 import type { EditorIssue } from "@/lib/authoring/issueMessages";
 import { scoringSummary } from "@/lib/authoring/scoringSummary";
 import { editorWarnings, RATIONALE_FIELD, rationaleProblem } from "@/lib/authoring/warningMessages";
+import { CONFIRM_KEY_BUTTON_ID } from "@/lib/authoring/variant";
+import { ANSWER_KEY_UNCONFIRMED } from "@/lib/ngn/quality";
 import { itemSchema, type Item } from "@/lib/ngn/schemas";
 import { scoreInProcess } from "@/lib/ngn/submit";
 import type { CjmmStep, ScoringModel } from "@/lib/ngn/types";
@@ -64,6 +66,8 @@ interface WithTags {
 }
 
 const RECORD_PREFIX = "ehr.";
+/** Not a form field: the problem that points at Confirm answer key (#623). */
+const KEY_CONFIRM_FIELD = "answerKeyConfirmed";
 const OPTION_RATIONALE = /^options\.(\d+)\.rationale$/;
 const fieldClass = fieldClasses("px-3 py-2 text-base");
 
@@ -135,8 +139,18 @@ export function EditorShell<Values, Input extends ScoredInput>({
   // A missing rationale blocks publishing (spec §6), so it reads as one more problem to fix.
   // Saving without publishing never needs it, so a Save-only editor does not ask for it yet.
   const missingRationale = host.saveOnly ? null : rationaleProblem(input.rationale);
-  const problems = missingRationale ? [...issues, missingRationale] : issues;
-  const canPublish = valid && !missingRationale;
+  // A variant's key waits for Confirm answer key (#623), whatever the form holds: first in the list,
+  // and its link moves focus to that button.
+  const unconfirmedKey: EditorIssue | null =
+    !host.saveOnly && host.keyUnconfirmed
+      ? { field: KEY_CONFIRM_FIELD, message: ANSWER_KEY_UNCONFIRMED.message }
+      : null;
+  const problems = [
+    ...(unconfirmedKey ? [unconfirmedKey] : []),
+    ...issues,
+    ...(missingRationale ? [missingRationale] : []),
+  ];
+  const canPublish = valid && !missingRationale && !unconfirmedKey;
   // Advice needs a whole item to judge, so it waits until the item is valid.
   const parsed = valid ? itemSchema.safeParse(input) : null;
   const warnings = parsed?.success ? editorWarnings(parsed.data) : [];
@@ -145,7 +159,8 @@ export function EditorShell<Values, Input extends ScoredInput>({
   // Suggest a rationale (#622): offered where drafting is on, never in a Save-only editor (the
   // AI import review screen), and only for a whole, valid question saved as it stands, so the
   // suggestion explains the key the server reads.
-  const offersSuggest = Boolean(host.ai?.suggest) && !host.saveOnly;
+  // A variant's key is the teacher's only once confirmed (ADR 0018 decision 9).
+  const offersSuggest = Boolean(host.ai?.suggest) && !host.saveOnly && !host.keyUnconfirmed;
   const suggestions = useRationaleSuggestions({
     type: (input as { type?: string }).type ?? "",
     values,
@@ -215,7 +230,9 @@ export function EditorShell<Values, Input extends ScoredInput>({
 
   function focusProblem(field: string) {
     const optionRationale = OPTION_RATIONALE.exec(field);
-    if (field === RATIONALE_FIELD) {
+    if (field === KEY_CONFIRM_FIELD) {
+      document.getElementById(CONFIRM_KEY_BUTTON_ID)?.focus();
+    } else if (field === RATIONALE_FIELD) {
       document.getElementById(rationaleId)?.focus();
     } else if (optionRationale) {
       document.getElementById(`${issueIdPrefix}-why-${optionRationale[1]}`)?.focus();

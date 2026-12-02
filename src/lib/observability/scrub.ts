@@ -81,6 +81,11 @@ const DROPPED_KEYS = new Set([
   "general",
   "perelement",
   "note",
+  // Write a variant (#623): the original and the variant Claude wrote, and what a repair is told.
+  "variant",
+  "original",
+  "problems",
+  "repair",
 ]);
 
 /** The request headers worth keeping. Everything else, cookies and forwarded IPs included, goes. */

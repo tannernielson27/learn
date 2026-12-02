@@ -268,6 +268,34 @@ export default function InstructorGuide() {
             <li>Each suggestion counts towards your workspace&apos;s monthly AI allowance.</li>
           </List>
         </Topic>
+        <Topic id="write-variant" title="Write a variant">
+          <p>
+            On a question you trust, open <Ui>More</Ui> beside <Ui>Publish</Ui> and press{" "}
+            <Ui>Write a variant</Ui>. Claude writes a new draft question of the same type, testing
+            the same thing with a different client and presentation, with its own answer key and
+            rationale. The question you started from is never changed.
+          </p>
+          <List>
+            <li>
+              The variant is a draft in the same quiz and folder, with the same clinical judgment
+              step, tags and scoring rule. It says which question it was written from.
+            </li>
+            <li>
+              It is marked <Ui>Answer key not confirmed</Ui> and cannot be published until you check
+              the key and press <Ui>Confirm answer key</Ui>. Opening or saving it never confirms it.
+            </li>
+            <li>
+              Its text is marked <Ui>Drafted with AI</Ui>. A variant that repeats too much of the
+              original&apos;s stem is flagged <Ui>Very close to the original</Ui>.
+            </li>
+            <li>
+              It works for multiple choice, select all that apply, select N, matrix and drop-down
+              questions on their own. Other formats say <Ui>Not available for this type yet</Ui>,
+              and a case study step has no variant.
+            </li>
+            <li>Each variant counts towards your workspace&apos;s monthly AI allowance.</li>
+          </List>
+        </Topic>
         <Topic id="history" title="History, duplicate and archive">
           <p>
             Every question keeps its version history, and can be duplicated, archived and restored.

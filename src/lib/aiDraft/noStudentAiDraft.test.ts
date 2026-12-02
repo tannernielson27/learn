@@ -1,8 +1,8 @@
-// #622 (ADR 0018 rules 5 and 6): Suggest a rationale lives on the author's question page only.
-// Its Server Action is handed to the editor bound to one question by the page, never imported by a
-// Client Component, so the drafting code (the prompt, the ledger, the Claude client) is in no
+// #622, #623 (ADR 0018 rules 5 and 6): Suggest a rationale and Write a variant live on the
+// author's question page only. Their Server Actions are handed to the editor bound to one question
+// by the page, never imported by a Client Component, so the drafting code (the prompt, the ledger, the Claude client) is in no
 // browser bundle; and no student route, page, layout, handler or action reaches any of it, nor the
-// "Drafted with AI" marks. This walks the real import graph, as `noClientAi.test.ts` does, and a
+// "Drafted with AI" marks, a variant's marks and how its closeness is measured. This walks the real import graph, as `noClientAi.test.ts` does, and a
 // planted file proves the walk would see a leak.
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,12 +14,17 @@ const DRAFTING = [
   path.join(SRC, "lib", "aiDraft") + path.sep,
   path.join(SRC, "lib", "ai") + path.sep,
   path.join(SRC, "app", "author", "items", "[itemId]", "suggestRationale.ts"),
+  path.join(SRC, "app", "author", "items", "[itemId]", "writeVariant.ts"),
 ];
 /** Author-only: what the marks are and how a suggestion reads. Never needed by a student. */
 const AUTHOR_ONLY = [
   ...DRAFTING,
   path.join(SRC, "lib", "authoring", "rationaleSuggestion.ts"),
   path.join(SRC, "components", "authoring", "RationaleSuggestions.tsx"),
+  path.join(SRC, "lib", "authoring", "variant.ts"),
+  path.join(SRC, "lib", "authoring", "confirmKey.ts"),
+  path.join(SRC, "components", "authoring", "VariantPanel.tsx"),
+  path.join(SRC, "app", "author", "items", "[itemId]", "confirmKey.ts"),
 ];
 
 /** Every route a student (or a guest in a live session) opens. */
@@ -84,6 +89,28 @@ describe("Suggest a rationale stays on the author's server", () => {
     expect(found.some((line) => line.includes(path.join("lib", "ai", "claude.ts")))).toBe(true);
   });
 
+  it("would catch it: a Client Component that imports Write a variant is flagged", () => {
+    const planted = path.join(scratch, "PlantedVariant.tsx");
+    writeFileSync(
+      planted,
+      `"use client";\nimport { writeVariant } from "@/app/author/items/[itemId]/writeVariant";\nexport const c = writeVariant;\n`,
+    );
+    const found = leaks(planted, DRAFTING);
+    expect(found.some((line) => line.includes(path.join("lib", "aiDraft", "variant.ts")))).toBe(
+      true,
+    );
+    expect(found.some((line) => line.includes(path.join("lib", "ai", "claude.ts")))).toBe(true);
+  });
+
+  it("would catch it: a student page that imports a variant's marks is flagged", () => {
+    const planted = path.join(scratch, "variant-page.tsx");
+    writeFileSync(
+      planted,
+      `import { VARIANT_WORDS } from "@/lib/authoring/variant";\nexport default function P() { return VARIANT_WORDS.unconfirmed; }\n`,
+    );
+    expect(leaks(planted, AUTHOR_ONLY)).not.toEqual([]);
+  });
+
   it("would catch it: a student page that imports the marks is flagged", () => {
     const planted = path.join(scratch, "page.tsx");
     writeFileSync(
@@ -103,5 +130,16 @@ describe("Suggest a rationale stays on the author's server", () => {
       path.join("app", "author", "items", "[itemId]", "page.tsx"),
     ]);
     expect(readFileSync(action, "utf8").startsWith('"use server";')).toBe(true);
+
+    const variant = path.join(SRC, "app", "author", "items", "[itemId]", "writeVariant.ts");
+    const variantImporters = sourcesUnder(SRC).filter((file) =>
+      /from\s+["'](?:\.\/|[^"']*\/items\/\[itemId\]\/)writeVariant["']/.test(
+        readFileSync(file, "utf8"),
+      ),
+    );
+    expect(variantImporters.map((file) => path.relative(SRC, file))).toEqual([
+      path.join("app", "author", "items", "[itemId]", "page.tsx"),
+    ]);
+    expect(readFileSync(variant, "utf8").startsWith('"use server";')).toBe(true);
   });
 });

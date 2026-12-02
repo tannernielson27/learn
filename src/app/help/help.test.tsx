@@ -67,6 +67,29 @@ describe("/help/items", () => {
     expect(section).toHaveTextContent(/Anchor wrong: 0/);
   });
 
+  // #623: what Write a variant writes, what it never does, and the mark it leaves until confirmed.
+  it("says what Write a variant writes, marks and waits for", () => {
+    const { container } = render(<InstructorGuide />);
+    const topic = container.querySelector("#write-variant") as HTMLElement;
+    expect(within(topic).getByRole("heading", { level: 3 })).toHaveTextContent("Write a variant");
+    for (const words of [
+      /press Write a variant/,
+      /same type, testing the same thing with a different client and presentation/,
+      /The question you started from is never changed/,
+      /same quiz and folder, with the same clinical judgment step, tags and scoring rule/,
+      /which question it was written from/,
+      /Answer key not confirmed and cannot be published until you check the key and press Confirm answer key/,
+      /Opening or saving it never confirms it/,
+      /Drafted with AI/,
+      /Very close to the original/,
+      /Not available for this type yet/,
+      /a case study step has no variant/,
+      /monthly AI allowance/,
+    ]) {
+      expect(topic).toHaveTextContent(words);
+    }
+  });
+
   it("gives every image alt text and its size", () => {
     render(<ItemGuide />);
     const images = screen.getAllByRole("img");
@@ -133,6 +156,7 @@ describe("/help/instructor", () => {
       "ai-import-limits",
       "publish",
       "suggest-rationale",
+      "write-variant",
       "history",
       "case-studies",
       "invite",
