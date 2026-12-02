@@ -553,6 +553,8 @@ const SCREENS: Screen[] = [
       state.access = {
         hasAccess: false,
         canManage: true,
+        plan: null,
+        teacherCap: 10,
         state: { kind: "none", status: null },
       };
     },

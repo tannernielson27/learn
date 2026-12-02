@@ -24,6 +24,8 @@ const FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "trial", endsAt: TRIAL_END, convertsToPaid: true },
     },
     hadGrant: false,
@@ -33,6 +35,8 @@ const FIXTURES = {
     access: {
       hasAccess: true,
       canManage: false,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "trial", endsAt: TRIAL_END, convertsToPaid: true },
     },
     hadGrant: false,
@@ -42,6 +46,8 @@ const FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "payment_failed", periodEndsAt: PERIOD_END },
     },
     hadGrant: false,
@@ -51,6 +57,8 @@ const FIXTURES = {
     access: {
       hasAccess: true,
       canManage: false,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "payment_failed", periodEndsAt: PERIOD_END },
     },
     hadGrant: false,
@@ -60,38 +68,76 @@ const FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "active", periodEndsAt: PERIOD_END, renews: false },
     },
     hadGrant: false,
   },
   "access-ended": {
     label: "Free access has ended",
-    access: { hasAccess: false, canManage: true, state: { kind: "none", status: null } },
+    access: {
+      hasAccess: false,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: null },
+    },
     hadGrant: true,
   },
   "access-ended-colleague": {
     label: "Free access has ended, a colleague's view",
-    access: { hasAccess: false, canManage: false, state: { kind: "none", status: null } },
+    access: {
+      hasAccess: false,
+      canManage: false,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: null },
+    },
     hadGrant: true,
   },
   "not-subscribed": {
     label: "Never had a subscription, billing enforced",
-    access: { hasAccess: false, canManage: true, state: { kind: "none", status: null } },
+    access: {
+      hasAccess: false,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: null },
+    },
     hadGrant: false,
   },
   "not-subscribed-colleague": {
     label: "Never had a subscription, billing enforced, a colleague's view",
-    access: { hasAccess: false, canManage: false, state: { kind: "none", status: null } },
+    access: {
+      hasAccess: false,
+      canManage: false,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: null },
+    },
     hadGrant: false,
   },
   "subscription-ended": {
     label: "Subscription has ended, billing enforced",
-    access: { hasAccess: false, canManage: true, state: { kind: "none", status: "canceled" } },
+    access: {
+      hasAccess: false,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: "canceled" },
+    },
     hadGrant: false,
   },
   "subscription-ended-colleague": {
     label: "Subscription has ended, billing enforced, a colleague's view",
-    access: { hasAccess: false, canManage: false, state: { kind: "none", status: "canceled" } },
+    access: {
+      hasAccess: false,
+      canManage: false,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: "canceled" },
+    },
     hadGrant: false,
   },
 } as const satisfies Record<string, BannerFixture>;

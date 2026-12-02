@@ -37,7 +37,13 @@ describe("billingView", () => {
     for (const grant of ["exempt", "grandfathered", "beta"] as const) {
       for (const canManage of [true, false]) {
         const view = billingView(
-          { hasAccess: true, canManage, state: { kind: "free", grant } },
+          {
+            hasAccess: true,
+            canManage,
+            plan: "legacy",
+            teacherCap: 10,
+            state: { kind: "free", grant },
+          },
           ON,
         );
         expect(view).toEqual({
@@ -46,6 +52,25 @@ describe("billingView", () => {
         });
         expect(view.lines.join(" ")).not.toMatch(/beta|grandfather|pass|\$/i);
       }
+    }
+  });
+
+  it("a semester pass or a Program grant reads as free access until it has its own words", () => {
+    for (const kind of ["semester", "program_trial", "program"] as const) {
+      const view = billingView(
+        {
+          hasAccess: true,
+          canManage: true,
+          plan: kind === "semester" ? "team" : "program",
+          teacherCap: kind === "semester" ? 5 : 40,
+          state: { kind, endsAt: "2027-05-01T00:00:00Z", teacherCap: kind === "semester" ? 5 : 40 },
+        },
+        ON,
+      );
+      expect(view).toEqual({
+        lines: ["This workspace has free access. There is nothing to pay."],
+        action: null,
+      });
     }
   });
 
@@ -81,6 +106,8 @@ describe("billingView", () => {
         {
           hasAccess: true,
           canManage: true,
+          plan: "team",
+          teacherCap: 5,
           state: { kind: "trial", endsAt: null, convertsToPaid: true },
         },
         ON,
@@ -91,6 +118,8 @@ describe("billingView", () => {
         {
           hasAccess: true,
           canManage: true,
+          plan: "team",
+          teacherCap: 5,
           state: { kind: "active", periodEndsAt: null, renews: true },
         },
         ON,
@@ -101,6 +130,8 @@ describe("billingView", () => {
         {
           hasAccess: true,
           canManage: true,
+          plan: "team",
+          teacherCap: 5,
           state: { kind: "active", periodEndsAt: null, renews: false },
         },
         ON,

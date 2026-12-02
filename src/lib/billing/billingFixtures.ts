@@ -19,7 +19,13 @@ const PERIOD_END = "2026-12-03T15:00:00Z";
 export const BILLING_FIXTURES = {
   free: {
     label: "Free access",
-    access: { hasAccess: true, canManage: true, state: { kind: "free", grant: "beta" } },
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "legacy",
+      teacherCap: 10,
+      state: { kind: "free", grant: "beta" },
+    },
     configured: true,
     trialAvailable: true,
   },
@@ -28,6 +34,8 @@ export const BILLING_FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "trial", endsAt: TRIAL_END, convertsToPaid: true },
     },
     configured: true,
@@ -38,6 +46,8 @@ export const BILLING_FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "trial", endsAt: TRIAL_END, convertsToPaid: false },
     },
     configured: true,
@@ -48,6 +58,8 @@ export const BILLING_FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "active", periodEndsAt: PERIOD_END, renews: true },
     },
     configured: true,
@@ -58,6 +70,8 @@ export const BILLING_FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "active", periodEndsAt: PERIOD_END, renews: false },
     },
     configured: true,
@@ -68,6 +82,8 @@ export const BILLING_FIXTURES = {
     access: {
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "payment_failed", periodEndsAt: PERIOD_END },
     },
     configured: true,
@@ -75,13 +91,25 @@ export const BILLING_FIXTURES = {
   },
   "start-trial": {
     label: "No subscription, free trial on offer",
-    access: { hasAccess: false, canManage: true, state: { kind: "none", status: null } },
+    access: {
+      hasAccess: false,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: null },
+    },
     configured: true,
     trialAvailable: true,
   },
   subscribe: {
     label: "Subscription ended, no free trial",
-    access: { hasAccess: false, canManage: true, state: { kind: "none", status: "canceled" } },
+    access: {
+      hasAccess: false,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: "canceled" },
+    },
     configured: true,
     trialAvailable: false,
   },
@@ -90,6 +118,8 @@ export const BILLING_FIXTURES = {
     access: {
       hasAccess: true,
       canManage: false,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "active", periodEndsAt: PERIOD_END, renews: true },
     },
     configured: true,
@@ -97,7 +127,13 @@ export const BILLING_FIXTURES = {
   },
   "not-configured": {
     label: "Stripe not set up here",
-    access: { hasAccess: false, canManage: true, state: { kind: "none", status: null } },
+    access: {
+      hasAccess: false,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "none", status: null },
+    },
     configured: false,
     trialAvailable: true,
   },

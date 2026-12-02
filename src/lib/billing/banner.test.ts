@@ -8,11 +8,15 @@ const NOW = new Date("2026-11-03T17:00:00Z");
 const founder = (state: WorkspaceAccess["state"], hasAccess = true): WorkspaceAccess => ({
   hasAccess,
   canManage: true,
+  plan: null,
+  teacherCap: 10,
   state,
 });
 const colleague = (state: WorkspaceAccess["state"], hasAccess = true): WorkspaceAccess => ({
   hasAccess,
   canManage: false,
+  plan: null,
+  teacherCap: 10,
   state,
 });
 const trial = (endsAt: string | null, convertsToPaid = true) =>
@@ -54,6 +58,15 @@ describe("billingBanner: nothing to say", () => {
   it.each(["exempt", "grandfathered", "beta"] as const)("is null on a %s grant", (grant) => {
     expect(billingBanner(founder({ kind: "free", grant }), base)).toBeNull();
   });
+
+  it.each(["semester", "program_trial", "program"] as const)(
+    "is null on a %s grant, as on free access for now",
+    (kind) => {
+      const state = { kind, endsAt: "2026-11-04T17:00:00Z", teacherCap: 5 };
+      expect(billingBanner(founder(state), base)).toBeNull();
+      expect(billingBanner(colleague(state), base)).toBeNull();
+    },
+  );
 
   it("is null for a subscription that renews", () => {
     const renews = { kind: "active", periodEndsAt: "2026-11-04T17:00:00Z", renews: true } as const;
