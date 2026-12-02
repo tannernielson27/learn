@@ -16,6 +16,7 @@ import {
   type ItemInputOf,
 } from "@/lib/ngn/schemas";
 import { EditorShell, issueMessageId, type SaveResult } from "./EditorShell";
+import { RationaleSuggestionSlot } from "./RationaleSuggestions";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 
 type MatrixType = "matrix_multiple_choice" | "matrix_multiple_response";
@@ -23,8 +24,8 @@ type MatrixType = "matrix_multiple_choice" | "matrix_multiple_response";
 export interface MatrixEditorProps<T extends MatrixType = MatrixType> {
   type: T;
   initialValues: MatrixFormValues;
-  onSaveDraft: (values: MatrixFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<T>) => Promise<SaveResult>;
+  onSaveDraft: (values: MatrixFormValues, drafted?: readonly string[]) => Promise<SaveResult>;
+  onPublish: (item: ItemInputOf<T>, drafted?: readonly string[]) => Promise<SaveResult>;
 }
 
 // Limits from the schema: 2 to 8 rows, 2 to 4 columns.
@@ -126,6 +127,7 @@ export function MatrixEditor<T extends MatrixType>({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">
@@ -236,6 +238,7 @@ export function MatrixEditor<T extends MatrixType>({
                 className={fieldClass}
                 {...register(`rows.${rowIndex}.rationale`)}
               />
+              <RationaleSuggestionSlot field={`rows.${rowIndex}.rationale`} />
               {rows.fields.length > MIN_ROWS ? (
                 <div>
                   <Button

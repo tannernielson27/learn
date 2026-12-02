@@ -41,6 +41,22 @@ describe("historyEntries", () => {
     });
   });
 
+  it("says which versions hold text drafted with AI, and restores a version with its marks", () => {
+    const [marked, plain] = historyEntries(draftRow(), [
+      {
+        version: 2,
+        created_at: "2026-09-19T10:00:00.000Z",
+        snapshot: snapshot(2, "opt_b"),
+        ai_drafted: ["rationale.general"],
+      },
+      { version: 1, created_at: "2026-09-18T10:00:00.000Z", snapshot: snapshot(1, "opt_a") },
+    ]);
+    expect([marked!.draftedWithAi, plain!.draftedWithAi]).toEqual([true, false]);
+    if (!marked!.ok || !plain!.ok) throw new Error("both should be restorable");
+    expect(marked!.restore.drafted).toEqual(["rationale.general"]);
+    expect(plain!.restore.drafted).toEqual([]);
+  });
+
   it("opens a snapshot that no longer validates read-only, with its reason", () => {
     const broken = { ...(snapshot(1, "opt_a") as object), stem: { kind: "markdown", value: "" } };
     const [entry] = historyEntries(draftRow(), [
@@ -50,6 +66,7 @@ describe("historyEntries", () => {
       version: 1,
       published: "Published Sep 18, 2026",
       changes: ["The stem changed.", "The answer key changed."],
+      draftedWithAi: false,
       ok: false,
       reason:
         "This version no longer matches the current question format, so it can be read here but not restored.",

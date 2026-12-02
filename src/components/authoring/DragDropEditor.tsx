@@ -16,6 +16,7 @@ import {
   type ItemInputOf,
 } from "@/lib/ngn/schemas";
 import { EditorShell, issueMessageId, type SaveResult } from "./EditorShell";
+import { RationaleSuggestionSlot } from "./RationaleSuggestions";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 
 type DragDropType = "dragdrop_cloze" | "dragdrop_rationale";
@@ -23,8 +24,8 @@ type DragDropType = "dragdrop_cloze" | "dragdrop_rationale";
 export interface DragDropEditorProps<T extends DragDropType = DragDropType> {
   type: T;
   initialValues: DragDropFormValues;
-  onSaveDraft: (values: DragDropFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<T>) => Promise<SaveResult>;
+  onSaveDraft: (values: DragDropFormValues, drafted?: readonly string[]) => Promise<SaveResult>;
+  onPublish: (item: ItemInputOf<T>, drafted?: readonly string[]) => Promise<SaveResult>;
 }
 
 // Limits from the schemas: 1 to 3 blanks (rationale 2 to 3), 4 to 8 words.
@@ -157,6 +158,7 @@ export function DragDropEditor<T extends DragDropType>({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">
@@ -282,11 +284,13 @@ export function DragDropEditor<T extends DragDropType>({
                 id={`${ids}-blank-${index}-why`}
                 rows={2}
                 className={fieldClass}
+                name={`blanks.${index}.rationale`}
                 value={entry.rationale}
                 onChange={(event) =>
                   setValue(`blanks.${index}.rationale`, event.target.value, DIRTY)
                 }
               />
+              <RationaleSuggestionSlot field={`blanks.${index}.rationale`} />
               {isRationale ? (
                 <label className="tap-target flex items-center gap-2 text-sm text-ink-1">
                   <input

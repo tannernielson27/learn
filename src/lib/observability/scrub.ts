@@ -72,6 +72,15 @@ const DROPPED_KEYS = new Set([
   "segments",
   "questions",
   "scoringrule",
+  // AI drafting (#622, ADR 0018 rule 10): the question a teacher drafts from, the suggestion and
+  // the note Claude wrote, under the names the drafting code and its answer use.
+  "draftrationale",
+  "draftvariant",
+  "suggestion",
+  "suggestions",
+  "general",
+  "perelement",
+  "note",
 ]);
 
 /** The request headers worth keeping. Everything else, cookies and forwarded IPs included, goes. */

@@ -3,7 +3,7 @@
 // tracking against the last saved snapshot, and a standalone item's patient record.
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { UseFormRegisterReturn } from "react-hook-form";
 import { ItemPlayer } from "@/components/question/ItemPlayer";
 import { Card } from "@/components/ui/Card";
@@ -21,6 +21,12 @@ import { EditorRecordSection } from "./EditorRecordSection";
 import { focusRecordField } from "./EhrRecordFields";
 import { issueMessageId } from "./issueIds";
 import { useItemEditorHost, useReportDirty } from "./ItemEditorHost";
+import {
+  RationaleSuggestionSlot,
+  RationaleSuggestionsProvider,
+  SuggestRationaleControls,
+  useRationaleSuggestions,
+} from "./RationaleSuggestions";
 import { TagFields } from "./TagFields";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 
@@ -75,8 +81,14 @@ export interface EditorShellProps<Values, Input extends ScoredInput> {
   /** Reads the latest values at the moment Save or Publish is pressed. */
   readValues: () => Values;
   toInput: (values: Values) => Input;
-  onSaveDraft: (values: Values) => Promise<SaveResult>;
-  onPublish: (input: Input) => Promise<SaveResult>;
+  /** `drafted` is the question's "Drafted with AI" marks, which the server keeps where text is. */
+  onSaveDraft: (values: Values, drafted: readonly string[]) => Promise<SaveResult>;
+  onPublish: (input: Input, drafted: readonly string[]) => Promise<SaveResult>;
+  /**
+   * Puts a suggested rationale in a form field (`rationaleGeneral`, `options.2.rationale`), as
+   * the teacher's Use or Edit (#622). Each editor passes its own `setValue`.
+   */
+  fillField: (field: string, text: string) => void;
   /** Sets or clears the item's patient record. Without it, the editor offers no record. */
   onRecordChange?: (record: EhrFormValues | undefined) => void;
   /** Sets the item's tags. Without it, the editor offers no tags. */
@@ -105,6 +117,7 @@ export function EditorShell<Values, Input extends ScoredInput>({
   onTagsChange,
   onStepChange,
   rationaleField,
+  fillField,
   children,
 }: EditorShellProps<Values, Input>) {
   const host = useItemEditorHost();
@@ -128,6 +141,27 @@ export function EditorShell<Values, Input extends ScoredInput>({
   const parsed = valid ? itemSchema.safeParse(input) : null;
   const warnings = parsed?.success ? editorWarnings(parsed.data) : [];
   const rationaleId = `${issueIdPrefix}-rationale`;
+  const formRef = useRef<HTMLFormElement>(null);
+  // Suggest a rationale (#622): offered where drafting is on, never in a Save-only editor (the
+  // AI import review screen), and only for a whole, valid question saved as it stands, so the
+  // suggestion explains the key the server reads.
+  const offersSuggest = Boolean(host.ai?.suggest) && !host.saveOnly;
+  const suggestions = useRationaleSuggestions({
+    type: (input as { type?: string }).type ?? "",
+    values,
+    readValues,
+    fillField,
+    initialDrafted: host.ai?.drafted ?? [],
+    suggest: offersSuggest ? host.ai?.suggest : undefined,
+    form: formRef,
+  });
+  const suggestBlocked = !valid
+    ? "Mark a complete answer key to ask for a suggested rationale."
+    : isDirty
+      ? "Save your changes first. A suggestion explains the saved answer key."
+      : !suggestions.hasEmptyField
+        ? "Every rationale box has text. A suggestion only fills an empty box."
+        : null;
   const unpublishId = `${issueIdPrefix}-unpublish`;
 
   // The player keeps what its last submit revealed and draws its marks from that, not from the
@@ -193,7 +227,7 @@ export function EditorShell<Values, Input extends ScoredInput>({
   }
 
   async function run(
-    action: (current: Values) => Promise<SaveResult>,
+    action: (current: Values, drafted: readonly string[]) => Promise<SaveResult>,
     doneMessage: string,
     failMessage: string,
     nowPublished: boolean,
@@ -202,7 +236,7 @@ export function EditorShell<Values, Input extends ScoredInput>({
     const current = readValues();
     let result: SaveResult;
     try {
-      result = await action(current);
+      result = await action(current, suggestions.drafted);
     } catch {
       // A request that fails outright (a dropped connection) rejects instead of returning a
       // result; without this the editor would stay busy with both buttons disabled.
@@ -268,7 +302,7 @@ export function EditorShell<Values, Input extends ScoredInput>({
         onPublish={() => {
           if (!canPublish || busy) return;
           void run(
-            (current) => onPublish(toInput(current)),
+            (current, drafted) => onPublish(toInput(current), drafted),
             "Published.",
             "The question could not be published. Try again.",
             true,
@@ -276,6 +310,7 @@ export function EditorShell<Values, Input extends ScoredInput>({
         }}
       />
       <form
+        ref={formRef}
         className="flex min-w-0 flex-col gap-6"
         onSubmit={(event) => event.preventDefault()}
         noValidate
@@ -286,12 +321,24 @@ export function EditorShell<Values, Input extends ScoredInput>({
           {scoring.rule ? <p className="mt-1 text-sm text-ink-2">{scoring.rule}</p> : null}
         </Card>
 
-        {children}
+        <RationaleSuggestionsProvider value={suggestions.api}>
+          {children}
+        </RationaleSuggestionsProvider>
 
         <div className="flex flex-col gap-2">
           <label htmlFor={rationaleId} className="text-sm font-medium text-ink-1">
             Rationale
           </label>
+          {offersSuggest ? (
+            <SuggestRationaleControls
+              idPrefix={issueIdPrefix}
+              disabledReason={suggestBlocked}
+              asking={suggestions.asking}
+              count={suggestions.count}
+              onAsk={() => void suggestions.ask()}
+              onUseAll={suggestions.useAll}
+            />
+          ) : null}
           <textarea
             id={rationaleId}
             rows={3}
@@ -302,6 +349,9 @@ export function EditorShell<Values, Input extends ScoredInput>({
             }
             {...rationaleField}
           />
+          <RationaleSuggestionsProvider value={suggestions.api}>
+            <RationaleSuggestionSlot field="rationaleGeneral" />
+          </RationaleSuggestionsProvider>
         </div>
 
         {onTagsChange ? (

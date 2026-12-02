@@ -34,7 +34,8 @@ const SECTIONS: readonly LegalSection[] = [
         </li>
         <li>
           <strong className="font-semibold">Quizzes:</strong> the quizzes, questions and case
-          studies teachers write, and documents uploaded for AI import.
+          studies teachers write, including text they keep from AI drafting, and documents uploaded
+          for AI import.
         </li>
         <li>
           <strong className="font-semibold">Answers and scores:</strong> what students answer in
@@ -158,8 +159,10 @@ const SECTIONS: readonly LegalSection[] = [
         </p>
         <p>
           Documents uploaded for AI import are removed once the import is finished or discarded, or
-          after 7 days unused. Encrypted backups are kept for 14 days. IP addresses recorded for
-          limits are used for nothing else and are cleared out automatically over time.
+          after 7 days unused. LeaRN keeps no copy of what is sent for AI drafting. Only a
+          suggestion a teacher keeps is saved, as part of the question. Encrypted backups are kept
+          for 14 days. IP addresses recorded for limits are used for nothing else and are cleared
+          out automatically over time.
         </p>
       </>
     ),
@@ -193,9 +196,9 @@ const SECTIONS: readonly LegalSection[] = [
     body: (
       <p>
         Every patient in LeaRN is fictional. Do not enter real patient information or protected
-        health information (PHI) anywhere in LeaRN, including in documents for AI import. LeaRN is
-        not built or offered as a system for health information, and does not claim HIPAA
-        compliance.
+        health information (PHI) anywhere in LeaRN, including in documents for AI import and in
+        questions you draft from. LeaRN is not built or offered as a system for health information,
+        and does not claim HIPAA compliance.
       </p>
     ),
   },

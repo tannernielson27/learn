@@ -964,6 +964,7 @@ export type Database = {
       };
       item_versions: {
         Row: {
+          ai_drafted: string[];
           created_at: string;
           item_id: string;
           org_id: string;
@@ -971,6 +972,7 @@ export type Database = {
           version: number;
         };
         Insert: {
+          ai_drafted?: string[];
           created_at?: string;
           item_id: string;
           org_id: string;
@@ -978,6 +980,7 @@ export type Database = {
           version: number;
         };
         Update: {
+          ai_drafted?: string[];
           created_at?: string;
           item_id?: string;
           org_id?: string;
@@ -1003,6 +1006,7 @@ export type Database = {
       };
       items: {
         Row: {
+          ai_drafted: string[];
           answer_key: Json;
           archived_from: Database["public"]["Enums"]["content_status"] | null;
           bank_id: string;
@@ -1024,6 +1028,7 @@ export type Database = {
           version: number;
         };
         Insert: {
+          ai_drafted?: string[];
           answer_key: Json;
           archived_from?: Database["public"]["Enums"]["content_status"] | null;
           bank_id: string;
@@ -1045,6 +1050,7 @@ export type Database = {
           version?: number;
         };
         Update: {
+          ai_drafted?: string[];
           answer_key?: Json;
           archived_from?: Database["public"]["Enums"]["content_status"] | null;
           bank_id?: string;

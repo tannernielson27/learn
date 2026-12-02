@@ -21,8 +21,14 @@ import { fieldClasses } from "@/components/ui/fieldClasses";
 
 export interface HighlightTableEditorProps {
   initialValues: HighlightTableFormValues;
-  onSaveDraft: (values: HighlightTableFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"highlight_table">) => Promise<SaveResult>;
+  onSaveDraft: (
+    values: HighlightTableFormValues,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"highlight_table">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 // Limits from the schema: 2 to 4 columns, 1 to 8 rows.
@@ -180,6 +186,7 @@ export function HighlightTableEditor({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">

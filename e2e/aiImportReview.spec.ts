@@ -133,9 +133,7 @@ test("a teacher reviews an import: four statuses, a drop and a change of type", 
 
   // Changing a type reads the question again (through the fake client) and says what it costs.
   const thirdCard = entryCard(page, "Question 3");
-  await expect(
-    thirdCard.getByText(/counts towards this month's AI import allowance/),
-  ).toBeVisible();
+  await expect(thirdCard.getByText(/counts towards this month's AI allowance/)).toBeVisible();
   await thirdCard.getByRole("combobox", { name: "Change type" }).selectOption("bowtie");
   await thirdCard.getByRole("button", { name: "Read again as this type" }).click();
   await expect(thirdCard.getByText("Read again as Bowtie.")).toBeVisible({ timeout: 60_000 });

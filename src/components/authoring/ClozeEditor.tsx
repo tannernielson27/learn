@@ -21,6 +21,7 @@ import {
   type ItemInputOf,
 } from "@/lib/ngn/schemas";
 import { EditorShell, issueMessageId, type SaveResult } from "./EditorShell";
+import { RationaleSuggestionSlot } from "./RationaleSuggestions";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 import { CorrectToggle } from "./CorrectToggle";
 
@@ -29,8 +30,8 @@ type ClozeType = "dropdown_cloze" | "dropdown_rationale";
 export interface ClozeEditorProps<T extends ClozeType = ClozeType> {
   type: T;
   initialValues: ClozeFormValues;
-  onSaveDraft: (values: ClozeFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<T>) => Promise<SaveResult>;
+  onSaveDraft: (values: ClozeFormValues, drafted?: readonly string[]) => Promise<SaveResult>;
+  onPublish: (item: ItemInputOf<T>, drafted?: readonly string[]) => Promise<SaveResult>;
 }
 
 // Limits from the schemas: drop-down cloze 1 to 3 blanks, rationale 2 to 3; 3 to 5 choices each.
@@ -147,6 +148,7 @@ function BlankFields({
         className={fieldClass}
         {...register(`blanks.${blankIndex}.rationale`)}
       />
+      <RationaleSuggestionSlot field={`blanks.${blankIndex}.rationale`} />
 
       {isRationale ? (
         <label className="tap-target flex items-center gap-2 text-sm text-ink-1">
@@ -287,6 +289,7 @@ export function ClozeEditor<T extends ClozeType>({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">

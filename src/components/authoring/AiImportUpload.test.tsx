@@ -146,11 +146,11 @@ describe("AiImportUpload", () => {
     requests.postJson.mockResolvedValue({
       ok: false,
       code: "cap_reached",
-      message: "Your workspace has reached this month's AI import allowance.",
+      message: "Your workspace has reached this month's AI allowance.",
     });
     render(<AiImportUpload bankId={BANK} allowance={null} initial={ready} actions={actions()} />);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("reached this month's AI import allowance");
+    expect(alert.textContent).toContain("reached this month's AI allowance");
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     const rows = screen.getByRole("list", { name: "Files" });
     expect(within(rows).getByText("Cardiac.md")).toBeTruthy();

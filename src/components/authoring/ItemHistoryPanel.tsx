@@ -1,10 +1,10 @@
 "use client";
-
 // The History panel once opened (#5 in docs/perf-audit.md). It is its own chunk, loaded by
 // ItemHistory with next/dynamic when the author first opens History, so the question player,
 // scoring and the version checks stay out of the editor page's first load.
 
 import { ItemPlayer } from "@/components/question/ItemPlayer";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { HISTORY_LIMIT, NO_CHANGES } from "@/lib/authoring/versionHistory";
 import { scoreInProcess } from "@/lib/ngn/submit";
@@ -70,6 +70,9 @@ export function ItemHistoryPanel({
                     Version {candidate.version}
                   </span>{" "}
                   <span className="text-xs text-ink-2">{candidate.published}</span>
+                  {candidate.draftedWithAi ? (
+                    <span className="text-xs text-ink-2">Drafted with AI</span>
+                  ) : null}
                 </button>
               </li>
             ))}
@@ -88,6 +91,12 @@ export function ItemHistoryPanel({
           <h2 id={`${ids}-version`} className="text-sm font-medium text-ink-1">
             Version {entry.version}
           </h2>
+          {entry.draftedWithAi ? (
+            <p className="text-sm text-ink-1">
+              <Badge>Drafted with AI</Badge>{" "}
+              <span className="text-ink-2">Some of its rationale was drafted with AI.</span>
+            </p>
+          ) : null}
 
           <div>
             <p id={`${ids}-changes`} className="text-sm text-ink-2">

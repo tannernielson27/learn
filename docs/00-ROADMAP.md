@@ -43,7 +43,7 @@ will see on test day, on any phone or laptop browser.
 
 ### Out of scope (v1) — explicitly deferred
 
-- AI-assisted item generation from documents (v2; the JSON item contract is designed so it can plug in).
+- AI-assisted item generation from documents (v2; the JSON item contract is designed so it can plug in). Taken up in v2 as AI import, which copies (ADR 0008), and AI drafting behind teacher review, which suggests rationales (ADR 0018).
 - Native mobile apps.
 - Computerized adaptive testing / ability estimation. (Percent-correct and per-step analytics only.)
 - Billing and multi-tenant org hierarchy beyond a simple `org -> class` model. (Billing came later: from S15 a workspace pays a flat monthly subscription after a free trial; see ADR 0016 and docs/open-issues.md S15. The org hierarchy stays out of scope.)
@@ -179,6 +179,8 @@ The accounts, roles, roster and invite link shipped early, in Sprint 9.
 ### v2
 
 **Sprint 12, "AI question import"** (decided 2026-10-01, ADR 0008): upload PDF, Word, Markdown or text; Claude copies each question into a reviewable `learn.v1` draft; the batch imports all or nothing. Its reveal-by-step for case study charts shipped first, in Sprint 14 (#334–#336). Sprints 13 and 14 ran before it. Plan and owner decisions: docs/open-issues.md S12.
+
+**AI drafting behind teacher review** (decided 2026-11-25, ADR 0018): Claude suggests a rationale for a keyed question, as a draft a teacher reviews; nothing is published without the teacher. Drafting a whole case study is parked. Plan and owner decision: docs/open-issues.md, the milestone's section.
 
 Parked:
 

@@ -11,13 +11,20 @@ import { nextOptionId } from "@/lib/authoring/freeIds";
 import { describeIssues } from "@/lib/authoring/issueMessages";
 import { multipleResponseItemSchema, type ItemInputOf } from "@/lib/ngn/schemas";
 import { EditorShell, issueMessageId, type SaveResult } from "./EditorShell";
+import { RationaleSuggestionSlot } from "./RationaleSuggestions";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 import { CorrectToggle } from "./CorrectToggle";
 
 export interface MultipleResponseEditorProps {
   initialValues: MultipleResponseFormValues;
-  onSaveDraft: (values: MultipleResponseFormValues) => Promise<SaveResult>;
-  onPublish: (item: ItemInputOf<"multiple_response">) => Promise<SaveResult>;
+  onSaveDraft: (
+    values: MultipleResponseFormValues,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
+  onPublish: (
+    item: ItemInputOf<"multiple_response">,
+    drafted?: readonly string[],
+  ) => Promise<SaveResult>;
 }
 
 const MIN_OPTIONS = 5;
@@ -75,6 +82,7 @@ export function MultipleResponseEditor({
       onTagsChange={(tags) => setValue("tags", tags, { shouldDirty: true })}
       onStepChange={(step) => setValue("cjmmStep", step, { shouldDirty: true })}
       rationaleField={register("rationaleGeneral")}
+      fillField={(field, text) => setValue(field as never, text as never, { shouldDirty: true })}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor={`${ids}-stem`} className="text-sm font-medium text-ink-1">
@@ -192,6 +200,7 @@ export function MultipleResponseEditor({
                 className={fieldClass}
                 {...register(`options.${index}.rationale`)}
               />
+              <RationaleSuggestionSlot field={`options.${index}.rationale`} />
               {fields.length > MIN_OPTIONS ? (
                 <div>
                   <Button type="button" variant="ghost" size="sm" onClick={() => remove(index)}>

@@ -289,7 +289,7 @@ describe("AiImportReview (#346)", () => {
     requests.postJson.mockResolvedValue({ ok: true, version: 2, status: "needs_answer" });
     const { user } = setup();
     const fix = screen.getAllByRole("article")[2]!;
-    expect(within(fix).getByText(/counts towards this month's AI import allowance/)).toBeTruthy();
+    expect(within(fix).getByText(/counts towards this month's AI allowance/)).toBeTruthy();
     const select = within(fix).getByRole("combobox", { name: "Change type" });
     expect(within(select).queryByRole("option", { name: "Multiple choice" })).toBeNull();
     await user.selectOptions(select, "bowtie");
@@ -308,7 +308,7 @@ describe("AiImportReview (#346)", () => {
     requests.postJson.mockResolvedValue({
       ok: false,
       code: "cap_reached",
-      message: "Your workspace has reached this month's AI import allowance.",
+      message: "Your workspace has reached this month's AI allowance.",
     });
     const { user } = setup();
     const fix = screen.getAllByRole("article")[2]!;

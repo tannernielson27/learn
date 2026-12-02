@@ -2,7 +2,7 @@
 
 A running log of every open issue, grouped by milestone. Update it when an issue is filed, started, merged or closed.
 
-Last updated: 2026-11-25 (S16 filed: #615 to #629; ADR 0018 and 0019 proposed).
+Last updated: 2026-12-01 (#622 in review; S16 filed 2026-11-25: #615 to #629).
 
 Status values: **To do**, **In progress** (branch open), **In review** (PR open), **Blocked** (waiting on something named).
 

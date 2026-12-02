@@ -20,6 +20,8 @@ export interface VersionRow {
   version: number;
   created_at: string;
   snapshot: unknown;
+  /** The "Drafted with AI" marks the version was published with (#622); author-only. */
+  ai_drafted?: string[];
 }
 
 export type HistoryVersion =

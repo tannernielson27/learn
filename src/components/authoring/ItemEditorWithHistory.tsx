@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
+import type { SuggestRationaleResult } from "@/lib/authoring/rationaleSuggestion";
 import type { HistoryEntry } from "./historyEntries";
 import { ItemEditorHostContext, type ItemEditorHost } from "./ItemEditorHost";
 import { ItemEditorLoader, type ItemEditorLoaderProps } from "./ItemEditorLoader";
@@ -21,6 +22,8 @@ export interface ItemEditorWithHistoryProps {
   published?: boolean;
   /** Duplicate and Archive, for the editor's More menu (#563). */
   more?: ReactNode;
+  /** Suggest a rationale, bound to this question; only when AI drafting is on (#622). */
+  suggestRationale?: () => Promise<SuggestRationaleResult>;
 }
 
 /** Where to go once the author has agreed to discard unsaved changes. */
@@ -43,6 +46,7 @@ export function ItemEditorWithHistory({
   loadFailed = false,
   published: openedPublished = false,
   more,
+  suggestRationale,
 }: ItemEditorWithHistoryProps) {
   const router = useRouter();
   const askId = useId();
@@ -148,7 +152,11 @@ export function ItemEditorWithHistory({
         </p>
       ) : null}
       <ItemEditorHostContext.Provider value={host}>
-        <ItemEditorLoader key={restoreCount} {...(restored?.editor ?? editor)} />
+        <ItemEditorLoader
+          key={restoreCount}
+          {...(restored?.editor ?? editor)}
+          suggestRationale={suggestRationale}
+        />
       </ItemEditorHostContext.Provider>
     </>
   );

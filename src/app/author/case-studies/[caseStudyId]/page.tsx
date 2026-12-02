@@ -33,6 +33,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { textLinkClasses } from "@/components/ui/TextLink";
 import { caseStudyBlockers, stepsReadyLabel } from "@/lib/authoring/caseStudyReadiness";
 import { ehrFormFromStored, previewRecord } from "@/lib/authoring/forms/ehr";
+import { suggestRationale } from "@/app/author/items/[itemId]/suggestRationale";
+import { aiDraftEnabled } from "@/lib/ai/config";
 import { isUuid } from "@/lib/authoring/ids";
 import { requireAuthor } from "@/lib/authoring/session";
 import { caseStudyLiveStartMessage } from "@/lib/live/liveStart";
@@ -43,6 +45,9 @@ import type { CjmmStep } from "@/lib/ngn/types";
 import { BackLink } from "@/components/ui/BackLink";
 
 export const metadata: Metadata = { title: "Case study" };
+
+/** Suggest a rationale (#622) is a Server Action on this page too, and waits on Claude. */
+export const maxDuration = 180;
 
 const STATUS_LABELS = { draft: "Draft", published: "Published", archived: "Archived" } as const;
 const POSITIONS: readonly CjmmStep[] = [1, 2, 3, 4, 5, 6];
@@ -57,6 +62,7 @@ export default async function CaseStudyPage({
   if (!isUuid(caseStudyId)) notFound();
 
   const { supabase } = await requireAuthor(`/author/case-studies/${caseStudyId}`);
+  const drafting = aiDraftEnabled();
   // Both start together; the case study is awaited first, so one this author cannot see is still
   // a 404 whatever the classes read does.
   const classesRead = listClasses(supabase);
@@ -99,7 +105,7 @@ export default async function CaseStudyPage({
       : state?.wrongStep || item.status === "published"
         ? "attention"
         : "draft";
-    const editor = editorFor(item.id, item.type, storedItemOf(item));
+    const opened = editorFor(item.id, item.type, storedItemOf(item));
     const typeLabel = (ITEM_TYPES as readonly string[]).includes(item.type)
       ? ITEM_TYPE_LABELS[item.type as ItemType]
       : item.type;
@@ -115,8 +121,12 @@ export default async function CaseStudyPage({
           typeLabel={typeLabel}
           published={item.status === "published"}
         >
-          {editor ? (
-            <ItemEditorLoader {...editor} />
+          {opened ? (
+            <ItemEditorLoader
+              {...opened}
+              drafted={item.ai_drafted}
+              suggestRationale={drafting ? suggestRationale.bind(null, item.id) : undefined}
+            />
           ) : (
             <p className="text-ink-2">This format cannot be edited here.</p>
           )}
