@@ -1560,7 +1560,12 @@ export type Database = {
           id: string;
           onboarded_at: string | null;
           org_id: string | null;
+          profile_prompted_at: string | null;
+          program_type: string | null;
           role: Database["public"]["Enums"]["org_role"] | null;
+          school_name: string | null;
+          student_count: string | null;
+          time_zone: string | null;
           updated_at: string;
         };
         Insert: {
@@ -1569,7 +1574,12 @@ export type Database = {
           id: string;
           onboarded_at?: string | null;
           org_id?: string | null;
+          profile_prompted_at?: string | null;
+          program_type?: string | null;
           role?: Database["public"]["Enums"]["org_role"] | null;
+          school_name?: string | null;
+          student_count?: string | null;
+          time_zone?: string | null;
           updated_at?: string;
         };
         Update: {
@@ -1578,7 +1588,12 @@ export type Database = {
           id?: string;
           onboarded_at?: string | null;
           org_id?: string | null;
+          profile_prompted_at?: string | null;
+          program_type?: string | null;
           role?: Database["public"]["Enums"]["org_role"] | null;
+          school_name?: string | null;
+          student_count?: string | null;
+          time_zone?: string | null;
           updated_at?: string;
         };
         Relationships: [

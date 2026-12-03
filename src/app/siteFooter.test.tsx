@@ -24,7 +24,14 @@ vi.mock("./sign-in/actions", () => ({
   verifySignInCode: vi.fn(async () => ({ status: "idle" })),
 }));
 vi.mock("./sign-up/actions", () => ({ createAccount: vi.fn(async () => ({ status: "idle" })) }));
-vi.mock("./account/actions", () => ({ saveDisplayName: vi.fn(async () => ({ status: "idle" })) }));
+vi.mock("./account/actions", () => ({
+  saveDisplayName: vi.fn(async () => ({ status: "idle" })),
+  saveProfile: vi.fn(async () => ({ status: "idle" })),
+}));
+// #703: the Profile section reads the profile's fields; none are saved here.
+vi.mock("@/lib/account/profileData", async () => ({
+  readAccountProfile: async () => (await import("@/lib/account/profileOptions")).EMPTY_PROFILE,
+}));
 vi.mock("@/lib/auth/demoAccount", () => ({ readDemoAccount: () => null }));
 
 import { AuthFrame } from "@/components/auth/AuthFrame";

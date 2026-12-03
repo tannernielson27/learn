@@ -8,7 +8,15 @@ const redirect = vi.hoisted(() =>
 );
 vi.mock("next/navigation", () => ({ redirect }));
 
-vi.mock("./actions", () => ({ saveDisplayName: vi.fn(async () => ({ status: "idle" })) }));
+vi.mock("./actions", () => ({
+  saveDisplayName: vi.fn(async () => ({ status: "idle" })),
+  saveProfile: vi.fn(async () => ({ status: "idle" })),
+}));
+
+// #703: the Profile section's fields, read from the viewer's own row.
+const profile = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+const readProfile = vi.hoisted(() => vi.fn(async () => profile.current));
+vi.mock("@/lib/account/profileData", () => ({ readAccountProfile: readProfile }));
 
 const viewer = vi.hoisted(() => ({ current: { status: "signed_out" } as Record<string, unknown> }));
 vi.mock("@/lib/classes/viewer", () => ({ readViewer: async () => viewer.current }));
@@ -50,6 +58,13 @@ beforeEach(() => {
   viewer.current = { status: "signed_out" };
   demo.current = null;
   access.current = null;
+  profile.current = {
+    schoolName: "Westfield College of Nursing",
+    programType: "bsn",
+    studentCount: "25_to_100",
+    timeZone: "America/Denver",
+    promptedAt: null,
+  };
 });
 
 describe("account page", () => {
@@ -151,7 +166,7 @@ describe("account page", () => {
     expect(screen.queryByRole("textbox", { name: "Your name" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Change your password" })).toBeNull();
     expect(screen.getByRole("region", { name: "Profile" })).toHaveTextContent(
-      "its name cannot be changed",
+      "its name and profile cannot be changed",
     );
     expect(screen.getByRole("region", { name: "Sign-in and security" })).toHaveTextContent(
       "its password cannot be changed",
@@ -172,6 +187,38 @@ describe("account page", () => {
       expect(within(data).getByRole("button", { name: "Download your data" })).toBeInTheDocument();
       unmount();
     }
+  });
+
+  it("puts a teacher's school, students, how many and time zone in Profile (#703)", async () => {
+    signedIn("instructor");
+    await renderPage();
+
+    const section = screen.getByRole("region", { name: "Profile" });
+    expect(
+      within(section).getByRole("heading", { level: 3, name: "School and time zone" }),
+    ).toBeInTheDocument();
+    expect(within(section).getByRole("textbox", { name: "School" })).toHaveValue(
+      "Westfield College of Nursing",
+    );
+    expect(within(section).getByRole("combobox", { name: "Students you teach" })).toHaveValue(
+      "bsn",
+    );
+    expect(within(section).getByRole("combobox", { name: "How many students" })).toHaveValue(
+      "25_to_100",
+    );
+    expect(within(section).getByRole("combobox", { name: "Time zone" })).toHaveValue(
+      "America/Denver",
+    );
+  });
+
+  it("gives a student the time zone in Profile, and no school fields (#703)", async () => {
+    signedIn("student");
+    await renderPage();
+
+    const section = screen.getByRole("region", { name: "Profile" });
+    expect(within(section).getByRole("combobox", { name: "Time zone" })).toBeInTheDocument();
+    expect(within(section).queryByRole("textbox", { name: "School" })).toBeNull();
+    expect(within(section).getByRole("button", { name: "Save time zone" })).toBeInTheDocument();
   });
 
   it("builds the side navigation from the same list as the sections, in order", async () => {

@@ -11,6 +11,10 @@ const NAME_FORMS = [
   path.join(SRC, "components", "auth", "AccountNameForm.tsx"),
   path.join(SRC, "components", "classes", "InviteSignUpForm.tsx"),
   path.join(SRC, "components", "classes", "InvitePanel.tsx"),
+  // #703: the profile's choices come from `profileOptions.ts`, never the zod parser.
+  path.join(SRC, "components", "profile", "ProfileFields.tsx"),
+  path.join(SRC, "components", "profile", "ProfileForm.tsx"),
+  path.join(SRC, "components", "onboarding", "ProfilePrompt.tsx"),
 ];
 
 const zodChains = (entry: string) =>
