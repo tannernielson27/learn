@@ -396,7 +396,7 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
 4. The app makes the account (confirmed for Auth, no password, marked unconfirmed for the app) or finds the one the address already has, and `owner_add_person` puts it there: the shared workspace exactly as `make_instructor` does, or a new self-registered workspace named after them, founded by them, with an `exempt` access grant (`granted_by` `owner:<owner's profile id>`). It refuses a student's address and an account that already teaches anywhere else, and says so; nothing changes. An account the app made for a refused add is deleted again.
 5. They get an email (kind `owner_invite` in the email log) with a link on the canonical origin: it signs them in, asks them to choose a password, then opens the library. If the email does not send, the page says **Added, but the email did not send** and offers **Send again**; the account is already where it should be.
 
-**Per-person actions and History (#688, ADR 0021 §1 and §4).** They need row 82 pushed (§7.2). Under each person on People, **Actions** opens what the owner can do to them; each button opens a confirm step that says what it does, and only that step's own button acts. Like Add a person, each needs a sign-in within the last 15 minutes and counts against the same 30 an hour, and each is written to the audit log (`private.audit_events`), which nothing can change or delete afterwards. The answer is a sentence under the row.
+**Per-person actions and History (#688, ADR 0021 §1 and §4).** They need row 83 pushed (§7.2). Under each person on People, **Actions** opens what the owner can do to them; each button opens a confirm step that says what it does, and only that step's own button acts. Like Add a person, each needs a sign-in within the last 15 minutes and counts against the same 30 an hour, and each is written to the audit log (`private.audit_events`), which nothing can change or delete afterwards. The answer is a sentence under the row.
 
 - **Resend invite** (teachers): the Add a person email again, with a new link (#687's Send again).
 - **Send sign-in link** and **Send password reset** (everyone): an email from the app (kind `sign_in` or `reset` in the email log) with a link on the canonical origin that signs them in once, within the hour; the reset then asks for a new password. An address on the do-not-send list gets nothing, and the answer says so. The audit row is written first: if it cannot be, nothing is sent.
@@ -524,7 +524,7 @@ Until the §7.3 split there is one project and one job, pointed at the productio
    ```
 
    `select private.schedule_email_log_retention();` schedules `learn-email-log-retention` (#684): daily at 04:41 UTC it blanks the recipient address on email log rows older than 180 days (owner decision 2026-12-02), keeping the row. Pure SQL, no URL and no secret; like the two sweeps it is scheduled by its own migration (`20261207000100_email_log`) where pg_cron is already on, answers `no_pg_cron` otherwise, and is idempotent.
-   **The owner digest (#688, ADR 0021 §6).** After row 82 is pushed, in the same SQL editor, store the digest route's URL beside the secret above and make sure the job exists:
+   **The owner digest (#688, ADR 0021 §6).** After row 83 is pushed, in the same SQL editor, store the digest route's URL beside the secret above and make sure the job exists:
 
    ```sql
    select vault.create_secret('https://www.learnursing.app/api/cron/owner-digest', 'learn_owner_digest_url');
