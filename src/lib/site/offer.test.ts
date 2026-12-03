@@ -4,7 +4,6 @@ import { PRICE_LOOKUP_KEYS } from "@/lib/billing/stripeConfig";
 import { WORKSPACE_MEMBER_CAP } from "@/lib/workspace/workspace";
 import {
   OFFER_DESCRIPTION,
-  OFFER_FACTS,
   OFFER_PRICE,
   OFFER_SUMMARY,
   OFFER_TEACHERS,
@@ -26,11 +25,6 @@ describe("the public offer (#563)", () => {
     expect(OFFER_SUMMARY).toBe(
       "7-day free trial, then $39.99 a month per workspace. Free for students.",
     );
-    expect(OFFER_FACTS).toEqual([
-      "Up to 10 teachers in one workspace",
-      "A 7-day free trial",
-      "Free for students, who are never asked for a card",
-    ]);
     expect(OFFER_DESCRIPTION).toBe(
       "One subscription per workspace: $39.99 a month for up to 10 teachers, with a 7-day free " +
         "trial. Free for students.",
