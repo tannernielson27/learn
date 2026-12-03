@@ -15,6 +15,9 @@ export interface BillingFixture {
 
 const TRIAL_END = "2026-11-03T15:00:00Z";
 const PERIOD_END = "2026-12-03T15:00:00Z";
+// A contract through 31 August 2027 ends at midnight MDT; a Program trial ends 30 days on.
+const PROGRAM_END = "2027-09-01T06:00:00Z";
+const PROGRAM_TRIAL_END = "2027-01-02T15:00:00Z";
 
 export const BILLING_FIXTURES = {
   free: {
@@ -124,6 +127,30 @@ export const BILLING_FIXTURES = {
     },
     configured: true,
     trialAvailable: false,
+  },
+  program: {
+    label: "A Program contract",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "program",
+      teacherCap: 40,
+      state: { kind: "program", endsAt: PROGRAM_END, teacherCap: 40 },
+    },
+    configured: true,
+    trialAvailable: false,
+  },
+  "program-trial": {
+    label: "A Program trial",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "program",
+      teacherCap: 15,
+      state: { kind: "program_trial", endsAt: PROGRAM_TRIAL_END, teacherCap: 15 },
+    },
+    configured: true,
+    trialAvailable: true,
   },
   colleague: {
     label: "A colleague's view",
