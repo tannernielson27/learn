@@ -25,25 +25,27 @@ select plan(70);
 -- Cast, as the superuser
 -- ---------------------------------------------------------------------------
 
-insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data) values
+-- Confirmed addresses: a Program grant finds only a confirmed founder (#692).
+insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_data,
+                        email_confirmed_at) values
   -- Olga is the platform owner.
   ('00000000-0000-0000-0000-0000006890a0', 'olga@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}'),
+   '{"provider": "email"}', '{}', now()),
   -- Bea started workspace B; Ted teaches in B too.
   ('00000000-0000-0000-0000-0000006890b1', 'bea@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}'),
+   '{"provider": "email"}', '{}', now()),
   ('00000000-0000-0000-0000-0000006890b2', 'ted@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}'),
+   '{"provider": "email"}', '{}', now()),
   -- Gus started workspace G (grandfathered later), Sam workspace S (a Stripe subscription), Pia
   -- workspace P (a Program school), Rex workspace R (an expired beta grant nobody revoked).
   ('00000000-0000-0000-0000-0000006890c1', 'gus@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}'),
+   '{"provider": "email"}', '{}', now()),
   ('00000000-0000-0000-0000-0000006890d1', 'sam@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}'),
+   '{"provider": "email"}', '{}', now()),
   ('00000000-0000-0000-0000-0000006890e1', 'pia@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}'),
+   '{"provider": "email"}', '{}', now()),
   ('00000000-0000-0000-0000-0000006890f1', 'rex@grants.test', 'authenticated', 'authenticated',
-   '{"provider": "email"}', '{}');
+   '{"provider": "email"}', '{}', now());
 
 insert into public.orgs (id, name, self_registered) values
   ('00000000-0000-0000-0000-000000689f0b', 'Grants B 689', true),
