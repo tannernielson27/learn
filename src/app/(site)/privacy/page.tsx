@@ -148,15 +148,18 @@ const SECTIONS: readonly LegalSection[] = [
           read-only, and nothing in it is deleted for that reason.
         </p>
         <p>
-          To delete your account or your data, email {MAIL} from the address on the account. There
-          is no delete button yet. We will confirm and do it within 30 days. Some records stay after
-          that: payment records we must keep for tax and accounting, and the email address used for
-          a free trial, kept so the trial is not taken twice.
+          To delete your account, choose Delete your account on your account page. The account is
+          locked at once and deleted 14 days later; until then you can sign in and cancel. You can
+          also email {MAIL} from the address on the account, and we will do it within 30 days. A
+          student&apos;s answers in live sessions stay with the class, with no name. Some records
+          stay after that: payment records we must keep for tax and accounting, the email address
+          used for a free trial, kept so the trial is not taken twice, a record of changes that
+          names no one, and our email log, which keeps a scrambled form of the address.
         </p>
         <p>
           When a workspace is deleted, its quizzes, classes, live sessions, assignments and practice
           go with it, including the answers and scores students gave in them. Students&apos;
-          accounts themselves are kept, and a student can ask us to delete theirs.
+          accounts themselves are kept, and a student can delete theirs.
         </p>
         <p>
           Documents uploaded for AI import are removed once the import is finished or discarded, or

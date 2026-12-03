@@ -47,9 +47,24 @@ export const EMAIL_KINDS = [
   "access_revoked",
   "owner_invite",
   "digest",
+  // #708: Delete your account. Asked, 2 days before, and done.
+  "account_deletion_requested",
+  "account_deletion_reminder",
+  "account_deleted",
 ] as const;
 
 export type EmailKind = (typeof EMAIL_KINDS)[number];
+
+/**
+ * Kinds no email setting may ever turn off (#708): the notices about an account's own deletion.
+ * A future "emails you get" preference must leave these out of anything a person can switch off.
+ * The do-not-send list still applies: an address that bounced or complained is not mailed again.
+ */
+export const REQUIRED_EMAIL_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>([
+  "account_deletion_requested",
+  "account_deletion_reminder",
+  "account_deleted",
+]);
 
 /** One email to one person, as a caller hands it over. */
 export interface LoggedEmail {

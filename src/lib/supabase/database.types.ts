@@ -56,6 +56,51 @@ export type Database = {
           },
         ];
       };
+      account_deletions: {
+        Row: {
+          cancelled_at: string | null;
+          close_workspace: boolean;
+          delete_after: string;
+          profile_id: string;
+          reminder_queued_at: string | null;
+          requested_at: string;
+          successor_id: string | null;
+        };
+        Insert: {
+          cancelled_at?: string | null;
+          close_workspace?: boolean;
+          delete_after: string;
+          profile_id: string;
+          reminder_queued_at?: string | null;
+          requested_at?: string;
+          successor_id?: string | null;
+        };
+        Update: {
+          cancelled_at?: string | null;
+          close_workspace?: boolean;
+          delete_after?: string;
+          profile_id?: string;
+          reminder_queued_at?: string | null;
+          requested_at?: string;
+          successor_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "account_deletions_profile_id_fkey";
+            columns: ["profile_id"];
+            isOneToOne: true;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "account_deletions_successor_id_fkey";
+            columns: ["successor_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       ai_import_batches: {
         Row: {
           bank_id: string | null;
@@ -1946,6 +1991,22 @@ export type Database = {
         };
         Returns: string;
       };
+      account_deletion_preview: {
+        Args: never;
+        Returns: {
+          class_count: number;
+          colleagues: Json;
+          has_subscription: boolean;
+          is_founder: boolean;
+          pending_delete_after: string;
+          platform_owner: boolean;
+          role: string;
+          shared_workspace: boolean;
+          student_count: number;
+          students_depend: boolean;
+          workspace_name: string;
+        }[];
+      };
       add_email_suppression: {
         Args: { p_email: string; p_reason: string };
         Returns: boolean;
@@ -2006,6 +2067,7 @@ export type Database = {
           session_timer_seconds: number;
         }[];
       };
+      cancel_account_deletion: { Args: never; Returns: string };
       check_offer_code: {
         Args: { p_code: string; p_user: string };
         Returns: {
@@ -2159,6 +2221,16 @@ export type Database = {
       device_gate_revoke_device: {
         Args: { p_device_id: string };
         Returns: boolean;
+      };
+      due_account_deletion_mail: {
+        Args: never;
+        Returns: {
+          delete_after: string;
+          email: string;
+          id: string;
+          kind: string;
+          profile_id: string;
+        }[];
       };
       due_access_reminders: {
         Args: never;
@@ -2817,6 +2889,10 @@ export type Database = {
           used_at: string;
         }[];
       };
+      record_account_deletion_mail: {
+        Args: { p_id: string; p_log_id?: string };
+        Returns: boolean;
+      };
       record_access_reminder: {
         Args: {
           p_ends_at: string;
@@ -2915,6 +2991,13 @@ export type Database = {
       reorder_quiz: {
         Args: { entry_ids: string[]; target_bank: string };
         Returns: undefined;
+      };
+      request_account_deletion: {
+        Args: { p_close_workspace?: boolean; p_successor?: string };
+        Returns: {
+          delete_after: string;
+          outcome: string;
+        }[];
       };
       reserve_ai_usage: {
         Args: {

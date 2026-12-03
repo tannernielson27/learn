@@ -74,6 +74,8 @@ Verbs:
 
 "Delete assignment" stays as it is. The button is offered only before an assignment opens, when no student has seen it and it holds no answers. That is the same rule as an empty folder, so it is not an exception to archive-only.
 
+"Delete your account" (#708, owner decision 2026-12-03) is the one Delete for an account: only its own person asks, on `/account`, and it happens after 14 days in which they can cancel. What a teacher made stays with the workspace, unless they are its last teacher and it closes.
+
 Added on 2026-10-24, with the end-of-session podium (owner request):
 
 - **Top 5**: the heading over the podium on the projector when a live session ends, the five best places by the report's totals. A place reads "1st", or "1st, tied" when it is shared, with "points" beside it. Not "winner", "leaderboard" or "ranking".

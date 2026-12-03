@@ -233,6 +233,7 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 82  | `20261207000200_platform_owners`                | platform owners, the owner's People list and Add a person, service role only (#687)      | **not applied**            |
 | 83  | `20261207000300_audit_events`                   | append-only audit log, the owner's per-person actions and History, owner digest (#688)   | **not applied**            |
 | 84  | `20261207000400_owner_grants`                   | free access given and revoked from the People page (#689, ADR 0021)                      | **not applied**            |
+| 88  | `20261208000400_account_deletion`               | delete your account after 14 days; the lock and a daily job (#708, §7.8)                 | **not applied**            |
 
 Rows 81–84 are reserved for S18 (ADR 0021): main took 20261206000100 and row 80 for #692, so the S18 migrations moved to 20261207.
 
@@ -540,6 +541,15 @@ Until the §7.3 split there is one project and one job, pointed at the productio
    ```
 
    The migration schedules `learn-owner-digest` itself where pg_cron is already on, so `select private.schedule_owner_digest();` answers `updated` there and `scheduled` on a project where it was not; it is idempotent either way (`no_pg_cron` means step 3 is not done). Daily at 14:00 UTC it calls `private.call_owner_digest_route()`, which POSTs to that URL with `learn_cron_secret` (https only). The route emails every platform owner one digest (kind `digest` in the email log): new sign-ups, bounces and complaints, free access ending within 14 days, and the day's sends against Resend's 100 a day, with a link to People. On a day with none of the first three it sends nothing. Check: `select private.call_owner_digest_route();` answers `queued` (`not_configured` means the URL or the secret is missing), and a few seconds later `net._http_response` shows `200` with `{"skipped":"nothing_to_report","sent":0}` or `{"owners":1,"sent":1,...}`. Turning it off: `select cron.unschedule('learn-owner-digest');`.
+
+   **Delete your account (#708).** After row 88 is pushed, in the same SQL editor, store the mail route's URL beside the secret above and make sure the job exists:
+
+   ```sql
+   select vault.create_secret('https://www.learnursing.app/api/cron/account-deletion', 'learn_account_deletion_url');
+   select private.schedule_account_deletion();
+   ```
+
+   `learn-account-deletion` runs daily at 05:17 UTC as `select private.run_account_deletions()`, in SQL: it deletes every account past its 14 days (`private.delete_account`, each in its own block; a refusal or an error leaves the account waiting and is met again the next day), queues the reminder for accounts 2 days or less from their day, drops queued mail older than 7 days, and then, only when something is queued, calls `private.call_account_deletion_route()`, which POSTs to that URL with `learn_cron_secret` (https only). The route sends the reminders and the "your account has been deleted" notices (kinds `account_deletion_reminder` and `account_deleted`). Without the URL the deletions still happen and the mail waits up to 7 days for it. The migration schedules the job itself where pg_cron is on, so the call answers `updated` there, `scheduled` elsewhere, `no_pg_cron` before step 3; it is idempotent. Check: `select private.run_account_deletions();` answers `{"outcomes": {}, "reminders": 0, "mail": "none_queued"}` on a quiet day; `outcomes` counts `deleted`, `not_due`, `has_subscription`, `platform_owner`, `needs_close` or `error_<SQLSTATE>`. An `error_42501` means the function's owner may not delete from `auth.users` here (not verified on hosted, as for the sweep in §7.13). Turning it off: `select cron.unschedule('learn-account-deletion');` — accounts then stay locked past their day until it is back.
 
    `select private.schedule_ai_import_sweep();` schedules `learn-ai-import-sweep` (#348): daily at 03:23 UTC it deletes AI import batches still open and untouched for 7 days. Like the rate-limit sweep it needs only pg_cron, is scheduled by its own migration where pg_cron is already on, and is idempotent.
 
