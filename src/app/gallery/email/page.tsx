@@ -16,9 +16,9 @@ export default function EmailPreviewPage() {
       <p className="eyebrow">Operations</p>
       <h1 className="mt-2 text-2xl font-semibold">Email preview</h1>
       <p className="mt-2 max-w-prose text-ink-2">
-        The messages LeaRN sends, in the one layout they share. Supabase sends the sign-in link from
-        supabase/templates/magic_link.html, which is generated from the same code; the app sends the
-        rest, the welcome email included. Sample data is fictional, and no link here works.
+        The messages LeaRN sends, in the one layout they share. The app sends every one of them, the
+        sign-in link, password reset and class invite included. Sample data is fictional, and no
+        link here works.
       </p>
       <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-2">
         {EMAIL_PREVIEWS.map((preview) => (
@@ -48,19 +48,12 @@ export default function EmailPreviewPage() {
             dangerouslySetInnerHTML={{ __html: preview.bodyHtml }}
           />
           <h3 className="mt-6 text-base font-semibold">Plain-text part</h3>
-          {preview.text === null ? (
-            <p className="mt-1 max-w-prose text-ink-2">
-              Supabase Auth sends this message as HTML only; the app does not control its plain-text
-              part.
-            </p>
-          ) : (
-            <pre
-              data-email-text={preview.id}
-              className="mt-2 rounded-md border border-line bg-surface-1 p-4 font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
-            >
-              {preview.text}
-            </pre>
-          )}
+          <pre
+            data-email-text={preview.id}
+            className="mt-2 rounded-md border border-line bg-surface-1 p-4 font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
+          >
+            {preview.text}
+          </pre>
         </section>
       ))}
     </article>
