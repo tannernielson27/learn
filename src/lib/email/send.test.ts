@@ -215,6 +215,95 @@ describe("sendLoggedEmail", () => {
   });
 });
 
+describe("sendLoggedEmail with requireLog: false (#686, auth emails)", () => {
+  const SIGN_IN: LoggedEmail = { ...EMAIL, kind: "sign_in" };
+  const brokenLog = (): EmailLogStore => ({
+    start: async () => {
+      throw new Error(`log_email_send failed for ${ADDRESS}`);
+    },
+    finish: vi.fn(async () => {}),
+  });
+
+  it("sends anyway when the log cannot be written, with no row, and says so without the address", async () => {
+    const mailer = createMemoryMailer();
+    const log = brokenLog();
+    const result = await sendLoggedEmail(SIGN_IN, { mailer, log }, { requireLog: false });
+
+    expect(result).toEqual({ status: "sent", logId: null, resendId: "memory-1" });
+    expect(mailer.sent()).toHaveLength(1);
+    expect(mailer.sent()[0]).toMatchObject({ to: ADDRESS.toLowerCase(), subject: EMAIL.subject });
+    expect(mailer.sent()[0]!.idempotencyKey).toMatch(/^sign_in:unlogged:[0-9a-f-]{36}$/);
+    expect(log.finish).not.toHaveBeenCalled();
+    expect(everythingLogged()).toContain("[email] sending without the email log");
+    expect(everythingLogged()).toContain("sign_in");
+    expect(everythingLogged().toLowerCase()).not.toContain("school.edu");
+  });
+
+  it("keeps the caller's idempotency key on an unlogged send", async () => {
+    const mailer = createMemoryMailer();
+    await sendLoggedEmail(
+      { ...SIGN_IN, idempotencyKey: "sign_in:abc" },
+      { mailer, log: brokenLog() },
+      { requireLog: false },
+    );
+    expect(mailer.sent()[0]!.idempotencyKey).toBe("sign_in:abc");
+  });
+
+  it("answers failed with the mailer's kind when the unlogged send fails too", async () => {
+    const mailer: Mailer = {
+      send: async () => {
+        throw new EmailError("unavailable", "Resend is down.", { status: 503 });
+      },
+    };
+    const result = await sendLoggedEmail(
+      SIGN_IN,
+      { mailer, log: brokenLog() },
+      { requireLog: false },
+    );
+    expect(result).toMatchObject({ status: "failed", logId: null, errorKind: "unavailable" });
+    expect(everythingLogged()).toContain("[email] sending without the email log failed");
+  });
+
+  it("still refuses a suppressed address", async () => {
+    const mailer = createMemoryMailer();
+    const log = createMemoryEmailLog({ suppressed: [ADDRESS] });
+    const result = await sendLoggedEmail(SIGN_IN, { mailer, log }, { requireLog: false });
+    expect(result).toEqual({ status: "suppressed", logId: "log-1" });
+    expect(mailer.sent()).toHaveLength(0);
+  });
+
+  it("logs the send as usual when the log works", async () => {
+    const mailer = createMemoryMailer();
+    const log = createMemoryEmailLog();
+    const result = await sendLoggedEmail(SIGN_IN, { mailer, log }, { requireLog: false });
+    expect(result).toEqual({ status: "sent", logId: "log-1", resendId: "memory-1" });
+    expect(log.rows()[0]).toMatchObject({ kind: "sign_in", status: "sent" });
+  });
+
+  it("goes to the mailer alone when the real log cannot be built", async () => {
+    // No secret key: no service client. A Resend mailer with no key off-local: a config failure,
+    // which shows the send was tried rather than refused for want of a log.
+    vi.stubEnv("SUPABASE_SECRET_KEY", "");
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("VERCEL", "1");
+    try {
+      await expect(
+        sendLoggedEmail(SIGN_IN, undefined, { requireLog: false }),
+      ).resolves.toMatchObject({ status: "failed", logId: null, errorKind: "config" });
+      expect(everythingLogged()).toContain("[email] sending without the email log");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("is the default-off: without the option a broken log still sends nothing", async () => {
+    const mailer = createMemoryMailer();
+    const result = await sendLoggedEmail(SIGN_IN, { mailer, log: brokenLog() });
+    expect(result).toMatchObject({ status: "failed", errorKind: "log_unavailable" });
+    expect(mailer.sent()).toHaveLength(0);
+  });
+});
+
 describe("createMemoryEmailLog", () => {
   it("only finishes a queued row, as the SQL does", async () => {
     const log = createMemoryEmailLog();

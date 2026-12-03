@@ -8,6 +8,8 @@ import { expect, test } from "@playwright/test";
 
 const MESSAGES = [
   { id: "magic-link", name: "Sign-in link", button: "Sign in" },
+  { id: "password-reset", name: "Password reset", button: "Choose a new password" },
+  { id: "class-invite", name: "Class invite", button: "Join the class" },
   { id: "welcome-student", name: "Welcome, student", button: "Confirm my email address" },
   { id: "welcome-teacher", name: "Welcome, teacher", button: "Confirm my email address" },
   { id: "workspace-invite", name: "Workspace invitation", button: "Accept the invitation" },

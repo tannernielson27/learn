@@ -28,6 +28,12 @@
  *
  * The idempotency key is the caller's when there is a retry to deduplicate (a reminder, an
  * invitation); otherwise it is `<kind>:<log row id>`, fresh for every send.
+ *
+ * One exception to "no log, no send" (#686): an auth email (a sign-in link, a password reset, a
+ * class invite) is the way into the app, and deliverability beats bookkeeping for it. Such a
+ * caller passes `{ requireLog: false }`: when the log cannot be written the email is sent anyway
+ * through the plain mailer, with no row, and an address-free line says so. An address the log
+ * does answer for as suppressed is still refused.
  */
 import { createEmailLogStore } from "@/lib/supabase/emailLog";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
@@ -90,14 +96,15 @@ export interface LoggedEmail {
 export type LoggedEmailErrorKind = EmailErrorKind | "log_unavailable";
 
 /**
- * - `sent`: Resend (or the local Mailpit) took it. `resendId` is the provider's id.
+ * - `sent`: Resend (or the local Mailpit) took it. `resendId` is the provider's id. `logId` is
+ *   null only for a `requireLog: false` send that went without a log row.
  * - `suppressed`: the address is on the do-not-send list; nothing was sent.
  * - `failed`: nothing was sent. `retryable` says whether trying again later can help;
  *   `retryAfterSeconds` is Resend's Retry-After when it gave one. `logId` is null only when the
  *   log row could not be written.
  */
 export type SendLoggedEmailResult =
-  | { status: "sent"; logId: string; resendId: string }
+  | { status: "sent"; logId: string | null; resendId: string }
   | { status: "suppressed"; logId: string }
   | {
       status: "failed";
@@ -125,8 +132,19 @@ export interface SendLoggedEmailDeps {
   log: EmailLogStore;
 }
 
+export interface SendLoggedEmailOptions {
+  /**
+   * True (the default): no log row, no send. False, for auth emails only (#686): when the log
+   * cannot be written, send anyway without a row, and say so in an address-free log line.
+   */
+  requireLog?: boolean;
+}
+
 /** A `sendLoggedEmail` with its dependencies fixed; what the senders take, for their tests. */
-export type LoggedEmailSender = (email: LoggedEmail) => Promise<SendLoggedEmailResult>;
+export type LoggedEmailSender = (
+  email: LoggedEmail,
+  options?: SendLoggedEmailOptions,
+) => Promise<SendLoggedEmailResult>;
 
 function logFailure(step: string, error: unknown): void {
   // Never an error's message, which could carry an address.
@@ -153,9 +171,38 @@ function failure(error: unknown) {
   return { errorKind: "unavailable" as const, retryable: true };
 }
 
+const LOG_UNAVAILABLE: SendLoggedEmailResult = {
+  status: "failed",
+  logId: null,
+  errorKind: "log_unavailable",
+  retryable: true,
+};
+
+/**
+ * The `requireLog: false` path: the log could not be written, so the email goes without a row.
+ * Nothing can say whether the address is suppressed; an auth email goes anyway, because without it
+ * the person cannot get in. The line names the kind and nothing else.
+ */
+async function sendUnlogged(mailer: Mailer, email: LoggedEmail): Promise<SendLoggedEmailResult> {
+  console.error("[email] sending without the email log", { kind: email.kind });
+  try {
+    const sent = await mailer.send({
+      to: email.to,
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+      idempotencyKey: email.idempotencyKey ?? `${email.kind}:unlogged:${crypto.randomUUID()}`,
+    });
+    return { status: "sent", logId: null, resendId: sent.id };
+  } catch (error) {
+    logFailure("sending without the email log", error);
+    return { status: "failed", logId: null, ...failure(error) };
+  }
+}
+
 /** `sendLoggedEmail` bound to its dependencies. */
 export function createLoggedEmailSender(deps: SendLoggedEmailDeps): LoggedEmailSender {
-  return async (email) => {
+  return async (email, options) => {
     let entry: { id: string; status: "queued" | "suppressed" };
     try {
       entry = await deps.log.start({
@@ -166,7 +213,8 @@ export function createLoggedEmailSender(deps: SendLoggedEmailDeps): LoggedEmailS
       });
     } catch (error) {
       logFailure("logging a send", error);
-      return { status: "failed", logId: null, errorKind: "log_unavailable", retryable: true };
+      if (options?.requireLog === false) return sendUnlogged(deps.mailer, email);
+      return LOG_UNAVAILABLE;
     }
     if (entry.status === "suppressed") return { status: "suppressed", logId: entry.id };
 
@@ -197,23 +245,29 @@ export function createLoggedEmailSender(deps: SendLoggedEmailDeps): LoggedEmailS
 
 /**
  * Sends one email and logs it. Without `deps` it uses this deployment's mailer (`getMailer`) and
- * the email log through the service role; if those cannot be built (no secret key), it answers
- * `failed` / `log_unavailable` and sends nothing. Never throws.
+ * the email log through the service role; if the log cannot be reached (no secret key), it answers
+ * `failed` / `log_unavailable` and sends nothing, unless `options.requireLog` is false, when it
+ * sends through the mailer alone. Never throws.
  */
 export async function sendLoggedEmail(
   email: LoggedEmail,
   deps?: SendLoggedEmailDeps,
+  options?: SendLoggedEmailOptions,
 ): Promise<SendLoggedEmailResult> {
-  let resolved: SendLoggedEmailDeps;
+  if (deps) return createLoggedEmailSender(deps)(email, options);
+  let mailer: Mailer;
   try {
-    resolved = deps ?? defaultDeps();
+    mailer = getMailer();
+  } catch (error) {
+    logFailure("reaching the mailer", error);
+    return { status: "failed", logId: null, ...failure(error) };
+  }
+  let log: EmailLogStore;
+  try {
+    log = createEmailLogStore(createSupabaseServiceClient());
   } catch (error) {
     logFailure("reaching the email log", error);
-    return { status: "failed", logId: null, errorKind: "log_unavailable", retryable: true };
+    return options?.requireLog === false ? sendUnlogged(mailer, email) : LOG_UNAVAILABLE;
   }
-  return createLoggedEmailSender(resolved)(email);
-}
-
-function defaultDeps(): SendLoggedEmailDeps {
-  return { mailer: getMailer(), log: createEmailLogStore(createSupabaseServiceClient()) };
+  return createLoggedEmailSender({ mailer, log })(email, options);
 }
