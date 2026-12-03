@@ -893,6 +893,59 @@ every change.
   local Postgres 16 with stub roles, a stub `auth` schema and a minimal pgTAP stand-in; its first
   real run is CI's `db` job.
 
+## Per-person actions, the audit log and the owner digest (#688)
+
+`20261207000300_audit_events.sql`, the row actions and History on `/owner/people`, and
+`POST /api/cron/owner-digest`. Every change an owner makes to a person is gated as Add a person is
+(owner, recent sign-in, rate limit) and leaves an audit row the database will not let anyone
+change.
+
+| Table                  | anon | Student | Author | Enforced by                                                                                                                                                           | Verdict |
+| ---------------------- | ---- | ------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `private.audit_events` | none | none    | none   | RLS on, no policy; `revoke all` from anon, authenticated **and service_role**; a trigger refuses update, delete and truncate for everyone, the table's owner included | OK      |
+
+| Function                                                                                                                                                         | Who           | Returns               | Enforcing line                                                                                                                                                                                                                           | Verdict |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `record_audit_event(actor, kind, action, subject, org, detail)`                                                                                                  | service_role  | row id                | an `owner` row is refused (42501) unless its actor is a platform owner; action lower-case snake, detail a small object (22023)                                                                                                           | OK      |
+| `owner_person_history(owner, profile)`                                                                                                                           | service_role  | email and audit rows  | raises 42501 unless `owner` is one; never reads the log's recipient address; at most 200 rows                                                                                                                                            | OK      |
+| `owner_set_role(owner, profile, role)`                                                                                                                           | service_role  | outcome word          | `not_owner` unless `owner` is one; `instructor` and `admin` only, never to or from a student; the workspace's last admin is refused under the org's row lock                                                                             | OK      |
+| `owner_remove_from_shared_workspace(owner, profile)`                                                                                                             | service_role  | outcome word, new org | `not_owner` unless `owner` is one; only a teacher of a non-self-registered workspace; an admin refused (`is_admin`); `found_workspace` + `close_departed_teacher`, pending invitations at their address revoked, `auth.sessions` deleted | OK      |
+| `owner_clear_suppression(owner, email)`                                                                                                                          | service_role  | outcome word          | `not_owner` unless `owner` is one; the audit row names the account and the old reason, never the address                                                                                                                                 | OK      |
+| `owner_digest_rows(since)`, `owner_digest_recipients()`                                                                                                          | service_role  | rows                  | read-only; recipients are `private.platform_owners` only                                                                                                                                                                                 | OK      |
+| `private.write_audit_event`, `private.audit_profile_change`, `private.audit_invite_accepted`, `private.call_owner_digest_route`, `private.schedule_owner_digest` | none directly |                       | revoked from every role, the service role included; the triggers run as their definer; pg_cron runs the digest job as postgres                                                                                                           | OK      |
+
+| Surface                                                                                                                                               | Check                                                                                                                                                                                                                                                 | Verdict |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `personAction` (Resend invite, Send sign-in link, Send password reset, Make admin, Make teacher, Remove from the shared workspace, Clear do-not-send) | `requireRecentOwner` first, then 30 an hour per owner (the `owner_add_person` bucket, shared with Add a person), fails closed; the person is read by id with the service role, never an address from the form; each behind a confirm step on the page | OK      |
+| `personHistoryAction`                                                                                                                                 | `requireOwner` (reading, no recent sign-in); the id must be a UUID                                                                                                                                                                                    | OK      |
+| `POST /api/cron/owner-digest`                                                                                                                         | `CRON_SECRET` compared in constant time (`bearerMatches`), 401 then 429 for a guesser, runs counted (6 an hour) and refused uncounted; no service client is built before the secret passes                                                            | OK      |
+
+- **Audit rows.** The database writes them in the same transaction as the change: the owner
+  functions their own row (and set `learn.audit_handled` so the profile trigger writes no second);
+  the `profiles_audit` trigger every later change of workspace or role (`role_changed`,
+  `workspace_moved`, `workspace_member_removed`); `org_invites_audit` each accepted invitation;
+  `owner_add_person` each add. The emails, which change nothing in the database, are recorded by
+  the app with `record_audit_event` **before** sending: no row, no email. No row holds an address,
+  a token or a message. `learn.audit_handled` is a transaction-local setting that no API role can
+  set (PostgREST exposes no `set_config`).
+- **Sign-out on removal.** `owner_remove_from_shared_workspace` deletes the person's
+  `auth.sessions`, which is Supabase Auth's global sign-out (as `remove_org_member` does): every
+  refresh token stops at once. The access token they hold lasts until it expires (at most an
+  hour), while the profile row already says where they are and every request reads it.
+  `auth.admin.signOut` takes the person's own token, which the server never has, so it is not used.
+- **Links.** Send sign-in link and Send password reset make a `magiclink` token with
+  `auth.admin.generateLink` (which sends nothing), build `/auth/confirm?token_hash=…&type=email` on
+  the canonical origin, and send through `sendLoggedEmail` as kind `sign_in` or `reset`, the owner
+  as `caused_by`; an address on the do-not-send list gets nothing. A link that names another
+  account is not sent.
+- **Digest.** Counts and names, and one link to the People page; never a sign-in link. One email
+  per owner per UTC day (idempotency key `digest:<owner>:<day>`), none when there is no sign-up,
+  bounce or free access ending.
+- **Tested:** pgTAP `audit_events.test.sql` (75 checks) against all 82 migrations, the newest
+  applied twice, on a local Postgres 16 with stub roles, a stub `auth` schema and a minimal pgTAP
+  stand-in; every other pgTAP file gives the same result with and without the migration there.
+  Its first real run is CI's `db` job.
+
 ## Changing the sign-in email (#704)
 
 The account page's Email section changes the sign-in address, confirmed from both addresses

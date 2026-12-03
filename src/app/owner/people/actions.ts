@@ -11,11 +11,26 @@ import {
   type AddPersonState,
   type ResendInviteState,
 } from "@/lib/owner/addPersonState";
+import { sendOwnerAccountLink } from "@/lib/owner/accountLinkEmail";
 import { OWNER_LIMIT_MESSAGES, takeOwnerAdd } from "@/lib/owner/addLimit";
-import { requireRecentOwner } from "@/lib/owner/gate";
+import { requireOwner, requireRecentOwner } from "@/lib/owner/gate";
+import { describeHistory } from "@/lib/owner/history";
 import { sendOwnerInviteEmail, type OwnerInvitee } from "@/lib/owner/inviteEmail";
 import { OWNER_PEOPLE_PATH } from "@/lib/owner/paths";
+import {
+  HISTORY_FAILED,
+  isPersonAction,
+  type PersonActionAnswer,
+  type PersonActionState,
+  type PersonHistoryState,
+} from "@/lib/owner/personActionState";
+import {
+  PERSON_ACTION_MESSAGES,
+  runPersonAction,
+  type ActionPerson,
+} from "@/lib/owner/personActions";
 import { createOwnerStore } from "@/lib/supabase/owner";
+import { createOwnerActionStore } from "@/lib/supabase/ownerActions";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 /**
@@ -27,6 +42,10 @@ import { createSupabaseServiceClient } from "@/lib/supabase/service";
  * verified token's id, never anything in the form. Then the owner's rate limit, 30 an hour,
  * failing closed. The service role is built inside the calls, so a deployment without a secret
  * key answers "could not be added", not a crashed page.
+ *
+ * #688's per-person actions (`personAction`) work the same way, each behind a confirm step on the
+ * page and each written to the audit log; a person's History (`personHistoryAction`) is reading,
+ * so it needs an owner but no recent sign-in.
  */
 
 function service() {
@@ -101,4 +120,115 @@ export async function sendInviteAgainAction(
   const sent = await sendInvite({ profileId, email, destination });
   revalidatePath(OWNER_PEOPLE_PATH);
   return sent ? { status: "sent" } : { status: "error", message: RESEND_MESSAGES.failed };
+}
+
+const ROLES = new Set(["instructor", "admin", "student"]);
+
+/** The person on a row, by id: their address from Auth, their name and role from the profile. */
+async function readPerson(profileId: string): Promise<ActionPerson | null> {
+  const client = service();
+  const [{ data: account, error: accountError }, { data: profile, error: profileError }] =
+    await Promise.all([
+      client.auth.admin.getUserById(profileId),
+      client.from("profiles").select("role, display_name").eq("id", profileId).maybeSingle(),
+    ]);
+  if (accountError || profileError) {
+    throw new Error(`reading the person: ${profileError?.code ?? accountError?.status ?? "auth"}`);
+  }
+  const email = account.user?.email;
+  if (!email) return null;
+  const role = profile?.role && ROLES.has(profile.role) ? profile.role : null;
+  return { profileId, email, displayName: profile?.display_name ?? null, role };
+}
+
+/**
+ * One per-person action on the People page (#688): Resend invite, Send sign-in link, Send
+ * password reset, Make admin, Make teacher, Remove from the shared workspace, Clear do-not-send.
+ * The form posts `action` and `profile_id`, and for Resend invite the `destination` its wording
+ * follows; whom it is for is read from the account by that id, never from the form.
+ */
+export async function personAction(
+  _previous: PersonActionState,
+  formData: FormData,
+): Promise<PersonActionAnswer> {
+  const owner = await requireRecentOwner();
+  const action = formData.get("action");
+  const profileId = formData.get("profile_id");
+  if (!isPersonAction(action)) {
+    return { status: "error", action: "sign_in_link", message: PERSON_ACTION_MESSAGES.failed };
+  }
+  if (typeof profileId !== "string" || !isUuid(profileId)) {
+    return { status: "error", action, message: PERSON_ACTION_MESSAGES.notFound };
+  }
+
+  let state: PersonActionAnswer;
+  if (action === "resend_invite") {
+    state = await resendInvite(owner.userId, profileId, formData);
+  } else {
+    const requestHeaders = await headers();
+    state = await runPersonAction(owner.userId, action, profileId, {
+      takeLimit: () => takeOwnerAdd(owner.userId),
+      readPerson,
+      store: () => createOwnerActionStore(service()),
+      sendLink: (kind, person) =>
+        sendOwnerAccountLink(kind, person, owner.userId, {
+          requestHeaders,
+          generateLink: (params) => service().auth.admin.generateLink(params),
+        }),
+    });
+  }
+  revalidatePath(OWNER_PEOPLE_PATH);
+  return state;
+}
+
+/**
+ * Resend invite: #687's Send again, recorded first. If the audit row cannot be written, nothing
+ * is sent.
+ */
+async function resendInvite(
+  ownerId: string,
+  profileId: string,
+  formData: FormData,
+): Promise<PersonActionAnswer> {
+  const destination =
+    DESTINATIONS.find((value) => value === formData.get("destination")) ??
+    "shared_workspace_teacher";
+  try {
+    await createOwnerActionStore(service()).recordAudit({
+      owner: ownerId,
+      action: "owner_resend_invite",
+      subject: profileId,
+      detail: { destination },
+    });
+  } catch (error) {
+    console.error("[owner] recording the resend failed", {
+      error: error instanceof Error ? error.message.slice(0, 120) : "unknown",
+    });
+    return { status: "error", action: "resend_invite", message: PERSON_ACTION_MESSAGES.failed };
+  }
+  const sent = await sendInviteAgainAction({ status: "idle" }, formData);
+  return sent.status === "sent"
+    ? { status: "done", action: "resend_invite", message: "The invitation is on its way again." }
+    : {
+        status: "error",
+        action: "resend_invite",
+        message: sent.status === "error" ? sent.message : PERSON_ACTION_MESSAGES.failed,
+      };
+}
+
+/** A person's History: their emails and audit events, newest first, as sentences. */
+export async function personHistoryAction(profileId: string): Promise<PersonHistoryState> {
+  const owner = await requireOwner();
+  if (typeof profileId !== "string" || !isUuid(profileId)) {
+    return { status: "error", message: HISTORY_FAILED };
+  }
+  try {
+    const rows = await createOwnerActionStore(service()).history(owner.userId, profileId);
+    return { status: "loaded", entries: describeHistory(rows) };
+  } catch (error) {
+    console.error("[owner] reading the history failed", {
+      error: error instanceof Error ? error.message.slice(0, 120) : "unknown",
+    });
+    return { status: "error", message: HISTORY_FAILED };
+  }
 }

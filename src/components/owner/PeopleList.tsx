@@ -1,3 +1,5 @@
+import { PersonActions } from "./PersonActions";
+import type { PersonActionState, PersonHistoryState } from "@/lib/owner/personActionState";
 import {
   accessLabel,
   dateOrNever,
@@ -8,14 +10,22 @@ import {
 
 export interface PeopleListProps {
   people: readonly Person[];
+  /** `personAction` (#688). Without it, the rows have no actions. */
+  action?: (state: PersonActionState, formData: FormData) => Promise<PersonActionState>;
+  /** `personHistoryAction` (#688). */
+  historyAction?: (profileId: string) => Promise<PersonHistoryState>;
 }
+
+/** Their latest email says the address may be on the do-not-send list. */
+const MAY_BE_SUPPRESSED = new Set(["bounced", "complained", "suppressed"]);
 
 /**
  * The People page's list (#687): one row per account, phone first. Each row leads with the name
  * (or the address when there is none), then the facts as short labelled pairs that wrap. Names,
- * addresses and workspace names are other people's words: drawn as text, never as markup.
+ * addresses and workspace names are other people's words: drawn as text, never as markup. With
+ * the two actions, each row ends with its Actions and History (#688).
  */
-export function PeopleList({ people }: PeopleListProps) {
+export function PeopleList({ people, action, historyAction }: PeopleListProps) {
   return (
     <ul aria-label="People" className="flex flex-col divide-y divide-line border-y border-line">
       {people.map((person) => (
@@ -50,6 +60,20 @@ export function PeopleList({ people }: PeopleListProps) {
               {lastEmailLabel(person.lastEmail)}
             </Fact>
           </dl>
+          {action && historyAction ? (
+            <PersonActions
+              person={{
+                profileId: person.profileId,
+                name: person.displayName ?? person.email,
+                email: person.email,
+                role: person.role,
+                inSharedWorkspace: person.workspace?.shared === true,
+                mayBeSuppressed: MAY_BE_SUPPRESSED.has(person.lastEmail?.status ?? ""),
+              }}
+              action={action}
+              historyAction={historyAction}
+            />
+          ) : null}
         </li>
       ))}
     </ul>
