@@ -13,6 +13,14 @@ vi.mock("@/lib/assignments/attemptStore", () => ({
 vi.mock("@/lib/assignments/submitAttempt", () => ({
   autoSubmitExpired: (...args: unknown[]) => autoSubmitExpired(...(args as [])),
 }));
+const createEmailLogStore = vi.fn((client: unknown) => ({
+  client,
+  start: vi.fn(),
+  finish: vi.fn(),
+}));
+vi.mock("@/lib/supabase/emailLog", () => ({
+  createEmailLogStore: (client: unknown) => createEmailLogStore(client),
+}));
 vi.mock("@/lib/supabase/reminders", () => ({
   createReminderStore: (...args: unknown[]) => createReminderStore(...(args as [])),
 }));
@@ -47,6 +55,14 @@ describe("reminderCronDeps", () => {
       { client: "service-client" },
       { limit: CRON_AUTO_SUBMIT_BATCH },
     );
+  });
+
+  it("sends through the email log on the same service client (#684)", async () => {
+    const deps = reminderCronDeps();
+    deps.store();
+    expect(typeof deps.send()).toBe("function");
+    expect(createSupabaseServiceClient).toHaveBeenCalledTimes(1);
+    expect(createEmailLogStore).toHaveBeenCalledWith("service-client");
   });
 
   it("links to the deployment's own origin on Vercel, not the caller's Host", () => {

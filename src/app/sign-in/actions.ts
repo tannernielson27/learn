@@ -26,7 +26,6 @@ import {
 } from "@/lib/auth/signInRateLimit";
 import { sendWelcomeEmail, welcomeRoleFor } from "@/lib/auth/welcomeEmail";
 import { takeWelcomeEmail } from "@/lib/auth/welcomeLimit";
-import { getMailer } from "@/lib/email";
 import { canonicalSiteOrigin } from "@/lib/http/siteOrigin";
 import { alertCeilingRefusal } from "@/lib/observability/ceilingAlert";
 import { confirmedDeps, earlierAccessDeps, signedInUserId } from "@/lib/supabase/emailConfirmed";
@@ -223,7 +222,6 @@ export async function resendConfirmation(): Promise<ConfirmEmailState> {
   await sendWelcomeEmail({ email }, welcomeRoleFor(profile?.role ?? null), {
     requestHeaders,
     generateLink: (params) => service.auth.admin.generateLink(params),
-    mailer: getMailer(),
     allow: () => takeWelcomeEmail(),
   });
   return { status: "sent" };

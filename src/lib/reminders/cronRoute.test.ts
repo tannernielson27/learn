@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryMailer } from "@/lib/email/memory";
+import { createMemoryEmailLog } from "@/lib/email/memoryLog";
+import { createLoggedEmailSender } from "@/lib/email/send";
 import { createCronLimiter, handleReminderCron, type ReminderCronDeps } from "./cronRoute";
 import type { ReminderRow, ReminderStore } from "./sendReminders";
 import { RateLimitUnavailableError } from "@/lib/rateLimit/store";
@@ -39,7 +41,8 @@ function deps(overrides: Partial<ReminderCronDeps> = {}): ReminderCronDeps {
   return {
     secret: SECRET,
     store: () => store,
-    mailer: () => createMemoryMailer(),
+    send: () =>
+      createLoggedEmailSender({ mailer: createMemoryMailer(), log: createMemoryEmailLog() }),
     autoSubmit: vi.fn(async () => 2),
     origin: () => "https://learn.example",
     limiter: createCronLimiter(createMemoryRateLimitStore()),
@@ -153,7 +156,10 @@ describe("handleReminderCron: the work", () => {
   it("sends a reminder once however many times the job runs", async () => {
     const mailer = createMemoryMailer();
     const store = fakeStore();
-    const d = deps({ mailer: () => mailer, store: () => store });
+    const d = deps({
+      send: () => createLoggedEmailSender({ mailer, log: createMemoryEmailLog() }),
+      store: () => store,
+    });
     await handleReminderCron(post(`Bearer ${SECRET}`), d);
     await handleReminderCron(post(`Bearer ${SECRET}`), d);
     expect(mailer.sent()).toHaveLength(1);
@@ -166,7 +172,8 @@ describe("handleReminderCron: the work", () => {
         throw new Error(`could not send to ${ROW.email}`);
       },
     };
-    await handleReminderCron(post(`Bearer ${SECRET}`), deps({ log, mailer: () => failing }));
+    const send = () => createLoggedEmailSender({ mailer: failing, log: createMemoryEmailLog() });
+    await handleReminderCron(post(`Bearer ${SECRET}`), deps({ log, send }));
     expect(JSON.stringify(log.mock.calls)).not.toContain("@");
   });
 });

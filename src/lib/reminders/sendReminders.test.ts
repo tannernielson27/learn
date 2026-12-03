@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { EmailError, type EmailMessage, type Mailer } from "@/lib/email";
 import { createMemoryMailer } from "@/lib/email/memory";
+import { createMemoryEmailLog, type MemoryEmailLog } from "@/lib/email/memoryLog";
+import { createLoggedEmailSender, type LoggedEmailSender } from "@/lib/email/send";
 import {
   MAX_BACKOFF_SECONDS,
   reminderIdempotencyKey,
@@ -71,6 +73,11 @@ function failingMailer(errors: (Error | null)[]): Mailer & { calls: EmailMessage
   };
 }
 
+/** The real `sendLoggedEmail` over a mailer and the in-memory email log (#684). */
+function withLog(mailer: Mailer, log: MemoryEmailLog = createMemoryEmailLog()): LoggedEmailSender {
+  return createLoggedEmailSender({ mailer, log });
+}
+
 describe("reminderIdempotencyKey", () => {
   it("is built from what the message is about, never the address, in Resend's character set", () => {
     const key = reminderIdempotencyKey(row(1, { kind: "closing_soon" }));
@@ -99,7 +106,7 @@ describe("sendDueReminders", () => {
     const { store, state } = fakeStore([row(1), row(2, { kind: "closing_soon" })]);
     const mailer = createMemoryMailer();
 
-    const result = await sendDueReminders(store, mailer, OPTIONS);
+    const result = await sendDueReminders(store, withLog(mailer), OPTIONS);
 
     expect(result).toEqual({
       enqueued: { opened: 2, closingSoon: 0 },
@@ -120,14 +127,14 @@ describe("sendDueReminders", () => {
     expect([...state.values()]).toEqual(["sent", "sent"]);
 
     // The job runs again: nothing is pending, so nothing is sent twice.
-    const again = await sendDueReminders(store, mailer, OPTIONS);
+    const again = await sendDueReminders(store, withLog(mailer), OPTIONS);
     expect(again.sent).toBe(0);
     expect(mailer.sent()).toHaveLength(2);
   });
 
   it("enqueues before it claims", async () => {
     const { store } = fakeStore([]);
-    await sendDueReminders(store, createMemoryMailer(), OPTIONS);
+    await sendDueReminders(store, withLog(createMemoryMailer()), OPTIONS);
     expect(store.enqueue.mock.invocationCallOrder[0]).toBeLessThan(
       store.claim.mock.invocationCallOrder[0]!,
     );
@@ -139,7 +146,7 @@ describe("sendDueReminders", () => {
       new EmailError("unavailable", "Resend is down", { status: 503 }),
     ]);
 
-    const result = await sendDueReminders(store, mailer, OPTIONS);
+    const result = await sendDueReminders(store, withLog(mailer), OPTIONS);
 
     expect(result).toMatchObject({ sent: 1, retrying: 1, failed: 0 });
     expect(store.fail).toHaveBeenCalledWith("outbox-1", "unavailable", retryDelaySeconds(2));
@@ -149,7 +156,11 @@ describe("sendDueReminders", () => {
 
   it("treats an unexpected throw as retryable", async () => {
     const { store } = fakeStore([row(1)]);
-    const result = await sendDueReminders(store, failingMailer([new TypeError("boom")]), OPTIONS);
+    const result = await sendDueReminders(
+      store,
+      withLog(failingMailer([new TypeError("boom")])),
+      OPTIONS,
+    );
     expect(result.retrying).toBe(1);
     expect(store.fail).toHaveBeenCalledWith("outbox-1", "unavailable", 300);
   });
@@ -159,7 +170,7 @@ describe("sendDueReminders", () => {
     store.fail.mockResolvedValueOnce("failed");
     const result = await sendDueReminders(
       store,
-      failingMailer([new EmailError("network", "no reply")]),
+      withLog(failingMailer([new EmailError("network", "no reply")])),
       OPTIONS,
     );
     expect(result).toMatchObject({ retrying: 0, failed: 1 });
@@ -169,7 +180,7 @@ describe("sendDueReminders", () => {
     const { store, state } = fakeStore([row(1)]);
     const result = await sendDueReminders(
       store,
-      failingMailer([new EmailError("rejected", "Resend refused it", { status: 422 })]),
+      withLog(failingMailer([new EmailError("rejected", "Resend refused it", { status: 422 })])),
       OPTIONS,
     );
     expect(result).toMatchObject({ failed: 1, retrying: 0 });
@@ -180,7 +191,7 @@ describe("sendDueReminders", () => {
   it("gives up on a row with no address without calling the mailer", async () => {
     const { store } = fakeStore([row(1, { email: null })]);
     const mailer = failingMailer([]);
-    const result = await sendDueReminders(store, mailer, OPTIONS);
+    const result = await sendDueReminders(store, withLog(mailer), OPTIONS);
     expect(mailer.calls).toHaveLength(0);
     expect(result.failed).toBe(1);
     expect(store.fail).toHaveBeenCalledWith("outbox-1", "invalid", null);
@@ -193,7 +204,7 @@ describe("sendDueReminders", () => {
       new EmailError("rate_limited", "slow down", { status: 429, retryAfterSeconds: 30 }),
     ]);
 
-    const result = await sendDueReminders(store, mailer, OPTIONS);
+    const result = await sendDueReminders(store, withLog(mailer), OPTIONS);
 
     expect(mailer.calls).toHaveLength(2);
     expect(result).toMatchObject({ sent: 1, retrying: 1, deferred: 1 });
@@ -207,7 +218,7 @@ describe("sendDueReminders", () => {
     const log = vi.fn();
     const mailer = failingMailer([new EmailError("config", "RESEND_API_KEY is not set.")]);
 
-    const result = await sendDueReminders(store, mailer, { ...OPTIONS, log });
+    const result = await sendDueReminders(store, withLog(mailer), { ...OPTIONS, log });
 
     expect(result).toMatchObject({ sent: 0, failed: 0, retrying: 0, deferred: 2 });
     expect(store.fail).not.toHaveBeenCalled();
@@ -227,7 +238,7 @@ describe("sendDueReminders", () => {
       new EmailError("rate_limited", "slow", { retryAfterSeconds: 5 }),
     ]);
 
-    await sendDueReminders(store, mailer, { ...OPTIONS, log });
+    await sendDueReminders(store, withLog(mailer), { ...OPTIONS, log });
 
     expect(log).toHaveBeenCalled();
     const logged = JSON.stringify(log.mock.calls);
@@ -235,9 +246,59 @@ describe("sendDueReminders", () => {
     expect(logged).not.toContain("@");
   });
 
+  it("logs each send as a reminder for the student, with Resend's id", async () => {
+    const { store } = fakeStore([row(1)]);
+    const log = createMemoryEmailLog();
+    await sendDueReminders(store, withLog(createMemoryMailer(), log), OPTIONS);
+    expect(log.rows()).toEqual([
+      expect.objectContaining({
+        kind: "reminder",
+        recipientEmail: ADDRESSES[0],
+        profileId: S1,
+        causedBy: null,
+        status: "sent",
+        resendId: "memory-1",
+      }),
+    ]);
+  });
+
+  it("gives up on a suppressed address without sending, and goes on with the rest", async () => {
+    const { store, state } = fakeStore([row(1), row(2)]);
+    const mailer = createMemoryMailer();
+    const log = createMemoryEmailLog({ suppressed: [ADDRESSES[0]!] });
+    const result = await sendDueReminders(store, withLog(mailer, log), OPTIONS);
+
+    expect(result).toMatchObject({ sent: 1, failed: 1, retrying: 0, deferred: 0 });
+    expect(store.fail).toHaveBeenCalledWith("outbox-1", "suppressed", null);
+    expect(state.get("outbox-1")).toBe("failed");
+    expect(mailer.sent().map((m) => m.to)).toEqual([ADDRESSES[1]]);
+    expect(log.rows().map((r) => r.status)).toEqual(["suppressed", "sent"]);
+  });
+
+  it("retries later, sending nothing, when the email log cannot be written", async () => {
+    const { store } = fakeStore([row(1)]);
+    const mailer = createMemoryMailer();
+    const send = createLoggedEmailSender({
+      mailer,
+      log: {
+        start: async () => {
+          throw new Error("log_email_send: 08006");
+        },
+        finish: async () => {},
+      },
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await sendDueReminders(store, send, OPTIONS);
+    quiet.mockRestore();
+
+    expect(mailer.sent()).toHaveLength(0);
+    expect(result).toMatchObject({ sent: 0, retrying: 1 });
+    expect(store.fail).toHaveBeenCalledWith("outbox-1", "log_unavailable", retryDelaySeconds(1));
+  });
+
   it("claims no more than the batch size", async () => {
     const { store } = fakeStore([row(1), row(2), row(3)]);
-    await sendDueReminders(store, createMemoryMailer(), { ...OPTIONS, batch: 2 });
+    await sendDueReminders(store, withLog(createMemoryMailer()), { ...OPTIONS, batch: 2 });
     expect(store.claim).toHaveBeenCalledWith(2);
   });
 });

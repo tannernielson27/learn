@@ -8,7 +8,6 @@ import type { InviteColleagueState } from "@/components/workspace/InviteColleagu
 import { isUuid } from "@/lib/authoring/ids";
 import { requireAuthor } from "@/lib/authoring/session";
 import { requireWriter } from "@/lib/authoring/writer";
-import { getMailer } from "@/lib/email";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { readWorkspaceAccess } from "@/lib/supabase/workspaceAccess";
 import {
@@ -92,7 +91,6 @@ async function inviteDeps(supabase: AuthorClient): Promise<ResendDeps> {
     send: async (invite) =>
       sendWorkspaceInviteEmail(invite, {
         requestHeaders,
-        mailer: getMailer(),
         allow: (inviterId) => takeWorkspaceInviteEmail(inviterId),
       }),
     find: (inviteId) => findInvite(supabase, inviteId),

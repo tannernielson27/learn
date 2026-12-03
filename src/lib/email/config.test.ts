@@ -66,6 +66,35 @@ describe("readEmailConfig", () => {
   });
 });
 
+describe("readEmailConfig on production (owner decision 2026-12-02)", () => {
+  it("accepts the learnursing.app sender", () => {
+    const config = readEmailConfig({
+      apiKey: KEY,
+      from: "LeaRN <noreply@learnursing.app>",
+      vercelEnv: "production",
+    });
+    expect(config.sender.email).toBe("noreply@learnursing.app");
+  });
+
+  it.each([
+    "LeaRN <learn@info.tannernielson.com>",
+    "noreply@learnursing.app.evil.test",
+    "LeaRN <noreply@mail.learnursing.app>",
+  ])("refuses %j as the production sender", (from) => {
+    const error = configError(() =>
+      readEmailConfig({ apiKey: KEY, from, vercelEnv: "production" }),
+    );
+    expect(error.message).toMatch(/EMAIL_FROM must be an @learnursing\.app address on production/);
+  });
+
+  it.each(["preview", "development", undefined])(
+    "leaves the sender alone off production (%j)",
+    (vercelEnv) => {
+      expect(readEmailConfig({ apiKey: KEY, from: FROM, vercelEnv }).from).toBe(FROM);
+    },
+  );
+});
+
 describe("parseSender", () => {
   it("splits a display name from the address", () => {
     expect(parseSender("LeaRN Reminders <r@info.tannernielson.com>")).toEqual({

@@ -1943,6 +1943,10 @@ export type Database = {
         };
         Returns: string;
       };
+      add_email_suppression: {
+        Args: { p_email: string; p_reason: string };
+        Returns: boolean;
+      };
       archive_case_study: { Args: { target: string }; Returns: undefined };
       archive_item: { Args: { target: string }; Returns: undefined };
       assignment_report_rows: {
@@ -2209,6 +2213,7 @@ export type Database = {
         Args: { new_case_study: Json; new_items: Json; target_bank: string };
         Returns: Json;
       };
+      is_email_suppressed: { Args: { p_email: string }; Returns: boolean };
       issue_beta_pass: {
         Args: {
           p_created_by: string;
@@ -2291,6 +2296,18 @@ export type Database = {
           stem: Json;
           title: string;
           type: string;
+        }[];
+      };
+      log_email_send: {
+        Args: {
+          p_caused_by?: string;
+          p_kind: string;
+          p_profile_id?: string;
+          p_recipient_email: string;
+        };
+        Returns: {
+          id: string;
+          status: string;
         }[];
       };
       mark_onboarded: { Args: never; Returns: string };
@@ -2593,6 +2610,10 @@ export type Database = {
           submitted_at: string;
         }[];
       };
+      record_email_send: {
+        Args: { p_error_kind?: string; p_id: string; p_resend_id?: string };
+        Returns: string;
+      };
       record_practice_response: {
         Args: {
           answer: Json;
@@ -2739,6 +2760,10 @@ export type Database = {
         }[];
       };
       server_clock: { Args: never; Returns: string };
+      set_email_status: {
+        Args: { p_error_kind?: string; p_resend_id: string; p_status: string };
+        Returns: string;
+      };
       settle_ai_usage: {
         Args: {
           p_cost_usd: number;
