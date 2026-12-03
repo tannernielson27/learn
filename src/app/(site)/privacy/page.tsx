@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalDocument, LegalList, type LegalSection } from "@/components/site/LegalDocument";
 import { TextLink, textLinkClasses } from "@/components/ui/TextLink";
+import { PRIVACY_LAST_UPDATED } from "@/lib/site/legal";
 import { SUPPORT_EMAIL, SUPPORT_MAILTO, TERMS_PATH } from "@/lib/site/links";
 import { PROVIDERS } from "@/lib/site/providers";
 
@@ -269,6 +270,7 @@ export default function PrivacyPage() {
     <LegalDocument
       eyebrow="Legal"
       title="Privacy Policy"
+      updated={PRIVACY_LAST_UPDATED}
       intro={
         <p>
           This policy says what LeaRN collects when you use it, why, and what you can do about it.

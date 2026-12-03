@@ -16,6 +16,8 @@ const STATES = [
   ["subscribe", "Choose a plan to subscribe.", "Subscribe"],
   ["semester", "Semester pass, ends 30 April.", null],
   ["semester-individual", "Your plan: Individual plan, for 1 teacher.", null],
+  ["program", "Program, through 31 August 2027, up to 40 teachers.", null],
+  ["program-trial", "Program trial, ends 2 January 2027, up to 15 teachers.", null],
   ["colleague", "The person who started this workspace manages billing.", null],
   ["not-configured", "This workspace does not have a subscription.", null],
 ] as const;
