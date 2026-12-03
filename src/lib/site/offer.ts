@@ -1,6 +1,7 @@
 /**
- * The subscription's facts as the public pages say them (#563, ADR 0016): the landing page,
- * /pricing and its metadata. One place, so a price or a cap is never written twice by hand.
+ * The subscription's facts as the public pages say them (#563, ADR 0016): /pricing, its metadata
+ * and sign-up. One place, so a price or a cap is never written twice by hand. The landing page
+ * names no price (#670).
  *
  * Each number is read from where the product keeps it: the price and the trial length from the
  * billing copy (`BILLING_PRICE`, `BILLING_TRIAL_DAYS`, which checkout also reads), the teacher cap
@@ -45,15 +46,8 @@ export const OFFER_TRIAL_TERMS =
   "You enter a card at checkout, and the subscription starts on its own when the trial ends " +
   "unless you cancel first.";
 
-/** The landing hero's small print: "7-day free trial, then $39.99 a month per workspace. ..." */
+/** Sign-up's line for a teacher: "7-day free trial, then $39.99 a month per workspace. ..." */
 export const OFFER_SUMMARY = `${OFFER_TRIAL}, then ${OFFER_PRICE} ${OFFER_PERIOD}. ${OFFER_STUDENTS_FREE}.`;
-
-/** The three facts the landing page's price section lists. */
-export const OFFER_FACTS = [
-  OFFER_TEACHER_CAP,
-  `A ${OFFER_TRIAL}`,
-  `${OFFER_STUDENTS_FREE}, who are never asked for a card`,
-] as const;
 
 /** /pricing's meta description. */
 export const OFFER_DESCRIPTION =
