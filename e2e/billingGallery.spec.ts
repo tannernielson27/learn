@@ -8,11 +8,12 @@ const STATES = [
   ["free", "This workspace has free access. There is nothing to pay.", null],
   ["trial", "Your free trial ends on 3 November 2026.", "Manage billing"],
   ["trial-cancelled", "Your subscription will not start when it ends.", "Manage billing"],
-  ["active", "Your subscription renews on 3 December 2026.", "Manage billing"],
+  ["active", "Your plan: Team plan, for up to 5 teachers.", "Manage billing"],
+  ["active-individual", "Your plan: Individual plan, for 1 teacher.", "Manage billing"],
   ["ending", "Your subscription ends on 3 December 2026.", "Manage billing"],
   ["payment-failed", "A payment did not go through.", "Manage billing"],
-  ["start-trial", "Start a 7-day free trial, then $39.99 a month", "Start your free trial"],
-  ["subscribe", "Subscribe for $39.99 a month, for up to 10 teachers.", "Subscribe"],
+  ["start-trial", "Both start with a 7-day free trial", "Start your free trial"],
+  ["subscribe", "Choose a plan to subscribe.", "Subscribe"],
   ["colleague", "The person who started this workspace manages billing.", null],
   ["not-configured", "This workspace does not have a subscription.", null],
 ] as const;
@@ -35,7 +36,9 @@ for (const [state, text, button] of STATES) {
     } else {
       await expect(section.getByRole("button")).toHaveCount(0);
     }
-    await expect(section).not.toContainText(/beta|grandfather|founder|member|seat|plan\b/i);
+    await expect(section).not.toContainText(
+      /beta|grandfather|founder|member|seat|semester|10 teachers|\$39\.99 a month for up to 10/i,
+    );
 
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations).toEqual([]);
@@ -46,6 +49,44 @@ for (const [state, text, button] of STATES) {
     await demo.screenshot({
       path: `test-results/screenshots/${testInfo.project.name}/billing-${state}.png`,
     });
+  });
+}
+
+// The plan picker (#661): two radio groups, yearly first, the saving said, keyboard operable.
+for (const state of ["start-trial", "subscribe"] as const) {
+  test(`the plan picker, ${state}: radio groups, yearly first, the saving, the keyboard`, async ({
+    page,
+  }) => {
+    await page.goto(`/gallery/billing?state=${state}`);
+    const demo = page.getByTestId("billing-demo");
+    await expect(demo).toHaveAttribute("data-hydrated", "true");
+    const plans = demo.getByRole("group", { name: "Plan" });
+    const cadences = demo.getByRole("group", { name: "How often to pay" });
+    await expect(plans.getByRole("radio")).toHaveCount(2);
+    await expect(cadences.getByRole("radio", { name: "Yearly" })).toBeChecked();
+    await expect(cadences.getByRole("radio", { name: "Yearly" })).toHaveAccessibleDescription(
+      "$129 a year. You save $50.88 a year.",
+    );
+    for (const radio of await demo.getByRole("radio").all()) {
+      expect(
+        (await radio.locator("xpath=ancestor::label").boundingBox())?.height ?? 0,
+      ).toBeGreaterThanOrEqual(44);
+    }
+
+    await plans.getByRole("radio", { name: "Individual plan" }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(plans.getByRole("radio", { name: "Team plan" })).toBeChecked();
+    await expect(cadences.getByRole("radio", { name: "Yearly" })).toHaveAccessibleDescription(
+      "$399 a year. You save $80.88 a year.",
+    );
+    await page.keyboard.press("Tab");
+    await expect(cadences.getByRole("radio", { name: "Yearly" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(cadences.getByRole("radio", { name: "Monthly" })).toBeChecked();
+    await expect(plans.getByRole("radio", { name: "Team plan" })).toHaveAccessibleDescription(
+      "Up to 5 teachers. $39.99 a month.",
+    );
+    await expect(demo).not.toContainText(/semester|program/i);
   });
 }
 

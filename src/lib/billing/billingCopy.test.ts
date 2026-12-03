@@ -2,9 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { WorkspaceAccess } from "./access";
 import {
   BILLING_ASK_FOUNDER,
+  BILLING_CONTACT_LABEL,
   BILLING_REFUSAL_MESSAGES,
+  CADENCE_LABELS,
+  PLAN_NAMES,
   billingConfirmation,
   billingView,
+  formatCents,
+  overCapMessage,
+  planOptionDetail,
+  planTeachersLabel,
+  cadenceOptionDetail,
   formatBillingDate,
 } from "./billingCopy";
 import { BILLING_FIXTURES, BILLING_FIXTURE_NAMES, parseBillingFixture } from "./billingFixtures";
@@ -74,11 +82,12 @@ describe("billingView", () => {
     }
   });
 
-  it("a trial says when it ends and what follows", () => {
+  it("a trial says when it ends, what follows, and the plan", () => {
     expect(billingView(BILLING_FIXTURES.trial.access, ON)).toEqual({
       lines: [
         "Your free trial ends on 3 November 2026.",
-        "Then your subscription starts, at $39.99 a month.",
+        "Then your subscription starts.",
+        "Your plan: Team plan, for up to 5 teachers.",
       ],
       action: "portal",
     });
@@ -87,17 +96,34 @@ describe("billingView", () => {
     );
   });
 
-  it("a subscription renews on a date, or ends on it once cancelled", () => {
+  it("a subscription renews on a date, or ends on it once cancelled, and names the plan", () => {
     expect(billingView(BILLING_FIXTURES.active.access, ON)).toEqual({
       lines: [
         "Your subscription renews on 3 December 2026.",
-        "$39.99 a month, for up to 10 teachers.",
+        "Your plan: Team plan, for up to 5 teachers.",
       ],
       action: "portal",
     });
+    expect(billingView(BILLING_FIXTURES["active-individual"].access, ON).lines[1]).toBe(
+      "Your plan: Individual plan, for 1 teacher.",
+    );
     expect(billingView(BILLING_FIXTURES.ending.access, ON).lines[0]).toBe(
       "Your subscription ends on 3 December 2026.",
     );
+  });
+
+  it("a subscription on a price with no plan keeps 10 teachers and names no plan", () => {
+    const view = billingView(
+      {
+        hasAccess: true,
+        canManage: true,
+        plan: null,
+        teacherCap: 10,
+        state: { kind: "active", periodEndsAt: null, renews: true },
+      },
+      ON,
+    );
+    expect(view.lines).toEqual(["Your subscription is active.", "For up to 10 teachers."]);
   });
 
   it("words a missing date without inventing one", () => {
@@ -146,22 +172,19 @@ describe("billingView", () => {
     });
   });
 
-  it("no subscription offers the free trial while one is available, else Subscribe", () => {
+  it("no subscription offers a plan with the free trial while one is available, else Subscribe", () => {
     const none = BILLING_FIXTURES["start-trial"].access;
     expect(billingView(none, ON)).toEqual({
       lines: [
         "This workspace does not have a subscription.",
-        "Start a 7-day free trial, then $39.99 a month for up to 10 teachers. A card is needed to start, and nothing is charged if you cancel before the trial ends.",
+        "Choose a plan. Both start with a 7-day free trial: a card is needed to start, and nothing is charged if you cancel before the trial ends.",
       ],
       action: "trial",
     });
     expect(
       billingView(BILLING_FIXTURES.subscribe.access, { ...ON, trialAvailable: false }),
     ).toEqual({
-      lines: [
-        "Your subscription has ended.",
-        "Subscribe for $39.99 a month, for up to 10 teachers.",
-      ],
+      lines: ["Your subscription has ended.", "Choose a plan to subscribe."],
       action: "subscribe",
     });
   });
@@ -174,7 +197,7 @@ describe("billingView", () => {
       if (fixture.access.state.kind !== "free") {
         expect(view.lines.at(-1)).toBe(BILLING_ASK_FOUNDER);
       }
-      expect(view.lines.join(" ")).not.toMatch(/Start a|Subscribe for|Update the card/);
+      expect(view.lines.join(" ")).not.toMatch(/Choose a plan|free trial:|Update the card/);
     }
   });
 
@@ -183,7 +206,7 @@ describe("billingView", () => {
       const fixture = BILLING_FIXTURES[name];
       const view = billingView(fixture.access, { configured: false, trialAvailable: true });
       expect(view.action).toBeNull();
-      expect(view.lines.join(" ")).not.toMatch(/Start a|Subscribe for/);
+      expect(view.lines.join(" ")).not.toMatch(/Choose a plan/);
     }
     expect(
       billingView(BILLING_FIXTURES["not-configured"].access, {
@@ -203,10 +226,63 @@ describe("billingView", () => {
         ];
       }),
       ...Object.values(BILLING_REFUSAL_MESSAGES),
+      overCapMessage("individual", 3),
+      overCapMessage("team", 7),
     ].join(" ");
     expect(all).not.toMatch(
-      /\b(org|organization|founder|member|seat|paywall|plan|tier|upgrade|beta|grandfather|pass)\b/i,
+      /\b(org|organization|founder|member|seat|paywall|tier|upgrade|beta|grandfather|pass|semester|10 teachers)\b/i,
     );
+  });
+
+  it("never names a plan for free access or for a colleague who cannot change it", () => {
+    expect(billingView(BILLING_FIXTURES.free.access, ON).lines.join(" ")).not.toMatch(/plan/i);
+  });
+});
+
+describe("the plan picker's words", () => {
+  it("names the plans as the glossary does, with their teacher limits", () => {
+    expect(PLAN_NAMES).toEqual({ individual: "Individual plan", team: "Team plan" });
+    expect(planTeachersLabel(1)).toBe("1 teacher");
+    expect(planTeachersLabel(5)).toBe("Up to 5 teachers");
+    expect(planTeachersLabel(10)).toBe("Up to 10 teachers");
+  });
+
+  it("formats cents as dollars, without .00 on a whole amount", () => {
+    expect(formatCents(1499)).toBe("$14.99");
+    expect(formatCents(12900)).toBe("$129");
+    expect(formatCents(5088)).toBe("$50.88");
+    expect(formatCents(39900)).toBe("$399");
+  });
+
+  it("gives each plan its limit and its price at the chosen cadence", () => {
+    expect(planOptionDetail("individual", "year")).toBe("1 teacher. $129 a year.");
+    expect(planOptionDetail("individual", "month")).toBe("1 teacher. $14.99 a month.");
+    expect(planOptionDetail("team", "year")).toBe("Up to 5 teachers. $399 a year.");
+    expect(planOptionDetail("team", "month")).toBe("Up to 5 teachers. $39.99 a month.");
+  });
+
+  it("says what paying yearly saves on the chosen plan", () => {
+    expect(CADENCE_LABELS).toEqual({ year: "Yearly", month: "Monthly" });
+    expect(cadenceOptionDetail("individual", "year")).toBe("$129 a year. You save $50.88 a year.");
+    expect(cadenceOptionDetail("team", "year")).toBe("$399 a year. You save $80.88 a year.");
+    expect(cadenceOptionDetail("individual", "month")).toBe("$14.99 a month.");
+    expect(cadenceOptionDetail("team", "month")).toBe("$39.99 a month.");
+  });
+});
+
+describe("overCapMessage", () => {
+  it("names the count and the plan's limit, and points to a Program", () => {
+    expect(overCapMessage("individual", 2)).toBe(
+      "This workspace has 2 teachers, counting pending invitations, and the Individual plan is for 1 teacher. Choose the Team plan, or for a school, ask us about a Program.",
+    );
+    expect(overCapMessage("team", 6)).toBe(
+      "This workspace has 6 teachers, counting pending invitations, and the Team plan is for up to 5 teachers. For a school, ask us about a Program.",
+    );
+    // Too many for Team as well: Team is not suggested.
+    expect(overCapMessage("individual", 7)).toBe(
+      "This workspace has 7 teachers, counting pending invitations, and the Individual plan is for 1 teacher. For a school, ask us about a Program.",
+    );
+    expect(BILLING_CONTACT_LABEL).toBe("Contact us");
   });
 });
 

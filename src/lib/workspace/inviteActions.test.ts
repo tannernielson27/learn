@@ -7,6 +7,7 @@ import {
   INVITE_GONE,
   INVITE_NOT_MADE,
   INVITE_REFUSAL_MESSAGES,
+  membersFullMessage,
   notSentMessage,
   resendInvitation,
   RESEND_AT_LIMIT,
@@ -122,6 +123,57 @@ describe("sendInvitation", () => {
       message: INVITE_REFUSAL_MESSAGES[status],
     });
     expect(steps).toEqual(["create"]);
+  });
+
+  it("names the plan's cap when the workspace is full, read only then", async () => {
+    created = { status: "members_full" };
+    const teacherLimit = vi.fn(async () => ({ plan: "team" as const, teacherCap: 5 }));
+    expect(await sendInvitation(INVITER, ADDRESS, { ...deps, teacherLimit })).toEqual({
+      ok: false,
+      message: "This workspace has 5 teachers, the most the Team plan allows.",
+    });
+    expect(teacherLimit).toHaveBeenCalledTimes(1);
+
+    created = { status: "already_member" };
+    await sendInvitation(INVITER, ADDRESS, { ...deps, teacherLimit });
+    expect(teacherLimit).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the plain sentence when the plan cannot be read", async () => {
+    created = { status: "members_full" };
+    const teacherLimit = vi.fn(async () => null);
+    expect(await sendInvitation(INVITER, ADDRESS, { ...deps, teacherLimit })).toEqual({
+      ok: false,
+      message: INVITE_REFUSAL_MESSAGES.members_full,
+    });
+    const throws = vi.fn(async () => {
+      throw new Error("down");
+    });
+    expect(await sendInvitation(INVITER, ADDRESS, { ...deps, teacherLimit: throws })).toEqual({
+      ok: false,
+      message: INVITE_REFUSAL_MESSAGES.members_full,
+    });
+  });
+
+  it("words a full workspace by its plan, and never a fixed 10", () => {
+    expect(membersFullMessage({ plan: "individual", teacherCap: 1 })).toBe(
+      "This workspace has 1 teacher, the most the Individual plan allows.",
+    );
+    expect(membersFullMessage({ plan: "team", teacherCap: 5 })).toBe(
+      "This workspace has 5 teachers, the most the Team plan allows.",
+    );
+    expect(membersFullMessage({ plan: "legacy", teacherCap: 10 })).toBe(
+      "This workspace has 10 teachers, the most it can hold.",
+    );
+    expect(membersFullMessage({ plan: null, teacherCap: 10 })).toBe(
+      "This workspace has 10 teachers, the most it can hold.",
+    );
+    expect(membersFullMessage({ plan: "program", teacherCap: 40 })).toBe(
+      "This workspace has 40 teachers, the most it can hold.",
+    );
+    expect(INVITE_REFUSAL_MESSAGES.members_full).toBe(
+      "This workspace has as many teachers as it can hold.",
+    );
   });
 
   it("has a different sentence for every refusal", () => {

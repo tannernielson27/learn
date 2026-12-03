@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { BILLING_FIXTURES, type BillingFixtureName } from "@/lib/billing/billingFixtures";
@@ -60,15 +60,153 @@ describe("BillingSection", () => {
 
   it("no subscription: the free trial, or Subscribe once a trial was had", () => {
     setup("start-trial");
-    expect(section()).toHaveTextContent("Start a 7-day free trial, then $39.99 a month");
+    expect(section()).toHaveTextContent("Both start with a 7-day free trial");
     expect(screen.getByRole("button", { name: "Start your free trial" })).toBeInTheDocument();
   });
 
   it("offers Subscribe when a trial is no longer available", () => {
     setup("subscribe");
     expect(section()).toHaveTextContent("Your subscription has ended.");
-    expect(section()).toHaveTextContent("Subscribe for $39.99 a month, for up to 10 teachers.");
+    expect(section()).toHaveTextContent("Choose a plan to subscribe.");
+    expect(section()).not.toHaveTextContent("free trial");
     expect(screen.getByRole("button", { name: "Subscribe" })).toBeInTheDocument();
+  });
+
+  it("names the plan of a trial or a subscription", () => {
+    setup("trial");
+    expect(section()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+  });
+
+  describe("the plan picker (#661)", () => {
+    const plans = () => screen.getByRole("group", { name: "Plan" });
+    const cadences = () => screen.getByRole("group", { name: "How often to pay" });
+
+    it("offers Individual and Team, yearly or monthly, as two labelled radio groups", () => {
+      setup("start-trial");
+      expect(
+        within(plans())
+          .getAllByRole("radio")
+          .map((radio) => radio.getAttribute("value")),
+      ).toEqual(["individual", "team"]);
+      expect(
+        within(plans()).getByRole("radio", { name: "Individual plan" }),
+      ).toHaveAccessibleDescription("1 teacher. $129 a year.");
+      expect(within(plans()).getByRole("radio", { name: "Team plan" })).toHaveAccessibleDescription(
+        "Up to 5 teachers. $399 a year.",
+      );
+      expect(within(cadences()).getByRole("radio", { name: "Yearly" })).toBeInTheDocument();
+      expect(within(cadences()).getByRole("radio", { name: "Monthly" })).toBeInTheDocument();
+    });
+
+    it("chooses yearly first, and the Individual plan unless told otherwise", () => {
+      setup("start-trial");
+      expect(screen.getByRole("radio", { name: "Yearly" })).toBeChecked();
+      expect(screen.getByRole("radio", { name: "Monthly" })).not.toBeChecked();
+      expect(screen.getByRole("radio", { name: "Individual plan" })).toBeChecked();
+    });
+
+    it("starts on the plan the page suggests", () => {
+      const fixture = BILLING_FIXTURES["start-trial"];
+      render(
+        <BillingSection
+          access={fixture.access}
+          configured
+          trialAvailable
+          defaultPlan="team"
+          checkoutAction={vi.fn()}
+          portalAction={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole("radio", { name: "Team plan" })).toBeChecked();
+      expect(screen.getByRole("radio", { name: "Yearly" })).toHaveAccessibleDescription(
+        "$399 a year. You save $80.88 a year.",
+      );
+    });
+
+    it("shows what yearly saves on the chosen plan, and the prices follow the cadence", async () => {
+      const { user } = setup("start-trial");
+      expect(screen.getByRole("radio", { name: "Yearly" })).toHaveAccessibleDescription(
+        "$129 a year. You save $50.88 a year.",
+      );
+      expect(section()).toHaveTextContent("You save $50.88 a year.");
+      await user.click(screen.getByRole("radio", { name: "Team plan" }));
+      expect(screen.getByRole("radio", { name: "Yearly" })).toHaveAccessibleDescription(
+        "$399 a year. You save $80.88 a year.",
+      );
+      expect(screen.getByRole("radio", { name: "Monthly" })).toHaveAccessibleDescription(
+        "$39.99 a month.",
+      );
+      await user.click(screen.getByRole("radio", { name: "Monthly" }));
+      expect(screen.getByRole("radio", { name: "Team plan" })).toHaveAccessibleDescription(
+        "Up to 5 teachers. $39.99 a month.",
+      );
+    });
+
+    it("moves between choices with the arrow keys, as native radios do", async () => {
+      const { user } = setup("start-trial");
+      screen.getByRole("radio", { name: "Individual plan" }).focus();
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("radio", { name: "Team plan" })).toBeChecked();
+      expect(screen.getByRole("radio", { name: "Team plan" })).toHaveFocus();
+    });
+
+    it("sends the chosen plan and cadence with the press", async () => {
+      const { checkoutAction, user } = setup("start-trial");
+      await user.click(screen.getByRole("radio", { name: "Team plan" }));
+      await user.click(screen.getByRole("radio", { name: "Monthly" }));
+      await user.click(screen.getByRole("button", { name: "Start your free trial" }));
+      expect(checkoutAction).toHaveBeenCalledTimes(1);
+      const form = (checkoutAction.mock.calls[0] as unknown as [unknown, FormData])[1];
+      expect(form.get("plan")).toBe("team");
+      expect(form.get("cadence")).toBe("month");
+    });
+
+    it("is for the person who started the workspace only, with Stripe set up", () => {
+      setup("start-trial", { canManage: false });
+      expect(screen.queryByRole("radio")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Plan" })).toBeNull();
+    });
+
+    it("is not offered without Stripe, or once there is a subscription or free access", () => {
+      for (const name of ["not-configured", "trial", "active", "free", "payment-failed"] as const) {
+        const { unmount } = render(
+          <BillingSection
+            access={BILLING_FIXTURES[name].access}
+            configured={BILLING_FIXTURES[name].configured}
+            trialAvailable={BILLING_FIXTURES[name].trialAvailable}
+            checkoutAction={vi.fn()}
+            portalAction={vi.fn()}
+          />,
+        );
+        expect(screen.queryByRole("radio")).toBeNull();
+        unmount();
+      }
+    });
+
+    it("never offers a semester or a price for a Program", () => {
+      setup("start-trial");
+      expect(section()).not.toHaveTextContent(/semester|program/i);
+    });
+
+    it("words a refused press over the cap with a way to contact us", async () => {
+      const { user } = setup(
+        "start-trial",
+        {},
+        {
+          status: "error",
+          error:
+            "This workspace has 2 teachers, counting pending invitations, and the Individual plan is for 1 teacher. Choose the Team plan, or for a school, ask us about a Program.",
+          contact: true,
+        },
+      );
+      await user.click(screen.getByRole("button", { name: "Start your free trial" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("This workspace has 2 teachers");
+      expect(within(alert).getByRole("link", { name: "Contact us" })).toHaveAttribute(
+        "href",
+        "mailto:support@learnursing.app",
+      );
+    });
   });
 
   it("another teacher sees the status and who to ask, and no button", () => {

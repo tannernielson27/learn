@@ -6,9 +6,10 @@ import type {
 } from "@/lib/supabase/workspace";
 import { parseInviteAddress } from "./inviteAddress";
 import type { WorkspaceInvite, WorkspaceInviteEmailResult } from "./inviteEmail";
+import type { WorkspaceAccess } from "@/lib/billing/access";
+import { PLAN_NAMES } from "@/lib/billing/billingCopy";
 import {
   WORKSPACE_DAILY_INVITES,
-  WORKSPACE_MEMBER_CAP,
   WORKSPACE_PENDING_CAP,
   WORKSPACE_RECIPIENT_DAILY_INVITES,
 } from "./workspace";
@@ -57,7 +58,15 @@ export interface InviteDeps {
   revoke(inviteId: string): Promise<RevokedInvite>;
   /** `sendWorkspaceInviteEmail`. The only place the token goes. */
   send(invite: WorkspaceInvite): Promise<WorkspaceInviteEmailResult>;
+  /**
+   * The workspace's plan and teacher cap (`workspace_access()`), read only when the workspace is
+   * full, to say so in its own numbers. Without it, or without an answer, the plain sentence.
+   */
+  teacherLimit?(): Promise<TeacherLimit | null>;
 }
+
+/** What a full workspace's sentence is worded from (#661). */
+export type TeacherLimit = Pick<WorkspaceAccess, "plan" | "teacherCap">;
 
 export interface ResendDeps extends InviteDeps {
   /** The invitation, read from the teacher's own workspace by id. */
@@ -83,12 +92,23 @@ export const INVITE_REFUSAL_MESSAGES: Record<CreateInviteRefusal, string> = {
   already_member: "That address already belongs to a teacher in this workspace.",
   already_invited:
     "That address already has a pending invitation. Resend or revoke it in the list below.",
-  members_full: `This workspace has ${WORKSPACE_MEMBER_CAP} teachers, the most it can hold.`,
+  members_full: "This workspace has as many teachers as it can hold.",
   invites_full: `This workspace has ${WORKSPACE_PENDING_CAP} pending invitations, the most it can hold at once. Revoke one to send another.`,
   rate_limited: `You have sent ${WORKSPACE_DAILY_INVITES} invitations in the last 24 hours. Try again tomorrow.`,
   recipient_limited:
     "This address has been invited too many times in the last 24 hours. Try again tomorrow.",
 };
+
+/**
+ * A full workspace, in its plan's numbers (#661): "This workspace has 5 teachers, the most the
+ * Team plan allows." A workspace with no plan, a legacy one or a Program is told only its cap.
+ */
+export function membersFullMessage({ plan, teacherCap }: TeacherLimit): string {
+  const teachers = `${teacherCap} ${teacherCap === 1 ? "teacher" : "teachers"}`;
+  return plan === "individual" || plan === "team"
+    ? `This workspace has ${teachers}, the most the ${PLAN_NAMES[plan]} allows.`
+    : `This workspace has ${teachers}, the most it can hold.`;
+}
 
 export const INVITE_NOT_MADE = "The invitation could not be made just now. Try again in a moment.";
 
@@ -166,6 +186,14 @@ export async function sendInvitation(
     { status: "failed" },
   );
   if (created.status === "failed") return { ok: false, message: INVITE_NOT_MADE };
+  if (created.status === "members_full" && deps.teacherLimit) {
+    const read = deps.teacherLimit;
+    const limit = await attempt("reading the teacher cap", () => read(), null);
+    return {
+      ok: false,
+      message: limit ? membersFullMessage(limit) : INVITE_REFUSAL_MESSAGES.members_full,
+    };
+  }
   if (created.status !== "created") {
     return { ok: false, message: INVITE_REFUSAL_MESSAGES[created.status] };
   }

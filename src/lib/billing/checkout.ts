@@ -14,14 +14,20 @@
  * does not dedupe trials, so this asks `may_start_trial` before every Checkout and sends a trial
  * only when neither this person nor this workspace has had one.
  *
+ * The plan and cadence (#661) arrive already checked (`parseCheckoutChoice` at the Server
+ * Function): Individual or Team, monthly or yearly, never a semester. Their price is the lookup key
+ * `PRICE_LOOKUP_KEYS` names. Before any Stripe call the workspace's teachers and pending
+ * invitations are counted, and a plan too small for them is refused (`over_cap`).
+ *
  * Errors carry no Stripe id and no key: what reaches the teacher is a `BillingRefusal`, and what
  * is logged is the step that failed and the error's type and code.
  */
 import type Stripe from "stripe";
 import { WORKSPACE_PATH } from "@/lib/workspace/workspace";
 import { BILLING_TRIAL_DAYS, type BillingRefusal } from "./billingCopy";
+import { overPlanCap, type CheckoutChoice } from "./plans";
 import type { BillingAllowance } from "./sessionLimit";
-import { PRICE_LOOKUP_KEYS, type StripeConfig } from "./stripeConfig";
+import { priceLookupKey, type Plan, type StripeConfig } from "./stripeConfig";
 import {
   asCustomerId,
   syncWorkspaceBilling,
@@ -36,12 +42,6 @@ export const BILLING_RETURN_PATH = "/author/workspace/billing/return";
 export const BILLING_CONFIRMED_QUERY = "billing=started";
 
 /** Statuses that already have the workspace on a subscription: send them to the portal. */
-/**
- * The one price Checkout opens until the plan picker (#661) chooses among PRICE_LOOKUP_KEYS:
- * LeaRN Team, $39.99 monthly, as since #518.
- */
-const CHECKOUT_PRICE_LOOKUP_KEY = PRICE_LOOKUP_KEYS.team.month;
-
 const LIVE_STATUSES: readonly SubscriptionStatus[] = ["trialing", "active", "past_due"];
 
 /** The part of the Stripe client this module uses, on top of the sync's two reads. */
@@ -90,12 +90,21 @@ export interface BillingDeps {
   founderId: () => Promise<string | null>;
   /** One press counted against `billing_session`. */
   allow: () => Promise<BillingAllowance>;
+  /**
+   * The workspace's teachers plus its pending invitations, read as the caller, the count the
+   * invitations are held to (#661). Null when it could not be read: nothing is opened.
+   */
+  teacherCount: () => Promise<number | null>;
   /** This site's origin, for the URLs Stripe sends the teacher back to. */
   origin: string;
   log: SyncLog;
 }
 
-export type BillingOutcome = { ok: true; url: string } | { ok: false; reason: BillingRefusal };
+export type BillingOutcome =
+  | { ok: true; url: string }
+  | { ok: false; reason: BillingRefusal }
+  /** The chosen plan holds fewer teachers than the workspace has, counting invitations. */
+  | { ok: false; reason: "over_cap"; plan: Plan; teachers: number };
 
 const refuse = (reason: BillingRefusal): BillingOutcome => ({ ok: false, reason });
 
@@ -176,16 +185,29 @@ async function expireOpenCheckouts(stripe: StripeBilling, customerId: string): P
 }
 
 /**
- * Start the free trial, or subscribe: a Checkout Session for the caller's workspace, with a trial
- * only when `may_start_trial` says so. Refused for anyone but the person who started the
- * workspace, and for a workspace already on a subscription.
+ * Start the free trial, or subscribe: a Checkout Session for the caller's workspace on the chosen
+ * plan and cadence, with a trial only when `may_start_trial` says so. Refused for anyone but the
+ * person who started the workspace, for a plan too small for the workspace, and for a workspace
+ * already on a subscription.
  */
 export async function startCheckout(
   caller: BillingCaller,
+  choice: CheckoutChoice,
   deps: BillingDeps,
 ): Promise<BillingOutcome> {
   const refused = await admit(caller, deps);
   if (refused) return refuse(refused);
+
+  // Before Stripe is asked anything: a plan that cannot hold the workspace is never sold.
+  const teachers = await deps.teacherCount().catch(() => null);
+  if (teachers === null) {
+    deps.log("checkout refused: the teachers could not be counted", { org: caller.orgId });
+    return refuse("failed");
+  }
+  if (overPlanCap(choice.plan, teachers)) {
+    return { ok: false, reason: "over_cap", plan: choice.plan, teachers };
+  }
+  const lookupKey = priceLookupKey(choice.plan, choice.cadence);
 
   let step = "reading the workspace's billing";
   try {
@@ -230,14 +252,14 @@ export async function startCheckout(
 
     step = "finding the price";
     const prices = await stripe.prices.list({
-      lookup_keys: [CHECKOUT_PRICE_LOOKUP_KEY],
+      lookup_keys: [lookupKey],
       active: true,
       limit: 1,
     });
     const price = prices.data[0];
     if (!price) {
       deps.log("checkout refused: no active price has the lookup key", {
-        lookupKey: CHECKOUT_PRICE_LOOKUP_KEY,
+        lookupKey,
       });
       return refuse("failed");
     }
