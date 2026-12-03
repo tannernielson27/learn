@@ -279,7 +279,6 @@ describe("inviteColleague", () => {
     "unconfirmed",
     "already_member",
     "already_invited",
-    "members_full",
     "invites_full",
     "rate_limited",
     "recipient_limited",
@@ -294,6 +293,37 @@ describe("inviteColleague", () => {
     });
     expect(mailerSend).not.toHaveBeenCalled();
     expect(userClient.rpc).not.toHaveBeenCalled();
+  });
+
+  it("says a full workspace's plan and cap, read as the teacher only once it is full", async () => {
+    createAnswer = {
+      data: [{ status: "members_full", invite_id: null, token: null, expires_at: null }],
+      error: null,
+    };
+    userClient.rpc.mockImplementationOnce(async () => ({
+      data: [
+        {
+          has_access: true,
+          source: "subscription",
+          grant_kind: null,
+          status: "active",
+          trial_end: null,
+          current_period_end: null,
+          cancel_at_period_end: false,
+          is_founder: true,
+          plan: "team",
+          teacher_cap: 5,
+          grant_ends_at: null,
+        },
+      ],
+      error: null,
+    }));
+    expect(await invite(form(ADDRESS))).toEqual({
+      status: "error",
+      error: "This workspace has 5 teachers, the most the Team plan allows.",
+    });
+    expect(userClient.rpc).toHaveBeenCalledWith("workspace_access");
+    expect(mailerSend).not.toHaveBeenCalled();
   });
 
   it("does not ask the database to invite into a workspace that is not self-registered", async () => {

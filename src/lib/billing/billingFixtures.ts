@@ -1,6 +1,6 @@
 /**
  * The Billing section's states, for its component tests, the gallery (`/gallery/billing`) and the
- * screenshots (#519). Each is what `toWorkspaceAccess` makes of one `workspace_access()` row, plus
+ * screenshots (#519, #661). Each is what `toWorkspaceAccess` makes of one `workspace_access()` row, plus
  * the two things the page knows besides: whether Stripe is set up here and whether a free trial is
  * still on offer. No Stripe ids and nothing about any real workspace.
  */
@@ -63,6 +63,18 @@ export const BILLING_FIXTURES = {
       canManage: true,
       plan: "team",
       teacherCap: 5,
+      state: { kind: "active", periodEndsAt: PERIOD_END, renews: true },
+    },
+    configured: true,
+    trialAvailable: false,
+  },
+  "active-individual": {
+    label: "Subscribed, Individual plan",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "individual",
+      teacherCap: 1,
       state: { kind: "active", periodEndsAt: PERIOD_END, renews: true },
     },
     configured: true,

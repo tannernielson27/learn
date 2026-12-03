@@ -30,7 +30,14 @@ describe("the workspace page's words", () => {
     expect(memberRoleLabel("admin")).toBe("Admin");
   });
 
-  it("counts teachers against the cap", () => {
+  it("counts teachers against the workspace's plan's cap", () => {
+    expect(memberCountLabel(3, 5)).toBe("3 of 5 teachers");
+    expect(memberCountLabel(1, 1)).toBe("1 of 1 teacher");
+    expect(memberCountLabel(0, 1)).toBe("0 of 1 teacher");
+  });
+
+  it("keeps 10 for a workspace with no plan, or a legacy one", () => {
     expect(memberCountLabel(3)).toBe("3 of 10 teachers");
+    expect(memberCountLabel(3, 10)).toBe("3 of 10 teachers");
   });
 });

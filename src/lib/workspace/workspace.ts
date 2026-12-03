@@ -3,11 +3,16 @@
  * React, no Next, no Supabase. The limits are the database's (`create_org_invite`); they are
  * repeated here only to be said in sentences, never to decide anything.
  */
+import { LEGACY_TEACHER_CAP } from "@/lib/billing/access";
 
 export const WORKSPACE_PATH = "/author/workspace";
 
-/** Instructors and admins in one workspace. Students are not members. */
-export const WORKSPACE_MEMBER_CAP = 10;
+/**
+ * Instructors and admins in a workspace with no plan, or a legacy one (exempt, grandfathered,
+ * beta): `LEGACY_TEACHER_CAP`. A workspace on a plan holds its plan's `teacherCap` instead
+ * (`WorkspaceAccess`, #659). Students are not members.
+ */
+export const WORKSPACE_MEMBER_CAP = LEGACY_TEACHER_CAP;
 
 /** Pending invitations in one workspace at once. */
 export const WORKSPACE_PENDING_CAP = 10;
@@ -44,7 +49,7 @@ export function memberRoleLabel(role: string): string {
   return role === "admin" ? "Admin" : "Teacher";
 }
 
-/** "3 of 10 teachers". */
-export function memberCountLabel(count: number): string {
-  return `${count} of ${WORKSPACE_MEMBER_CAP} teachers`;
+/** "3 of 5 teachers", against the workspace's plan's cap; 10 when the page knows no plan. */
+export function memberCountLabel(count: number, cap: number = WORKSPACE_MEMBER_CAP): string {
+  return `${count} of ${cap} ${cap === 1 ? "teacher" : "teachers"}`;
 }
