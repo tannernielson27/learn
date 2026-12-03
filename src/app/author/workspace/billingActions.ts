@@ -5,28 +5,34 @@ import { redirect } from "next/navigation";
 import type { BillingActionState } from "@/components/workspace/BillingSection";
 import { requireAuthor } from "@/lib/authoring/session";
 import { BILLING_REFUSAL_MESSAGES, overCapMessage } from "@/lib/billing/billingCopy";
-import { openPortal, startCheckout, type BillingOutcome } from "@/lib/billing/checkout";
-import { billingDeps } from "@/lib/billing/checkoutDeps";
+import {
+  openPortal,
+  startCheckout,
+  startSemesterCheckout,
+  type BillingOutcome,
+} from "@/lib/billing/checkout";
+import { billingDeps, semesterDeps } from "@/lib/billing/checkoutDeps";
 import { parseCheckoutChoice } from "@/lib/billing/plans";
+import { parseOfferCodeInput } from "@/lib/billing/semester";
 import { WORKSPACE_PATH } from "@/lib/workspace/workspace";
 
 /**
  * The Billing section's two buttons (#519): Start your free trial or Subscribe, and Manage
- * billing. The form sends one thing, the plan and cadence chosen in the picker (#661), checked
+ * billing; and its "Have a code?" form (#663). The form sends one thing, the plan and cadence chosen in the picker (#661), checked
  * here with zod: Individual or Team, monthly or yearly, and nothing else (a semester is refused).
  * Nothing else is read from it. The workspace is the caller's own, from `requireAuthor`; the
  * account and its address are the auth server's (`getUser`); whether the caller started the
  * workspace, and how many teachers it has, are read again inside `startCheckout` and `openPortal`.
  * Success leaves for Stripe's hosted page.
  */
-async function billingRequest() {
+async function verifiedCaller() {
   const { supabase, orgId } = await requireAuthor(WORKSPACE_PATH);
   const { data, error } = await supabase.auth.getUser();
   const user = error ? null : data.user;
   if (!user) redirect(`/sign-in?next=${encodeURIComponent(WORKSPACE_PATH)}`);
   const caller = { userId: user.id, email: user.email ?? "", orgId };
-  const deps = billingDeps({ supabase, orgId, userId: user.id, requestHeaders: await headers() });
-  return { caller, deps };
+  const input = { supabase, orgId, userId: user.id, requestHeaders: await headers() };
+  return { caller, input };
 }
 
 function answer(outcome: BillingOutcome): BillingActionState {
@@ -46,13 +52,32 @@ export async function startCheckoutAction(
   _previous: BillingActionState,
   formData: FormData,
 ): Promise<BillingActionState> {
-  const { caller, deps } = await billingRequest();
+  const { caller, input } = await verifiedCaller();
+  const deps = billingDeps(input);
   const choice = parseCheckoutChoice(formData);
   if (!choice) return { status: "error", error: BILLING_REFUSAL_MESSAGES.invalid_choice };
   return answer(await startCheckout(caller, choice, deps));
 }
 
 export async function openPortalAction(): Promise<BillingActionState> {
-  const { caller, deps } = await billingRequest();
-  return answer(await openPortal(caller, deps));
+  const { caller, input } = await verifiedCaller();
+  return answer(await openPortal(caller, billingDeps(input)));
+}
+
+/**
+ * Have a code? (#663, ADR 0020). The form sends one thing, the typed code, which is passed as it
+ * was typed (trimmed, at most 64 characters) to `check_offer_code`: the database decides what a
+ * code is, so a malformed one is refused exactly as an unknown one is. The press is counted on
+ * the caller's network first (`takeOfferCodeAttempt`, the shared store), the account is the one
+ * Supabase Auth verified, and only the service-role client asks the database. Success leaves for
+ * a one-time Checkout of the code's semester price; every refusal about the code is one sentence.
+ */
+export async function redeemOfferCodeAction(
+  _previous: BillingActionState,
+  formData: FormData,
+): Promise<BillingActionState> {
+  const { caller, input } = await verifiedCaller();
+  return answer(
+    await startSemesterCheckout(caller, parseOfferCodeInput(formData), semesterDeps(input)),
+  );
 }

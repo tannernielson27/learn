@@ -17,6 +17,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("./billingActions", () => ({
   startCheckoutAction: vi.fn(async () => ({ status: "idle" })),
   openPortalAction: vi.fn(async () => ({ status: "idle" })),
+  redeemOfferCodeAction: vi.fn(async () => ({ status: "idle" })),
 }));
 /** The service-role client: only `may_start_trial`, and only with Stripe set up. */
 const service = { rpc: vi.fn(async () => ({ data: mayStartTrial, error: null })) };
@@ -404,6 +405,31 @@ describe("the Billing section (#519)", () => {
       "The person who started this workspace manages billing.",
     );
     expect(within(billingSection()).queryByRole("button")).toBeNull();
+    expect(service.rpc).not.toHaveBeenCalled();
+  });
+
+  it("offers the founder Have a code? beside the plans (#663)", async () => {
+    withStripe();
+    billing = accessRow();
+    await renderPage();
+    expect(within(billingSection()).getByText("Have a code?").tagName).toBe("SUMMARY");
+    expect(within(billingSection()).getByLabelText("Code")).toHaveAttribute("name", "code");
+  });
+
+  it("says a workspace on a semester pass when it ends and its plan, with no Stripe button (#663)", async () => {
+    withStripe();
+    billing = accessRow({
+      has_access: true,
+      source: "grant",
+      grant_kind: "semester",
+      plan: "team",
+      teacher_cap: 5,
+      grant_ends_at: "2027-05-01T05:00:00Z",
+    });
+    await renderPage();
+    expect(billingSection()).toHaveTextContent("Semester pass, ends 30 April.");
+    expect(billingSection()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+    expect(within(billingSection()).queryByRole("button", { name: "Manage billing" })).toBeNull();
     expect(service.rpc).not.toHaveBeenCalled();
   });
 

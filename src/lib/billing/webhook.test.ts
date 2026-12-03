@@ -1,5 +1,6 @@
 import Stripe from "stripe";
 import { describe, expect, it, vi } from "vitest";
+import type { SemesterGrant } from "./semester";
 import type { StripeConfig } from "./stripeConfig";
 import { syncWorkspaceBilling } from "./sync";
 import { CUSTOMER, ORG, customer, fakeStore, fakeStripe, subscription } from "./testing/fakes";
@@ -56,16 +57,24 @@ function harness(overrides: Partial<WebhookDeps> = {}) {
     syncWorkspaceBilling(customerId, { stripe: stripe.reader, store: db.store }),
   );
   const log = vi.fn();
+  // grant_semester as the database keeps it: one grant per Checkout Session.
+  const grants = new Map<string, SemesterGrant>();
+  const grantSemester = vi.fn(async (grant: SemesterGrant) => {
+    if (grants.has(grant.sessionId)) return "already_granted" as const;
+    grants.set(grant.sessionId, grant);
+    return "granted" as const;
+  });
   const deps: WebhookDeps = {
     config: CONFIG,
     constructEvent: (payload, header, secret) =>
       Stripe.webhooks.constructEvent(payload, header, secret),
     sync,
     claim,
+    grantSemester,
     log,
     ...overrides,
   };
-  return { state, stripe, db, claim, claimed, sync, log, deps };
+  return { state, stripe, db, claim, claimed, sync, grants, grantSemester, log, deps };
 }
 
 const subscriptionEvent = (type: string, id?: string) =>
@@ -280,6 +289,105 @@ describe("handleStripeWebhook: what it does", () => {
     );
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.text()).toBe('{"received":true}');
+  });
+});
+
+describe("handleStripeWebhook: a semester pass (#663)", () => {
+  const CODE_ID = "6f1c1b34-2d0e-4c8a-9d55-0b6c2b0f8e11";
+  const paidSession = (overrides: Record<string, unknown> = {}) => ({
+    id: "cs_test_semester1",
+    object: "checkout.session",
+    mode: "payment",
+    payment_status: "paid",
+    status: "complete",
+    customer: CUSTOMER,
+    client_reference_id: ORG,
+    metadata: { org_id: ORG, offer_code_id: CODE_ID },
+    ...overrides,
+  });
+
+  it("grants the pass for a paid Checkout made for a code, then claims the event", async () => {
+    const { deps, grantSemester, grants, claim } = harness();
+    const response = await handleStripeWebhook(
+      signed(event("checkout.session.completed", paidSession(), "evt_sem_1")),
+      deps,
+    );
+    expect(response.status).toBe(200);
+    expect(grantSemester).toHaveBeenCalledTimes(1);
+    expect([...grants.values()]).toEqual([
+      { orgId: ORG, codeId: CODE_ID, sessionId: "cs_test_semester1" },
+    ]);
+    expect(claim).toHaveBeenCalledWith({
+      id: "evt_sem_1",
+      type: "checkout.session.completed",
+      livemode: false,
+    });
+    expect(grantSemester.mock.invocationCallOrder[0]!).toBeLessThan(
+      claim.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("grants once: a redelivery, or the same session in another event, is a no-op", async () => {
+    const { deps, grantSemester, grants, claimed } = harness();
+    const body = event("checkout.session.completed", paidSession(), "evt_sem_2");
+    expect((await handleStripeWebhook(signed(body), deps)).status).toBe(200);
+    expect((await handleStripeWebhook(signed(body), deps)).status).toBe(200);
+    expect(
+      (
+        await handleStripeWebhook(
+          signed(event("checkout.session.completed", paidSession(), "evt_sem_3")),
+          deps,
+        )
+      ).status,
+    ).toBe(200);
+    expect(grants.size).toBe(1);
+    expect(await grantSemester.mock.results[1]!.value).toBe("already_granted");
+    expect(await grantSemester.mock.results[2]!.value).toBe("already_granted");
+    expect([...claimed]).toEqual(["evt_sem_2", "evt_sem_3"]);
+  });
+
+  it("grants nothing for a subscription Checkout, an unpaid one, or one without a code", async () => {
+    for (const object of [
+      paidSession({ mode: "subscription", subscription: "sub_Test01" }),
+      paidSession({ payment_status: "unpaid" }),
+      paidSession({ metadata: { org_id: ORG } }),
+    ]) {
+      const { deps, grantSemester, sync, claim } = harness();
+      const response = await handleStripeWebhook(
+        signed(event("checkout.session.completed", object)),
+        deps,
+      );
+      expect(response.status).toBe(200);
+      expect(grantSemester).not.toHaveBeenCalled();
+      // The subscription path is as before: the customer is synced and the event claimed.
+      expect(sync).toHaveBeenCalledWith(CUSTOMER);
+      expect(claim).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("reads no code from any other event type", async () => {
+    const { deps, grantSemester } = harness();
+    await handleStripeWebhook(signed(event("invoice.paid", paidSession())), deps);
+    expect(grantSemester).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 and leaves the event unclaimed when the grant fails, so the retry grants", async () => {
+    const failing = vi.fn(async () => {
+      throw new Error("grant_semester failed (08006)");
+    });
+    const { deps, claim, log } = harness({ grantSemester: failing });
+    const body = event("checkout.session.completed", paidSession(), "evt_sem_4");
+    const response = await handleStripeWebhook(signed(body), deps);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "grant_failed" });
+    expect(claim).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith("error", "semester grant failed", {
+      event: "evt_sem_4",
+      type: "checkout.session.completed",
+      livemode: false,
+      org: ORG,
+      error: "Error: grant_semester failed (08006)",
+    });
   });
 });
 

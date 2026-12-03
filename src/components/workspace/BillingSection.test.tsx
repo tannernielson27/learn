@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { BILLING_FIXTURES, type BillingFixtureName } from "@/lib/billing/billingFixtures";
@@ -12,6 +12,9 @@ function setup(
   const fixture = BILLING_FIXTURES[name];
   const checkoutAction = vi.fn(async () => answer);
   const portalAction = vi.fn(async () => answer);
+  const codeAction = vi.fn<
+    (state: BillingActionState, form: FormData) => Promise<BillingActionState>
+  >(async () => answer);
   render(
     <BillingSection
       access={{ ...fixture.access, canManage: overrides.canManage ?? fixture.access.canManage }}
@@ -20,9 +23,10 @@ function setup(
       confirmed={overrides.confirmed}
       checkoutAction={checkoutAction}
       portalAction={portalAction}
+      codeAction={codeAction}
     />,
   );
-  return { checkoutAction, portalAction, user: userEvent.setup() };
+  return { checkoutAction, portalAction, codeAction, user: userEvent.setup() };
 }
 
 const section = () => screen.getByRole("region", { name: "Billing" });
@@ -206,6 +210,83 @@ describe("BillingSection", () => {
         "href",
         "mailto:support@learnursing.app",
       );
+    });
+  });
+
+  describe("a semester pass (#663)", () => {
+    it("says when it ends and the plan, with no Stripe button", () => {
+      setup("semester");
+      expect(section()).toHaveTextContent("Semester pass, ends 30 April.");
+      expect(section()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+      for (const name of ["Manage billing", "Subscribe", "Start your free trial"]) {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      }
+    });
+
+    it("a colleague reads the same and who manages billing, and is offered no code", () => {
+      setup("semester-individual");
+      expect(section()).toHaveTextContent("Your plan: Individual plan, for 1 teacher.");
+      expect(section()).toHaveTextContent("The person who started this workspace manages billing.");
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByText("Have a code?")).toBeNull();
+    });
+
+    it("thanks the founder after a confirmed Checkout", () => {
+      setup("semester", { confirmed: true });
+      expect(section()).toHaveTextContent("Thank you. Your semester pass has started.");
+    });
+  });
+
+  describe("Have a code? (#663)", () => {
+    it("is a quiet disclosure, closed, for the founder with no subscription or on a pass", () => {
+      for (const name of ["start-trial", "subscribe", "semester"] as const) {
+        setup(name);
+        const summary = screen.getByText("Have a code?");
+        expect(summary.tagName).toBe("SUMMARY");
+        expect(summary.closest("details")).not.toHaveAttribute("open");
+        expect(section()).not.toHaveTextContent(/\$69|\$199/);
+        cleanup();
+      }
+    });
+
+    it("is not offered during a trial or subscription, for free access, or without Stripe", () => {
+      for (const [name, overrides] of [
+        ["trial", {}],
+        ["active", {}],
+        ["payment-failed", {}],
+        ["free", {}],
+        ["colleague", {}],
+        ["start-trial", { configured: false }],
+        ["start-trial", { canManage: false }],
+      ] as const) {
+        setup(name, overrides);
+        expect(screen.queryByText("Have a code?")).toBeNull();
+        cleanup();
+      }
+    });
+
+    it("sends the typed code through its own action, and shows the one refusal", async () => {
+      const refusal =
+        "This code cannot be used. Check it and try again, or ask whoever gave it to you.";
+      const { user, codeAction, checkoutAction } = setup(
+        "start-trial",
+        {},
+        { status: "error", error: refusal },
+      );
+      await user.click(screen.getByText("Have a code?"));
+      const field = screen.getByLabelText("Code");
+      expect(field).toHaveAccessibleDescription(
+        "Type it as you were given it. It starts with SEM.",
+      );
+      expect(field).toHaveAttribute("autocomplete", "off");
+      await user.type(field, "sem-7k3m-9qrt-2vwx");
+      await user.click(screen.getByRole("button", { name: "Use code" }));
+      expect(codeAction).toHaveBeenCalledTimes(1);
+      expect(codeAction.mock.calls[0]![1].get("code")).toBe("sem-7k3m-9qrt-2vwx");
+      expect(checkoutAction).not.toHaveBeenCalled();
+      expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+      // The plan picker's form shows no refusal of its own.
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
     });
   });
 

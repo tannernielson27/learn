@@ -26,6 +26,14 @@ import type Stripe from "stripe";
 import { WORKSPACE_PATH } from "@/lib/workspace/workspace";
 import { BILLING_TRIAL_DAYS, type BillingRefusal } from "./billingCopy";
 import { overPlanCap, type CheckoutChoice } from "./plans";
+import type { OfferCodeCheck } from "@/lib/supabase/offerCodes";
+import type { OfferCodeAttempt } from "./offerCodeLimit";
+import {
+  OFFER_LOOKUP_KEYS,
+  semesterCheckoutParams,
+  semesterGrantOf,
+  type SemesterGrant,
+} from "./semester";
 import type { BillingAllowance } from "./sessionLimit";
 import { priceLookupKey, type Plan, type StripeConfig } from "./stripeConfig";
 import {
@@ -98,6 +106,11 @@ export interface BillingDeps {
   /** This site's origin, for the URLs Stripe sends the teacher back to. */
   origin: string;
   log: SyncLog;
+  /**
+   * `grant_semester` through the service role (#663), for the return from a paid semester
+   * Checkout. Optional: without it the pass waits for the webhook.
+   */
+  grantSemester?: (grant: SemesterGrant) => Promise<"granted" | "already_granted">;
 }
 
 export type BillingOutcome =
@@ -209,55 +222,20 @@ export async function startCheckout(
   }
   const lookupKey = priceLookupKey(choice.plan, choice.cadence);
 
-  let step = "reading the workspace's billing";
+  const progress = { step: "reading the workspace's billing" };
   try {
     const stripe = deps.stripe();
     const store = deps.store();
-    const existing = await store.findByOrg(caller.orgId);
-    if (existing?.status && LIVE_STATUSES.includes(existing.status)) {
-      return refuse("already_subscribed");
-    }
+    const prepared = await workspaceCustomer(caller, deps, stripe, store, progress);
+    if (!prepared.ok) return refuse(prepared.reason);
+    const { customerId } = prepared;
 
-    let customerId = existing?.stripe_customer_id ?? null;
-    if (!customerId) {
-      step = "creating the customer";
-      const created = await stripe.customers.create(
-        {
-          ...(caller.email ? { email: caller.email } : {}),
-          metadata: { org_id: caller.orgId, profile_id: caller.userId },
-        },
-        { idempotencyKey: customerIdempotencyKey(caller.orgId) },
-      );
-      customerId = created.id;
-    }
-
-    // Writes the row now, so it exists before the webhook, and so a subscription Stripe has and
-    // the row does not yet show is seen before a second one is started.
-    step = "syncing the workspace";
-    const synced = await syncWorkspaceBilling(customerId, { stripe, store, log: deps.log });
-    if (synced.kind !== "written" && synced.kind !== "unchanged") {
-      deps.log("checkout refused: the customer does not belong to this workspace", {
-        org: caller.orgId,
-        outcome: synced.kind,
-      });
-      return refuse("failed");
-    }
-    const current = await store.findByOrg(caller.orgId);
-    if (current?.status && LIVE_STATUSES.includes(current.status)) {
-      return refuse("already_subscribed");
-    }
-
-    step = "asking whether a trial may start";
+    progress.step = "asking whether a trial may start";
     const trial = await store.mayStartTrial(caller.userId, caller.orgId);
 
-    step = "finding the price";
-    const prices = await stripe.prices.list({
-      lookup_keys: [lookupKey],
-      active: true,
-      limit: 1,
-    });
-    const price = prices.data[0];
-    if (!price) {
+    progress.step = "finding the price";
+    const priceId = await activePriceId(stripe, lookupKey);
+    if (!priceId) {
       deps.log("checkout refused: no active price has the lookup key", {
         lookupKey,
       });
@@ -267,15 +245,15 @@ export async function startCheckout(
     // A Checkout page left open in another tab could still be paid, and a second subscription
     // would bill the workspace twice. The sync above has already seen any page that was paid, so
     // what is still open is closed before a new one is made.
-    step = "closing earlier Checkout pages";
+    progress.step = "closing earlier Checkout pages";
     await expireOpenCheckouts(stripe, customerId);
 
-    step = "creating the Checkout Session";
+    progress.step = "creating the Checkout Session";
     const session = await stripe.checkout.sessions.create(
       checkoutParams({
         customerId,
         orgId: caller.orgId,
-        priceId: price.id,
+        priceId,
         trial,
         origin: deps.origin,
       }),
@@ -283,7 +261,147 @@ export async function startCheckout(
     if (!session.url) return refuse("failed");
     return { ok: true, url: session.url };
   } catch (error) {
-    deps.log(`checkout failed while ${step}`, { org: caller.orgId, ...errorDetails(error) });
+    deps.log(`checkout failed while ${progress.step}`, {
+      org: caller.orgId,
+      ...errorDetails(error),
+    });
+    return refuse("failed");
+  }
+}
+
+/** The id of the active price with the lookup key, or null when Stripe has none. */
+async function activePriceId(stripe: StripeBilling, lookupKey: string): Promise<string | null> {
+  const prices = await stripe.prices.list({ lookup_keys: [lookupKey], active: true, limit: 1 });
+  return prices.data[0]?.id ?? null;
+}
+
+/**
+ * The workspace's one Stripe customer, made now if it has none, with its row synced so a
+ * subscription Stripe has and the row does not yet show is seen. Refused (`live`) for a workspace
+ * already on a subscription, before and after the sync, and `failed` for a customer that belongs
+ * to another workspace. `progress.step` names what is being done, for the caller's log.
+ */
+async function workspaceCustomer(
+  caller: BillingCaller,
+  deps: Pick<BillingDeps, "log">,
+  stripe: StripeBilling,
+  store: BillingStore,
+  progress: { step: string },
+): Promise<
+  { ok: true; customerId: string } | { ok: false; reason: "already_subscribed" | "failed" }
+> {
+  const existing = await store.findByOrg(caller.orgId);
+  if (existing?.status && LIVE_STATUSES.includes(existing.status)) {
+    return { ok: false, reason: "already_subscribed" };
+  }
+
+  let customerId = existing?.stripe_customer_id ?? null;
+  if (!customerId) {
+    progress.step = "creating the customer";
+    const created = await stripe.customers.create(
+      {
+        ...(caller.email ? { email: caller.email } : {}),
+        metadata: { org_id: caller.orgId, profile_id: caller.userId },
+      },
+      { idempotencyKey: customerIdempotencyKey(caller.orgId) },
+    );
+    customerId = created.id;
+  }
+
+  // Writes the row now, so it exists before the webhook, and so a subscription Stripe has and
+  // the row does not yet show is seen before a second one is started.
+  progress.step = "syncing the workspace";
+  const synced = await syncWorkspaceBilling(customerId, { stripe, store, log: deps.log });
+  if (synced.kind !== "written" && synced.kind !== "unchanged") {
+    deps.log("checkout refused: the customer does not belong to this workspace", {
+      org: caller.orgId,
+      outcome: synced.kind,
+    });
+    return { ok: false, reason: "failed" };
+  }
+  const current = await store.findByOrg(caller.orgId);
+  if (current?.status && LIVE_STATUSES.includes(current.status)) {
+    return { ok: false, reason: "already_subscribed" };
+  }
+  return { ok: true, customerId };
+}
+
+/** What a semester code press needs on top of the Billing section's buttons (#663). */
+export interface SemesterDeps extends BillingDeps {
+  /** One submission counted against this network (`takeOfferCodeAttempt`). */
+  allowCode: () => Promise<OfferCodeAttempt>;
+  /** `check_offer_code` for the verified account, through the service role. */
+  checkCode: (userId: string, code: string) => Promise<OfferCodeCheck>;
+}
+
+/**
+ * Have a code? (#663, ADR 0020): a Checkout Session that sells the code's semester pass to the
+ * caller's workspace, one payment, no trial. In order: the network's budget, so a refusal there
+ * is the same for every code; then the database, which checks the code, the account (the person
+ * who started the workspace) and the workspace (no live subscription), and answers yes or no;
+ * then the teacher's own Checkout budget, and Stripe, reusing the workspace's customer exactly as
+ * `startCheckout` does. Every refusal about the code is `code_refused`, one sentence. The code is
+ * marked used only when the payment lands (`grant_semester`, from the webhook).
+ */
+export async function startSemesterCheckout(
+  caller: BillingCaller,
+  code: string | null,
+  deps: SemesterDeps,
+): Promise<BillingOutcome> {
+  const attempt = await deps.allowCode();
+  if (!attempt.ok) return refuse(attempt.reason === "rate_limited" ? "rate_limited" : "failed");
+  if (!deps.config) return refuse("not_configured");
+  if (code === null) return refuse("code_refused");
+
+  const checked = await deps
+    .checkCode(caller.userId, code)
+    .catch((): OfferCodeCheck => ({ status: "unavailable" }));
+  if (checked.status === "refused") return refuse("code_refused");
+  if (checked.status !== "ok") return refuse("failed");
+
+  const allowance = await deps.allow();
+  if (allowance === "rate_limited") return refuse("rate_limited");
+  if (allowance !== "ok") return refuse("failed");
+
+  const lookupKey = OFFER_LOOKUP_KEYS[checked.offer];
+  const progress = { step: "reading the workspace's billing" };
+  try {
+    const stripe = deps.stripe();
+    const prepared = await workspaceCustomer(caller, deps, stripe, deps.store(), progress);
+    // A subscription that started meanwhile: the code cannot be used, as the database says.
+    if (!prepared.ok) {
+      return refuse(prepared.reason === "already_subscribed" ? "code_refused" : prepared.reason);
+    }
+    const { customerId } = prepared;
+
+    progress.step = "finding the price";
+    const priceId = await activePriceId(stripe, lookupKey);
+    if (!priceId) {
+      deps.log("semester checkout refused: no active price has the lookup key", { lookupKey });
+      return refuse("failed");
+    }
+
+    // Only the newest Checkout page can be paid, as for a subscription.
+    progress.step = "closing earlier Checkout pages";
+    await expireOpenCheckouts(stripe, customerId);
+
+    progress.step = "creating the Checkout Session";
+    const session = await stripe.checkout.sessions.create(
+      semesterCheckoutParams({
+        customerId,
+        orgId: caller.orgId,
+        codeId: checked.codeId,
+        priceId,
+        origin: deps.origin,
+      }),
+    );
+    if (!session.url) return refuse("failed");
+    return { ok: true, url: session.url };
+  } catch (error) {
+    deps.log(`semester checkout failed while ${progress.step}`, {
+      org: caller.orgId,
+      ...errorDetails(error),
+    });
     return refuse("failed");
   }
 }
@@ -323,7 +441,7 @@ const CHECKOUT_SESSION_ID = /^cs_(test|live)_[A-Za-z0-9]{1,250}$/;
 export async function confirmCheckoutReturn(
   sessionId: string,
   caller: Pick<BillingCaller, "orgId">,
-  deps: Pick<BillingDeps, "config" | "stripe" | "store" | "log">,
+  deps: Pick<BillingDeps, "config" | "stripe" | "store" | "log" | "grantSemester">,
 ): Promise<"confirmed" | "ignored"> {
   if (!deps.config || !CHECKOUT_SESSION_ID.test(sessionId)) return "ignored";
   try {
@@ -340,10 +458,14 @@ export async function confirmCheckoutReturn(
       store: deps.store(),
       log: deps.log,
     });
-    return (synced.kind === "written" || synced.kind === "unchanged") &&
-      synced.orgId === caller.orgId
-      ? "confirmed"
-      : "ignored";
+    const ours =
+      (synced.kind === "written" || synced.kind === "unchanged") && synced.orgId === caller.orgId;
+    if (!ours) return "ignored";
+    // A paid semester pass (#663): granted now, so the page shows it before the webhook lands.
+    // The same call the webhook makes, and a no-op for whichever comes second.
+    const grant = semesterGrantOf(session);
+    if (grant && deps.grantSemester) await deps.grantSemester(grant);
+    return "confirmed";
   } catch (error) {
     deps.log("checkout return failed", { org: caller.orgId, ...errorDetails(error) });
     return "ignored";

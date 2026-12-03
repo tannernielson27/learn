@@ -14,6 +14,12 @@ import {
   planTeachersLabel,
   cadenceOptionDetail,
   formatBillingDate,
+  formatPassEndDate,
+  offersCode,
+  OFFER_CODE_HINT,
+  OFFER_CODE_LABEL,
+  OFFER_CODE_SUBMIT,
+  OFFER_CODE_SUMMARY,
 } from "./billingCopy";
 import { BILLING_FIXTURES, BILLING_FIXTURE_NAMES, parseBillingFixture } from "./billingFixtures";
 
@@ -63,15 +69,15 @@ describe("billingView", () => {
     }
   });
 
-  it("a semester pass or a Program grant reads as free access until it has its own words", () => {
-    for (const kind of ["semester", "program_trial", "program"] as const) {
+  it("a Program grant reads as free access until it has its own words", () => {
+    for (const kind of ["program_trial", "program"] as const) {
       const view = billingView(
         {
           hasAccess: true,
           canManage: true,
-          plan: kind === "semester" ? "team" : "program",
-          teacherCap: kind === "semester" ? 5 : 40,
-          state: { kind, endsAt: "2027-05-01T00:00:00Z", teacherCap: kind === "semester" ? 5 : 40 },
+          plan: "program",
+          teacherCap: 40,
+          state: { kind, endsAt: "2027-05-01T00:00:00Z", teacherCap: 40 },
         },
         ON,
       );
@@ -79,6 +85,32 @@ describe("billingView", () => {
         lines: ["This workspace has free access. There is nothing to pay."],
         action: null,
       });
+    }
+  });
+
+  it("a semester pass says when it ends, in Mountain time, and its plan, with no button", () => {
+    expect(billingView(BILLING_FIXTURES.semester.access, ON)).toEqual({
+      lines: ["Semester pass, ends 30 April.", "Your plan: Team plan, for up to 5 teachers."],
+      action: null,
+    });
+    // A colleague reads the same, and who manages billing.
+    expect(billingView(BILLING_FIXTURES["semester-individual"].access, ON)).toEqual({
+      lines: [
+        "Semester pass, ends 30 April.",
+        "Your plan: Individual plan, for 1 teacher.",
+        BILLING_ASK_FOUNDER,
+      ],
+      action: null,
+    });
+    const undated = {
+      ...BILLING_FIXTURES.semester.access,
+      state: { kind: "semester" as const, endsAt: null, teacherCap: 5 },
+    };
+    expect(billingView(undated, ON).lines[0]).toBe("Semester pass.");
+    for (const fixture of [BILLING_FIXTURES.semester, BILLING_FIXTURES["semester-individual"]]) {
+      expect(billingView(fixture.access, ON).lines.join(" ")).not.toMatch(
+        /\$|\b(org|founder|member|seat|paywall|tier|upgrade|beta|grandfather|code|renew)\b/i,
+      );
     }
   });
 
@@ -217,8 +249,9 @@ describe("billingView", () => {
   });
 
   it("uses none of the words the glossary keeps out of the interface", () => {
+    // A semester pass names itself (above); every other state says nothing of passes.
     const all = [
-      ...BILLING_FIXTURE_NAMES.flatMap((name) => {
+      ...BILLING_FIXTURE_NAMES.filter((name) => !name.startsWith("semester")).flatMap((name) => {
         const fixture = BILLING_FIXTURES[name];
         return [
           ...billingView(fixture.access, fixture).lines,
@@ -303,5 +336,53 @@ describe("parseBillingFixture", () => {
     expect(parseBillingFixture("active")).toBe("active");
     expect(parseBillingFixture("nope")).toBe("start-trial");
     expect(parseBillingFixture(undefined)).toBe("start-trial");
+  });
+});
+
+describe("formatPassEndDate", () => {
+  it("is the day and month in Mountain time", () => {
+    expect(formatPassEndDate("2027-05-01T05:00:00Z")).toBe("30 April");
+    expect(formatPassEndDate("2027-05-01T07:00:00Z")).toBe("1 May");
+    expect(formatPassEndDate(null)).toBeNull();
+    expect(formatPassEndDate("not a date")).toBeNull();
+  });
+});
+
+describe("offersCode (#663)", () => {
+  it("offers Have a code? to the founder with no subscription, or on a semester pass", () => {
+    expect(offersCode(BILLING_FIXTURES["start-trial"].access, ON)).toBe(true);
+    expect(offersCode(BILLING_FIXTURES.subscribe.access, ON)).toBe(true);
+    expect(offersCode(BILLING_FIXTURES.semester.access, ON)).toBe(true);
+  });
+
+  it("never during a trial or a subscription, for free access, for a colleague, or without Stripe", () => {
+    for (const name of ["trial", "active", "payment-failed", "free", "colleague"] as const) {
+      expect(offersCode(BILLING_FIXTURES[name].access, ON)).toBe(false);
+    }
+    expect(offersCode(BILLING_FIXTURES["semester-individual"].access, ON)).toBe(false);
+    expect(offersCode(BILLING_FIXTURES["start-trial"].access, { ...ON, configured: false })).toBe(
+      false,
+    );
+  });
+
+  it("names no price, plan or semester in the disclosure", () => {
+    expect([OFFER_CODE_SUMMARY, OFFER_CODE_LABEL, OFFER_CODE_HINT, OFFER_CODE_SUBMIT]).toEqual([
+      "Have a code?",
+      "Code",
+      "Type it as you were given it. It starts with SEM.",
+      "Use code",
+    ]);
+  });
+
+  it("refuses every bad code with one sentence", () => {
+    expect(BILLING_REFUSAL_MESSAGES.code_refused).toBe(
+      "This code cannot be used. Check it and try again, or ask whoever gave it to you.",
+    );
+  });
+
+  it("thanks the teacher once the pass shows", () => {
+    expect(billingConfirmation(BILLING_FIXTURES.semester.access)).toBe(
+      "Thank you. Your semester pass has started.",
+    );
   });
 });
