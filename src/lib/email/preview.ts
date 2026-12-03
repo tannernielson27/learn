@@ -7,7 +7,14 @@ import { assignmentLink, renderReminderEmail, reminderLayout } from "@/lib/remin
 import type { ReminderContent } from "@/lib/reminders/reminderEmail";
 import { renderEmailBody } from "./layout";
 import type { Destination } from "@/lib/owner/addPersonState";
+import type { DigestContent } from "@/lib/ownerDigest/digest";
 import { MAGIC_LINK_SUBJECT, magicLinkEmail } from "./templates/magicLink";
+import {
+  ownerAccountLinkEmail,
+  renderOwnerAccountLinkEmail,
+  type AccountLinkKind,
+} from "./templates/ownerAccountLink";
+import { ownerDigestEmail, renderOwnerDigestEmail } from "./templates/ownerDigest";
 import { ownerInviteEmail, renderOwnerInviteEmail } from "./templates/ownerInvite";
 import { renderWelcomeEmail, welcomeEmail, type WelcomeRole } from "./templates/welcome";
 import {
@@ -24,6 +31,9 @@ export interface EmailPreview {
     | "workspace-invite"
     | "owner-invite-shared"
     | "owner-invite-own"
+    | "owner-sign-in-link"
+    | "owner-password-reset"
+    | "owner-digest"
     | "reminder-opened"
     | "reminder-closing-soon";
   name: string;
@@ -116,6 +126,46 @@ function ownerInvitePreview(
   };
 }
 
+// The owner's sign-in link and password reset from a person's row (#688).
+function ownerAccountLinkPreview(
+  id: EmailPreview["id"],
+  name: string,
+  kind: AccountLinkKind,
+  next: string,
+): EmailPreview {
+  const link = `${ORIGIN}/auth/confirm?next=${encodeURIComponent(next)}&token_hash=sample-token-hash&type=email`;
+  const rendered = renderOwnerAccountLinkEmail(kind, link);
+  return {
+    id,
+    name,
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(ownerAccountLinkEmail(kind, link)),
+    text: rendered.text,
+  };
+}
+
+// The daily owner digest (#688). A name carries an ampersand, so the escaping shows.
+const SAMPLE_DIGEST: DigestContent = {
+  signUps: ["Ada Lovelace", "Mary Seacole & Co", "ben.carter@learn.example"],
+  bounces: [{ label: "typo@learn.example", kind: "bounced" }],
+  accessEnding: [
+    { workspace: "Florence's workspace", kind: "exempt", endsAt: "2026-12-14T00:00:00Z" },
+  ],
+  sends: 38,
+};
+
+function ownerDigestPreview(): EmailPreview {
+  const link = `${ORIGIN}/owner/people`;
+  const rendered = renderOwnerDigestEmail(SAMPLE_DIGEST, link);
+  return {
+    id: "owner-digest",
+    name: "Owner digest",
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(ownerDigestEmail(SAMPLE_DIGEST, link)),
+    text: rendered.text,
+  };
+}
+
 export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   {
     id: "magic-link",
@@ -133,6 +183,19 @@ export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
     "shared_workspace_teacher",
   ),
   ownerInvitePreview("owner-invite-own", "Added by the owner, own workspace", "own_workspace_free"),
+  ownerAccountLinkPreview(
+    "owner-sign-in-link",
+    "Sign-in link from the owner",
+    "sign_in",
+    "/author",
+  ),
+  ownerAccountLinkPreview(
+    "owner-password-reset",
+    "Password reset from the owner",
+    "reset",
+    "/account/password?next=%2Fauthor",
+  ),
+  ownerDigestPreview(),
   reminderPreview("reminder-opened", "Assignment is open", "opened"),
   reminderPreview("reminder-closing-soon", "Assignment closes soon", "closing_soon"),
 ];

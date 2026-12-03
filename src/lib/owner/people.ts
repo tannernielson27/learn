@@ -130,7 +130,7 @@ export function accessLabel(access: Person["access"]): string {
     : `${grant}${until(access.endsAt)}`;
 }
 
-const EMAIL_KIND_WORDS: Record<string, string> = {
+export const EMAIL_KIND_WORDS: Record<string, string> = {
   sign_in: "Sign-in link",
   sign_in_code: "Sign-in code",
   reset: "Password reset",
@@ -144,7 +144,7 @@ const EMAIL_KIND_WORDS: Record<string, string> = {
   digest: "Owner digest",
 };
 
-const EMAIL_STATUS_WORDS: Record<string, string> = {
+export const EMAIL_STATUS_WORDS: Record<string, string> = {
   queued: "sending",
   sent: "sent",
   delivered: "delivered",

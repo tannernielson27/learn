@@ -458,13 +458,9 @@ describe("moveToInvitedWorkspace", () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 
-  it("logs a move once, with ids only", async () => {
+  it("writes no log line of its own for a move: the database's audit log has it", async () => {
     await expect(move()).rejects.toThrow("redirect:/author");
-    const info = logs[3]!.mock.calls;
-    expect(info).toEqual([
-      ["[workspace] teacher_moved", { actor: USER, target: USER, org: LEAVING }],
-    ]);
-    expect(JSON.stringify(info)).not.toContain(INVITED);
+    expect(logs[3]!.mock.calls).toEqual([]);
   });
 
   it("logs nothing for a first acceptance or a move that was refused", async () => {

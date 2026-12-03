@@ -132,10 +132,7 @@ export function moveConfirmed(formData: FormData): ConfirmedMove | null {
 export const MOVE_NOT_CONFIRMED =
   "Joining would move this account out of the workspace it teaches in now. Reload the page, read what that means and tick the box to confirm.";
 
-/** One line for the server log when a membership changes. Ids only: no name and no address. */
-export function logMembershipChange(
-  event: "member_removed" | "teacher_moved",
-  ids: { actor: string; target: string; org: string },
-): void {
-  console.info(`[workspace] ${event}`, { actor: ids.actor, target: ids.target, org: ids.org });
-}
+// A removal or a move is recorded by the database, in the same transaction, in the audit log
+// (`private.audit_events`, migration 20261206000300_audit_events, #688): the profile trigger
+// writes `workspace_member_removed` or `workspace_moved`, and an accepted invitation writes
+// `workspace_invite_accepted`. The app writes no line of its own.

@@ -16,6 +16,9 @@ describe("the email preview samples", () => {
       "workspace-invite",
       "owner-invite-shared",
       "owner-invite-own",
+      "owner-sign-in-link",
+      "owner-password-reset",
+      "owner-digest",
       "reminder-opened",
       "reminder-closing-soon",
     ]);
