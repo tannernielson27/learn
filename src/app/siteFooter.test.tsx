@@ -18,6 +18,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("./sign-in/actions", () => ({
   requestSignInLink: vi.fn(async () => ({ status: "idle" })),
+  requestPasswordReset: vi.fn(async () => ({ status: "idle" })),
   signInAsDemo: vi.fn(async () => ({ status: "idle" })),
   signInWithEmailPassword: vi.fn(async () => ({ status: "idle" })),
   verifySignInCode: vi.fn(async () => ({ status: "idle" })),

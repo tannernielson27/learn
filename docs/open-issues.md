@@ -668,23 +668,23 @@ Demo: a teacher picks the Individual plan on `/pricing`, starts a free trial in 
 
 Three plans replace S15's one price: Individual (1 teacher), Team (up to 5) and Program (nursing schools, banded, sold and invoiced by the owner), with semester passes by code. The decision record is `docs/adr/0020-plans-and-prices.md` (owner decisions of 2026-12-02); it supersedes ADR 0016 in part. Billing enforcement (docs/05 §7.15 step 11) stays off; nothing in S17 turns it on. The interface follows docs/glossary.md ("Individual plan", "Team plan", "Program", "semester pass", "code").
 
-| #                                                           | Title                                                                   | Gates | Status                                            |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------- | ----- | ------------------------------------------------- |
-| [#658](https://github.com/tannernielson27/learn/issues/658) | docs(billing): ADR 0020 plans and prices                                | none  | open                                              |
-| [#659](https://github.com/tannernielson27/learn/issues/659) | feat(billing): plan and teacher cap for every workspace                 | db    | open; migration `20261203000100_plans`            |
-| [#660](https://github.com/tannernielson27/learn/issues/660) | feat(billing): six Stripe prices and a lookup-key map                   | none  | open                                              |
-| [#661](https://github.com/tannernielson27/learn/issues/661) | feat(billing): plan picker and cap checks at Checkout                   | none  | open                                              |
-| [#662](https://github.com/tannernielson27/learn/issues/662) | feat(billing): upgrade Individual to Team and monthly to annual         | none  | open                                              |
-| [#663](https://github.com/tannernielson27/learn/issues/663) | feat(billing): semester pass through a single-use code                  | db    | open; migration `20261204000300_offer_codes`      |
-| [#664](https://github.com/tannernielson27/learn/issues/664) | feat(billing): Program trials and contracts                             | db    | open; migration `20261204000200_program_grants`   |
-| [#665](https://github.com/tannernielson27/learn/issues/665) | feat(billing): reminders before a pass, trial or contract ends          | db    | open; migration `20261205000100_access_reminders` |
-| [#666](https://github.com/tannernielson27/learn/issues/666) | feat(billing): Program invoices and the selling runbook                 | none  | open                                              |
-| [#667](https://github.com/tannernielson27/learn/issues/667) | feat(site): new plans on /pricing and in the Terms                      | none  | open                                              |
-| [#668](https://github.com/tannernielson27/learn/issues/668) | docs(sales): quote template, Program one-pager, accessibility statement | none  | open                                              |
-| [#669](https://github.com/tannernielson27/learn/issues/669) | chore(billing): S17 go-live checks and sandbox walk                     | none  | open                                              |
-| [#670](https://github.com/tannernielson27/learn/issues/670) | feat(site): no price on the homepage                                    | none  | open                                              |
+| #                                                           | Title                                                                   | Gates | Status                                                                                                      |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
+| [#658](https://github.com/tannernielson27/learn/issues/658) | docs(billing): ADR 0020 plans and prices                                | none  | merged (#671); released 2026-12-03                                                                          |
+| [#659](https://github.com/tannernielson27/learn/issues/659) | feat(billing): plan and teacher cap for every workspace                 | db    | merged (#673); `20261203000100_plans` on production 2026-12-03                                              |
+| [#660](https://github.com/tannernielson27/learn/issues/660) | feat(billing): six Stripe prices and a lookup-key map                   | none  | merged (#674); released 2026-12-03                                                                          |
+| [#661](https://github.com/tannernielson27/learn/issues/661) | feat(billing): plan picker and cap checks at Checkout                   | none  | merged (#676); released 2026-12-03                                                                          |
+| [#662](https://github.com/tannernielson27/learn/issues/662) | feat(billing): upgrade Individual to Team and monthly to annual         | none  | merged (#681); released 2026-12-03                                                                          |
+| [#663](https://github.com/tannernielson27/learn/issues/663) | feat(billing): semester pass through a single-use code                  | db    | merged (#680); `20261204000300_offer_codes` on production 2026-12-03                                        |
+| [#664](https://github.com/tannernielson27/learn/issues/664) | feat(billing): Program trials and contracts                             | db    | merged (#677); `20261204000200_program_grants` on production 2026-12-03                                     |
+| [#665](https://github.com/tannernielson27/learn/issues/665) | feat(billing): reminders before a pass, trial or contract ends          | db    | merged (#682); `20261205000100_access_reminders` on production 2026-12-03                                   |
+| [#666](https://github.com/tannernielson27/learn/issues/666) | feat(billing): Program invoices and the selling runbook                 | none  | merged (#679); released 2026-12-03                                                                          |
+| [#667](https://github.com/tannernielson27/learn/issues/667) | feat(site): new plans on /pricing and in the Terms                      | none  | merged (#678); released 2026-12-03                                                                          |
+| [#668](https://github.com/tannernielson27/learn/issues/668) | docs(sales): quote template, Program one-pager, accessibility statement | none  | merged (#675); released 2026-12-03                                                                          |
+| [#669](https://github.com/tannernielson27/learn/issues/669) | chore(billing): S17 go-live checks and sandbox walk                     | none  | open: go-live check merged (#698), live Stripe catalog and bank payments done 2026-12-03; sandbox walk left |
+| [#670](https://github.com/tannernielson27/learn/issues/670) | feat(site): no price on the homepage                                    | none  | merged (#672); released 2026-12-03                                                                          |
 
-Parallelization: #659, #663, #664 and #665 each add a migration; never build two at once, and number them at merge time.
+Parallelization: #659, #663, #664 and #665 each add a migration; never build two at once, and number them at merge time. A security fix from review, #692, added `20261206000100_program_founder_confirmed` (a Program grant goes only to a founder with a confirmed email); released with the rest on 2026-12-03 (production `36de0b02`).
 
 ## No milestone
 
