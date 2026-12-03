@@ -21,6 +21,7 @@ export function BillingDemo({ name }: { name: BillingFixtureName }) {
         trialAvailable={fixture.trialAvailable}
         checkoutAction={notHere}
         portalAction={notHere}
+        codeAction={notHere}
       />
     </div>
   );

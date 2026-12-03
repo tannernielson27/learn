@@ -16,7 +16,7 @@
  *
  * - It never throws. Every outcome is a `SendLoggedEmailResult`.
  * - A row is written before anything is sent (`log_email_send`, migration
- *   20261206000100_email_log). If the address is on the do-not-send list the row is `suppressed`
+ *   20261207000100_email_log). If the address is on the do-not-send list the row is `suppressed`
  *   and nothing is sent. If the row cannot be written, nothing is sent either (`log_unavailable`):
  *   without the log there is no way to know the address is not suppressed.
  * - After the send the row becomes `sent` with Resend's id, or `failed` with the EmailError kind

@@ -3,7 +3,7 @@ import type { EmailKind, EmailLogStore } from "@/lib/email/send";
 import type { Database } from "./database.types";
 
 /**
- * The email log and the do-not-send list (#684, migration 20261206000100_email_log), against the
+ * The email log and the do-not-send list (#684, migration 20261207000100_email_log), against the
  * database. Service role only: every function here is granted to `service_role` and nobody else.
  *
  * `start` and `finish` are what `sendLoggedEmail` calls. The rest are for the Resend webhook

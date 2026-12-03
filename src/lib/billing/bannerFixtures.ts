@@ -17,6 +17,8 @@ interface BannerFixture {
 
 const TRIAL_END = "2026-11-05T17:00:00Z";
 const PERIOD_END = "2026-11-08T17:00:00Z";
+// Three Mountain days after `now`: "ends in 3 days" (#665).
+const GRANT_END = "2026-11-06T17:00:00Z";
 
 const FIXTURES = {
   "trial-ending": {
@@ -137,6 +139,50 @@ const FIXTURES = {
       plan: null,
       teacherCap: 10,
       state: { kind: "none", status: "canceled" },
+    },
+    hadGrant: false,
+  },
+  "semester-ending": {
+    label: "Semester pass ends within 7 days",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "team",
+      teacherCap: 5,
+      state: { kind: "semester", endsAt: GRANT_END, teacherCap: 5 },
+    },
+    hadGrant: false,
+  },
+  "semester-ending-colleague": {
+    label: "Semester pass ends within 7 days, a colleague's view",
+    access: {
+      hasAccess: true,
+      canManage: false,
+      plan: "team",
+      teacherCap: 5,
+      state: { kind: "semester", endsAt: GRANT_END, teacherCap: 5 },
+    },
+    hadGrant: false,
+  },
+  "program-trial-ending": {
+    label: "Program trial ends within 7 days",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "program",
+      teacherCap: 15,
+      state: { kind: "program_trial", endsAt: GRANT_END, teacherCap: 15 },
+    },
+    hadGrant: false,
+  },
+  "program-trial-ending-colleague": {
+    label: "Program trial ends within 7 days, a colleague's view",
+    access: {
+      hasAccess: true,
+      canManage: false,
+      plan: "program",
+      teacherCap: 15,
+      state: { kind: "program_trial", endsAt: GRANT_END, teacherCap: 15 },
     },
     hadGrant: false,
   },

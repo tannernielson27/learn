@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { BILLING_FIXTURES, type BillingFixtureName } from "@/lib/billing/billingFixtures";
@@ -12,6 +12,9 @@ function setup(
   const fixture = BILLING_FIXTURES[name];
   const checkoutAction = vi.fn(async () => answer);
   const portalAction = vi.fn(async () => answer);
+  const codeAction = vi.fn<
+    (state: BillingActionState, form: FormData) => Promise<BillingActionState>
+  >(async () => answer);
   render(
     <BillingSection
       access={{ ...fixture.access, canManage: overrides.canManage ?? fixture.access.canManage }}
@@ -20,9 +23,10 @@ function setup(
       confirmed={overrides.confirmed}
       checkoutAction={checkoutAction}
       portalAction={portalAction}
+      codeAction={codeAction}
     />,
   );
-  return { checkoutAction, portalAction, user: userEvent.setup() };
+  return { checkoutAction, portalAction, codeAction, user: userEvent.setup() };
 }
 
 const section = () => screen.getByRole("region", { name: "Billing" });
@@ -231,6 +235,83 @@ describe("BillingSection", () => {
     });
   });
 
+  describe("a semester pass (#663)", () => {
+    it("says when it ends and the plan, with no Stripe button", () => {
+      setup("semester");
+      expect(section()).toHaveTextContent("Semester pass, ends 30 April.");
+      expect(section()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+      for (const name of ["Manage billing", "Subscribe", "Start your free trial"]) {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+      }
+    });
+
+    it("a colleague reads the same and who manages billing, and is offered no code", () => {
+      setup("semester-individual");
+      expect(section()).toHaveTextContent("Your plan: Individual plan, for 1 teacher.");
+      expect(section()).toHaveTextContent("The person who started this workspace manages billing.");
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByText("Have a code?")).toBeNull();
+    });
+
+    it("thanks the founder after a confirmed Checkout", () => {
+      setup("semester", { confirmed: true });
+      expect(section()).toHaveTextContent("Thank you. Your semester pass has started.");
+    });
+  });
+
+  describe("Have a code? (#663)", () => {
+    it("is a quiet disclosure, closed, for the founder with no subscription or on a pass", () => {
+      for (const name of ["start-trial", "subscribe", "semester"] as const) {
+        setup(name);
+        const summary = screen.getByText("Have a code?");
+        expect(summary.tagName).toBe("SUMMARY");
+        expect(summary.closest("details")).not.toHaveAttribute("open");
+        expect(section()).not.toHaveTextContent(/\$69|\$199/);
+        cleanup();
+      }
+    });
+
+    it("is not offered during a trial or subscription, for free access, or without Stripe", () => {
+      for (const [name, overrides] of [
+        ["trial", {}],
+        ["active", {}],
+        ["payment-failed", {}],
+        ["free", {}],
+        ["colleague", {}],
+        ["start-trial", { configured: false }],
+        ["start-trial", { canManage: false }],
+      ] as const) {
+        setup(name, overrides);
+        expect(screen.queryByText("Have a code?")).toBeNull();
+        cleanup();
+      }
+    });
+
+    it("sends the typed code through its own action, and shows the one refusal", async () => {
+      const refusal =
+        "This code cannot be used. Check it and try again, or ask whoever gave it to you.";
+      const { user, codeAction, checkoutAction } = setup(
+        "start-trial",
+        {},
+        { status: "error", error: refusal },
+      );
+      await user.click(screen.getByText("Have a code?"));
+      const field = screen.getByLabelText("Code");
+      expect(field).toHaveAccessibleDescription(
+        "Type it as you were given it. It starts with SEM.",
+      );
+      expect(field).toHaveAttribute("autocomplete", "off");
+      await user.type(field, "sem-7k3m-9qrt-2vwx");
+      await user.click(screen.getByRole("button", { name: "Use code" }));
+      expect(codeAction).toHaveBeenCalledTimes(1);
+      expect(codeAction.mock.calls[0]![1].get("code")).toBe("sem-7k3m-9qrt-2vwx");
+      expect(checkoutAction).not.toHaveBeenCalled();
+      expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+      // The plan picker's form shows no refusal of its own.
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    });
+  });
+
   it("another teacher sees the status and who to ask, and no button", () => {
     setup("start-trial", { canManage: false });
     expect(section()).toHaveTextContent("The person who started this workspace manages billing.");
@@ -357,5 +438,117 @@ describe("BillingSection", () => {
       expect(button).not.toBeDisabled();
       finish({ status: "idle" });
     });
+  });
+});
+
+describe("BillingSection: switching plans (#662)", () => {
+  const IM = { plan: "individual", cadence: "month" } as const;
+  const IY = { plan: "individual", cadence: "year" } as const;
+  const TM = { plan: "team", cadence: "month" } as const;
+  const TY = { plan: "team", cadence: "year" } as const;
+  type Choice = typeof IM | typeof IY | typeof TM | typeof TY;
+
+  function renderSwitch(
+    name: BillingFixtureName,
+    current: Choice | null,
+    options: { canManage?: boolean; configured?: boolean; answer?: BillingActionState } = {},
+  ) {
+    const fixture = BILLING_FIXTURES[name];
+    const planChangeAction = vi.fn<
+      (state: BillingActionState, form: FormData) => Promise<BillingActionState>
+    >(async () => options.answer ?? { status: "idle" });
+    render(
+      <BillingSection
+        access={{ ...fixture.access, canManage: options.canManage ?? fixture.access.canManage }}
+        configured={options.configured ?? fixture.configured}
+        trialAvailable={fixture.trialAvailable}
+        checkoutAction={vi.fn()}
+        portalAction={vi.fn()}
+        current={current}
+        planChangeAction={planChangeAction}
+      />,
+    );
+    return { planChangeAction, user: userEvent.setup() };
+  }
+  const switchButtons = () =>
+    screen.queryAllByRole("button", { name: /^Switch to/ }).map((button) => button.textContent);
+  const NOTE = "To move to a smaller plan or to monthly, email support@learnursing.app.";
+
+  it("Individual monthly: the plan and cadence, three upgrades, and the line about the rest", () => {
+    renderSwitch("active-individual", IM);
+    expect(section()).toHaveTextContent("Your plan: Individual plan, for 1 teacher, paid monthly.");
+    expect(switchButtons()).toEqual([
+      "Switch to Team",
+      "Switch to annual, save $50.88 a year",
+      "Switch to Team annual, save $80.88 a year",
+    ]);
+    expect(section()).toHaveTextContent(NOTE);
+    expect(screen.getByRole("link", { name: "support@learnursing.app" })).toHaveAttribute(
+      "href",
+      "mailto:support@learnursing.app",
+    );
+  });
+
+  it("Team monthly offers annual; Individual annual offers Team", () => {
+    renderSwitch("active", TM);
+    expect(switchButtons()).toEqual(["Switch to annual, save $80.88 a year"]);
+    cleanup();
+    renderSwitch("active-individual", IY);
+    expect(switchButtons()).toEqual(["Switch to Team"]);
+    expect(section()).toHaveTextContent("paid yearly.");
+  });
+
+  it("Team annual: no switch, only the line about smaller plans and monthly", () => {
+    renderSwitch("active", TY);
+    expect(switchButtons()).toEqual([]);
+    expect(section()).toHaveTextContent(NOTE);
+  });
+
+  it("offers the switch during a free trial", () => {
+    renderSwitch("trial", TM);
+    expect(switchButtons()).toEqual(["Switch to annual, save $80.88 a year"]);
+  });
+
+  it("offers nothing to a colleague, without Stripe, once cancelled, or after a failed payment", () => {
+    const cases: [BillingFixtureName, { canManage?: boolean; configured?: boolean }][] = [
+      ["active", { canManage: false }],
+      ["active", { configured: false }],
+      ["ending", {}],
+      ["trial-cancelled", {}],
+      ["payment-failed", {}],
+    ];
+    for (const [name, options] of cases) {
+      renderSwitch(name, TM, options);
+      expect(switchButtons()).toEqual([]);
+      expect(section()).not.toHaveTextContent(NOTE);
+      cleanup();
+    }
+  });
+
+  it("offers nothing for a price it does not sell", () => {
+    renderSwitch("active", null);
+    expect(switchButtons()).toEqual([]);
+    expect(section()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+  });
+
+  it("sends the target plan and cadence, and says what changed", async () => {
+    const { planChangeAction, user } = renderSwitch("active-individual", IM, {
+      answer: { status: "done", message: "Your plan is now the Team plan, paid yearly." },
+    });
+    await user.click(screen.getByRole("button", { name: /Switch to Team annual/ }));
+    const form = planChangeAction.mock.calls[0][1];
+    expect(form.get("plan")).toBe("team");
+    expect(form.get("cadence")).toBe("year");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Your plan is now the Team plan, paid yearly.",
+    );
+  });
+
+  it("words a refusal", async () => {
+    const { user } = renderSwitch("active-individual", IM, {
+      answer: { status: "error", error: "Too many tries. Wait a few minutes, then try again." },
+    });
+    await user.click(screen.getByRole("button", { name: "Switch to Team" }));
+    expect(await screen.findByText(/Too many tries/)).toBeInTheDocument();
   });
 });

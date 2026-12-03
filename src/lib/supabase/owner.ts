@@ -4,7 +4,7 @@ import type { PersonRow } from "@/lib/owner/people";
 import type { Database } from "./database.types";
 
 /**
- * The owner's database calls (#687, migration 20261206000200_platform_owners). Service role only:
+ * The owner's database calls (#687, migration 20261207000200_platform_owners). Service role only:
  * each function is granted to `service_role` and nobody else, and each checks the owner id it is
  * given against `private.platform_owners` again.
  *
