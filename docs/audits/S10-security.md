@@ -846,6 +846,52 @@ The sign-in link and code, the password reset and the class invite are sent by t
   (forged Host, no account, suppressed, log down, nothing with an address in the console). The
   Mailpit e2e specs run in CI only.
 
+## Owner People page and Add a person (#687)
+
+`20261207000200_platform_owners.sql`, `/owner/people` and `/owner/sign-in-again`. The first page
+with reach over every account (ADR 0021 §1), so it is gated three times: the table only the SQL
+editor writes, a server check on every layout, page and Server Function, and a recent sign-in for
+every change.
+
+| Table                     | anon | Student | Author | Enforced by                                                                                                     | Verdict |
+| ------------------------- | ---- | ------- | ------ | --------------------------------------------------------------------------------------------------------------- | ------- |
+| `private.platform_owners` | none | none    | none   | RLS on, no policy; `revoke all` from anon, authenticated **and service_role**; written only from the SQL editor | OK      |
+
+| Function                                                    | Who           | Returns                    | Enforcing line                                                                                                                                                                                                                  | Verdict |
+| ----------------------------------------------------------- | ------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `private.is_platform_owner(profile)`                        | none directly | boolean                    | revoked from every API role, the service role included; the one check every function below and the app's gate go through                                                                                                        | OK      |
+| `is_platform_owner(profile)`                                | service_role  | boolean                    | the app passes the verified token's `sub`, never a value from the request                                                                                                                                                       | OK      |
+| `owner_list_people(owner, search, limit, offset)`           | service_role  | one row per account        | raises 42501 unless `owner` is a platform owner; search matched literally (`%` and `_` escaped); limit 1 to 200                                                                                                                 | OK      |
+| `owner_add_person(owner, email, name, destination, reason)` | service_role  | outcome word, profile, org | answers `not_owner` unless `owner` is one; locks the profile row; refuses a student and an account that teaches anywhere else (never moved, never a second workspace); the shared workspace by `make_instructor`'s lock and org | OK      |
+
+| Surface                                    | Check                                                                                                                                                                                                        | Verdict |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `/owner/**` layout and pages               | `requireOwner` (`src/lib/owner/gate.ts`): verified token (`getClaims`), then `is_platform_owner` with the service role. Anyone else, a visitor included, gets the ordinary not-found page; no redirect hints | OK      |
+| `addPersonAction`, `sendInviteAgainAction` | `requireRecentOwner` first: the owner check, then the token's `amr` authentication time within 15 minutes, else `/owner/sign-in-again`; then 30 an hour per owner (`owner_add_person` bucket), fails closed  | OK      |
+| `signInAgainAction`                        | `requireOwner`, then signs this browser out (`scope: local`) and redirects to `/sign-in?next=/owner/people`                                                                                                  | OK      |
+| People link in the author account menu     | drawn only when `is_platform_owner` answers true for the viewer; any error is false                                                                                                                          | OK      |
+
+- **Recent sign-in.** The latest `amr` timestamp of the verified access token: set when a password,
+  link or code is used and kept through refreshes. Not `iat` (a refresh moves it) and not
+  `auth.users.last_sign_in_at` (another device moves it). A token with no `amr` timestamps is
+  stale. `recentSignIn.test.ts`, `gate.test.ts`, `people/actions.test.ts`.
+- **Source checks.** `src/app/owner/guard.test.ts` reads every page, layout and Server Function
+  under `/owner` and fails if the first thing awaited is not the gate, since a layout does not stop
+  its page from rendering (`src/proxy.ts`, the gallery).
+- **Accounts.** Made with the admin API, `email_confirm: true`, no password, marked
+  `learn_email_unconfirmed`, so the emailed link confirms it and asks for a password first. An
+  existing account is used only when `owner_add_person` allows it (no role, no workspace); one the
+  app made for a refused add is deleted again. Send again reads the address from the account by
+  id, never from the form.
+- **Free access.** Their own workspace gets an `exempt` grant with `granted_by` `owner:<owner id>`
+  and the reason typed; a teacher cannot read `reason` or `granted_by` (column grants, #659).
+- **Email.** `owner_invite` through `sendLoggedEmail`, the owner as `caused_by`; the link is built on
+  the canonical origin (`canonicalSiteOrigin`), never the request's Host, and only for the account
+  just added (`generateLink` naming another account sends nothing). No address in any log line.
+- **Tested:** pgTAP `platform_owners.test.sql` (51 checks) against the migration applied twice on a
+  local Postgres 16 with stub roles, a stub `auth` schema and a minimal pgTAP stand-in; its first
+  real run is CI's `db` job.
+
 ## Still open
 
 - **#178**: drop the open select policy on `live.session_public_state`. It is blocked on the owner

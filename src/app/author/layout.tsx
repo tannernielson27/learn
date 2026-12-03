@@ -10,6 +10,8 @@ import { ACCOUNT_PATH } from "@/lib/auth/accountPaths";
 import { shownName } from "@/lib/auth/displayName";
 import { readBillingBanner } from "@/lib/billing/requestAccess";
 import { readViewer } from "@/lib/classes/viewer";
+import { isPlatformOwnerViewer } from "@/lib/owner/gate";
+import { OWNER_PEOPLE_PATH } from "@/lib/owner/paths";
 import { accountInitials } from "@/lib/ui/initials";
 import { signOut } from "./actions";
 
@@ -22,6 +24,9 @@ export default async function AuthorLayout({ children }: LayoutProps<"/author">)
   // #522: a teacher's billing state, read once for the request and shared with the workspace
   // page's Billing section. Nothing is read for anyone else, and nothing without Stripe set up.
   const banner = teaches ? await readBillingBanner(viewer.supabase) : null;
+  // #687: the People page is for platform owners only, so only they are shown the way to it. The
+  // page checks again for itself; this only decides whether to draw the link.
+  const owner = signedIn ? await isPlatformOwnerViewer(viewer.userId) : false;
 
   return (
     // The header's links ask the page first, so leaving unsaved work (in the case study builder)
@@ -53,6 +58,11 @@ export default async function AuthorLayout({ children }: LayoutProps<"/author">)
                   <GuardedLink href={ACCOUNT_PATH} className={MENU_ITEM_CLASSES}>
                     Account
                   </GuardedLink>
+                  {owner ? (
+                    <GuardedLink href={OWNER_PEOPLE_PATH} className={MENU_ITEM_CLASSES}>
+                      People
+                    </GuardedLink>
+                  ) : null}
                   {/* #269: the guides are public pages outside /author. */}
                   <GuardedLink href="/help" className={MENU_ITEM_CLASSES}>
                     Help
