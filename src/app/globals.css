@@ -455,3 +455,25 @@
     transform: scaleX(0.85);
   }
 }
+
+/* /pricing's annual or monthly choice (#667). The markup holds both prices; CSS shows the one
+   whose radio is checked, so it works with no JavaScript. Annual is checked in the markup and is
+   the default here too, so a browser without :has() shows annual and nothing else. A swapped
+   price fades in (opacity only); under reduced motion the fade is 80ms. */
+@layer components {
+  [data-cadence-picker] [data-cadence="month"],
+  [data-cadence-picker]:has(input[name="cadence"][value="month"]:checked) [data-cadence="year"] {
+    display: none;
+  }
+  [data-cadence-picker]:has(input[name="cadence"][value="month"]:checked) [data-cadence="month"] {
+    display: block;
+  }
+  [data-cadence-picker] [data-cadence] {
+    animation: fade-in var(--duration-base) var(--ease-out-expo) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-cadence-picker] [data-cadence] {
+      animation-duration: 80ms;
+    }
+  }
+}
