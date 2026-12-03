@@ -18,6 +18,7 @@ export const REQUIRED_ENV = [
   { name: "RESEND_API_KEY", docs: "§7.7 step 6" },
   { name: "EMAIL_FROM", docs: "§7.7 step 6" },
   { name: "SITE_URL", docs: "§7.7 step 6" },
+  { name: "RESEND_WEBHOOK_SECRET", docs: "§7.7 step 8" },
   { name: "CRON_SECRET", docs: "§7.8 step 2" },
 ] as const;
 

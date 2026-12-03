@@ -44,7 +44,7 @@ export function AccountSettings({ email, sections, home, landmark = true }: Acco
               <h2 id={`${section.id}-heading`} className={`mb-4 ${SECTION_HEADING_CLASSES}`}>
                 {section.title}
               </h2>
-              {section.body}
+              <div>{section.body}</div>
             </section>
           ))}
           <p className="border-t border-line pt-6">

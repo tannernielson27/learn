@@ -1,20 +1,45 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMemoryMailer } from "@/lib/email/memory";
+import { createMemoryEmailLog } from "@/lib/email/memoryLog";
+import { createLoggedEmailSender } from "@/lib/email/send";
+import { CLASS_INVITE_SUBJECT } from "@/lib/email/templates/classInvite";
 import { sendInviteLink, type InviteLinkDeps } from "./inviteLink";
 
 const TOKEN = "AbC_-0123456789abcdefghijklmnopq";
 const CLASS_ID = "00000000-0000-0000-0000-0000002050c1";
-const INPUT = {
-  email: "nurse@school.edu",
-  classId: CLASS_ID,
-  token: TOKEN,
-  origin: "https://learn.example",
-};
+const USER_ID = "00000000-0000-4000-8000-0000000002a5";
+const INPUT = { email: "nurse@school.edu", classId: CLASS_ID, token: TOKEN };
+
+// A forged Host at production: the link must still be on SITE_URL (#304).
+const FORGED = new Headers({ host: "evil.example", "x-forwarded-proto": "https" });
+const PRODUCTION = { VERCEL_ENV: "production", SITE_URL: "https://learn.example" };
 
 function deps(createError: { code?: string; status?: number } | null = null) {
-  return {
+  const mailer = createMemoryMailer();
+  const log = createMemoryEmailLog();
+  const d = {
+    requestHeaders: FORGED,
+    env: PRODUCTION,
     createUser: vi.fn(async () => ({ error: createError })),
-    sendLink: vi.fn(async () => ({ error: null as { code?: string; status?: number } | null })),
+    generateLink: vi.fn(async () => ({
+      data: {
+        properties: { hashed_token: "hash-205", email_otp: "123456" } as {
+          hashed_token?: string;
+          email_otp?: string;
+        } | null,
+        user: { id: USER_ID },
+      },
+      error: null as { code?: string; status?: number } | null,
+    })),
+    send: createLoggedEmailSender({ mailer, log }),
   } satisfies InviteLinkDeps;
+  return { ...d, mailer, log };
+}
+
+function linkSent(d: ReturnType<typeof deps>): URL {
+  const [message] = d.mailer.sent();
+  expect(message).toBeDefined();
+  return new URL(message!.text.match(/https:\/\/\S+\/auth\/confirm\?\S+/)![0]);
 }
 
 const logged = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -34,39 +59,56 @@ describe("sendInviteLink", () => {
     });
   });
 
-  it("sends a new student's link on to the student home", async () => {
+  it("mails the class invite email from the app, kind class_invite, with the link and the code", async () => {
     const d = deps();
     await sendInviteLink(INPUT, d);
-    expect(d.sendLink).toHaveBeenCalledWith({
+    expect(d.generateLink).toHaveBeenCalledExactlyOnceWith({
+      type: "magiclink",
       email: "nurse@school.edu",
-      redirectTo: "https://learn.example/auth/confirm?next=%2Flearn",
     });
+    const [message] = d.mailer.sent();
+    expect(message).toMatchObject({ to: "nurse@school.edu", subject: CLASS_INVITE_SUBJECT });
+    expect(message!.text).toContain("123456");
+    expect(d.log.rows()).toEqual([
+      expect.objectContaining({ kind: "class_invite", profileId: USER_ID, status: "sent" }),
+    ]);
+  });
+
+  it("sends a new student's link on to the student home, on the canonical origin", async () => {
+    const d = deps();
+    await sendInviteLink(INPUT, d);
+    const link = linkSent(d);
+    expect(link.origin).toBe("https://learn.example");
+    expect(link.pathname).toBe("/auth/confirm");
+    expect(link.searchParams.get("next")).toBe("/learn");
+    expect(link.searchParams.get("token_hash")).toBe("hash-205");
+    expect(link.searchParams.get("type")).toBe("email");
   });
 
   it("sends an existing account back to the invite, where it joins with one tap or is told it is an instructor", async () => {
     const d = deps({ code: "email_exists", status: 422 });
     await sendInviteLink(INPUT, d);
-    expect(d.sendLink).toHaveBeenCalledWith({
-      email: "nurse@school.edu",
-      redirectTo: `https://learn.example/auth/confirm?next=%2Fc%2F${TOKEN}`,
-    });
+    expect(linkSent(d).searchParams.get("next")).toBe(`/c/${TOKEN}`);
     expect(logged).not.toHaveBeenCalled();
   });
 
   it("sends nothing when the account could not be created for any other reason, and logs it without the address", async () => {
     const d = deps({ code: "unexpected_failure", status: 500 });
     await sendInviteLink(INPUT, d);
-    expect(d.sendLink).not.toHaveBeenCalled();
+    expect(d.generateLink).not.toHaveBeenCalled();
+    expect(d.mailer.sent()).toHaveLength(0);
     expect(logged).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logged.mock.calls)).not.toContain("nurse@school.edu");
   });
 
-  it("logs a failed send without the address", async () => {
+  it("logs a failed link without the address, and sends nothing", async () => {
     const d = deps();
-    d.sendLink.mockResolvedValueOnce({
-      error: { code: "over_email_send_rate_limit", status: 429 },
+    d.generateLink.mockResolvedValueOnce({
+      data: { properties: null, user: { id: USER_ID } },
+      error: { code: "unexpected_failure", status: 500 },
     });
     await sendInviteLink(INPUT, d);
+    expect(d.mailer.sent()).toHaveLength(0);
     expect(logged).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logged.mock.calls)).not.toContain("nurse@school.edu");
   });

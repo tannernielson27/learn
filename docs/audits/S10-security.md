@@ -791,6 +791,61 @@ the assignment reminders now send through.
   with stub roles, a stub `auth.users`/`profiles` and a minimal pgTAP stand-in; its first real
   run is CI's `db` job.
 
+## Resend webhook (#685)
+
+`POST /api/webhooks/resend` (`src/lib/email/resendWebhook.ts`). Public by necessity: Resend calls
+it with no session. Outside `src/proxy.ts`'s production matcher, as the Stripe webhook is.
+
+| Route                       | anon                             | Student | Author | Enforced by                                                                                                                                                                                                                                                                                                            | Verdict |
+| --------------------------- | -------------------------------- | ------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `POST /api/webhooks/resend` | only with a valid Svix signature | same    | same   | `RESEND_WEBHOOK_SECRET` unset: 503 before the body is read. HMAC-SHA256 over `id.timestamp.rawBody`, `timingSafeEqual` against each `v1,` entry, timestamp within 5 minutes either way; anything else 400 before the JSON is parsed. Writes only through `set_email_status` and `add_email_suppression` (service role) | OK      |
+
+- **What a valid event can do.** Move one `email_log` row forward by Resend's id (never back, never
+  out of a final status) and, on a complaint or a permanent bounce, add the recipients Resend names
+  to the do-not-send list. Nothing is read back to the caller: every body is a fixed string.
+- **Replays.** A captured request is refused after 5 minutes. Within them it changes nothing:
+  both writes are idempotent. Svix's message id is not stored (ADR 0021 asked for "each event id
+  once"; the idempotent writes give the same result without a table).
+- **Another app's events.** Findamine shares the Resend account. Its email ids match no row:
+  answered 200 with no write and no log line, and never suppressed.
+- **No rate limit.** Like the Stripe webhook, and on purpose: an unsigned request costs one HMAC
+  and no database round trip, while a limiter would cost a round trip on every request and could
+  refuse Resend's own bursts.
+- **Logs.** Svix message id, event type, Resend email id, suppression reason and a
+  `<function>: <code>` error at most. Never an address, a subject, a bounce message or the
+  secret (`resendWebhook.test.ts` feeds addresses into every error path and checks the log).
+- **Tested:** `resendWebhook.test.ts` signs real Svix HMACs in the test: valid, wrong secret,
+  tampered body, stale and future timestamps, several signatures with one valid, each missing
+  header, unset secret; every event's status; hard and soft bounces; an unknown id.
+
+## Auth email from the app mailer (#686)
+
+The sign-in link and code, the password reset and the class invite are sent by the app
+(`src/lib/auth/authEmail.ts`), not by Supabase Auth (ADR 0021 §2). No migration.
+
+| Where                                                                      | Who    | Enforcing line                                                                                                                                                                                                                                                                                                                                                                                                                                    | Verdict |
+| -------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `requestSignInLink`, `requestPasswordReset` (`src/app/sign-in/actions.ts`) | anyone | the same per-IP, per-address-and-caller and per-address counters as before, shared by both, before anything reaches Supabase; then `after()`: `auth.admin.generateLink({ type: "recovery" })`, which GoTrue refuses for an address with no account and which makes nothing. Every answer, refused or sent, account or none, outage or not, is the same `sent`, and the work follows the answer, so neither the answer nor its timing is an oracle | OK      |
+| `requestInviteLink` (`src/app/c/[token]/actions.ts`)                       | anyone | unchanged counting and token check; in `after()`, `createUser` with `learn_invite` (new address only) then `generateLink({ type: "magiclink" })` for that account; the email is the app's, kind `class_invite`                                                                                                                                                                                                                                    | OK      |
+| The link                                                                   | -      | built on `canonicalSiteOrigin` (`SITE_URL` in production), never the request's Host; `next` through `safeNextPath`; `/auth/confirm` still only renders a POST button (#305) and only accepts `type=email`. The token hash and the code never reach a log line                                                                                                                                                                                     | OK      |
+
+- **Log down, still sent (MEDIUM, accepted, owner decision for #686).** These three pass
+  `requireLog: false`: when `log_email_send` cannot be written the email goes anyway through the
+  mailer, with no row and no suppression check, and `[email] sending without the email log` names
+  the kind only. Deliverability of the way in beats bookkeeping. A suppressed address the log does
+  answer for is still refused, so a person whose address hard-bounced gets no sign-in email until
+  the owner lifts it; the password still works.
+- **Mail volume (LOW, accepted).** Supabase's project-wide email limit no longer sees these emails.
+  What bounds them is the app's per-caller and per-address limits (docs/05 §7.7 step 4) and only
+  addresses that have an account are mailed; there is no deployment-wide count of sign-in emails,
+  so Resend's daily quota is the last ceiling. A follow-up can add one like `welcomeLimit`.
+- **Code verification unchanged.** The 6-digit code is `generateLink`'s `email_otp`, verified by
+  `verifyOtp({ email, token, type: "email" })`, which GoTrue checks against both the confirmation
+  and the recovery token; the per-caller and per-address code limits (`signInCodeLimit`) apply.
+- **Tested:** `authEmail.test.ts`, `inviteLink.test.ts`, the two action suites and `send.test.ts`
+  (forged Host, no account, suppressed, log down, nothing with an address in the console). The
+  Mailpit e2e specs run in CI only.
+
 ## Signed-in devices (#705, S19)
 
 - **Reads:** `public.list_my_sessions()` (`20261208000200_account_devices.sql`), security definer
