@@ -78,6 +78,9 @@ export const RATE_LIMIT_BUCKETS = [
   "owner_add_person",
   // #706: "Download your data", one file per account in ten minutes (`src/lib/account/exportLimit.ts`).
   "account_export",
+  // #708: "Delete your account" confirmations, per account, failing closed
+  // (`src/lib/account/deleteLimit.ts`).
+  "account_delete",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];

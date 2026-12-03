@@ -32,8 +32,10 @@ select is(
   (select array_agg(e.enumlabel::text order by e.enumsortorder)
      from pg_enum e where e.enumtypid = 'private.email_kind'::regtype),
   array['sign_in', 'sign_in_code', 'reset', 'class_invite', 'welcome', 'workspace_invite',
-        'reminder', 'access_granted', 'access_revoked', 'owner_invite', 'digest'],
-  'private.email_kind has the eleven kinds'
+        'reminder', 'access_granted', 'access_revoked', 'owner_invite', 'digest',
+        -- #708 (20261208000400_account_deletion) adds the three account deletion notices.
+        'account_deletion_requested', 'account_deletion_reminder', 'account_deleted'],
+  'private.email_kind has the fourteen kinds'
 );
 
 select is(

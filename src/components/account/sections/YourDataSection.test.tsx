@@ -46,4 +46,29 @@ describe("YourDataSection", () => {
     );
     expect(container.querySelector("#download-your-data")).not.toBeNull();
   });
+
+  it("offers Delete your account after the download, with what it means", () => {
+    render(<>{YourDataSection({ viewer: viewer("instructor"), demo: false })}</>);
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Download your data", "Delete your account"]);
+    expect(screen.getByText(/passes to a colleague, or closes/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Delete your account" })).toHaveAttribute(
+      "href",
+      "/account/delete",
+    );
+  });
+
+  it("tells a student and an account with no role what deleting means", () => {
+    const { unmount } = render(<>{YourDataSection({ viewer: viewer("student"), demo: false })}</>);
+    expect(screen.getByText(/You leave your classes/)).toBeVisible();
+    unmount();
+    render(<>{YourDataSection({ viewer: viewer(null), demo: false })}</>);
+    expect(screen.getByText("Your account is locked for 14 days and then deleted.")).toBeVisible();
+  });
+
+  it("offers the demo account no way to delete it", () => {
+    render(<>{YourDataSection({ viewer: viewer("student"), demo: true })}</>);
+    expect(screen.getByText(/so it cannot be deleted/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Delete your account" })).toBeNull();
+  });
 });

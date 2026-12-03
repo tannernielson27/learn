@@ -981,6 +981,42 @@ function grants `exempt`.
   stand-in; `platform_owners`, `audit_events`, `program_grants`, `beta_passes`, `billing` and
   `plans` give the same result with the migration there. Its first real run is CI's `db` job.
 
+## Delete your account (#708)
+
+`20261208000400_account_deletion.sql`, `/account/delete` and `POST /api/cron/account-deletion`.
+Asking writes one row and changes nothing else, so Cancel deletion restores everything; the daily
+job does the deletion.
+
+| Table                           | anon | Student  | Author   | Enforced by                                                                                        | Verdict |
+| ------------------------------- | ---- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------- |
+| `public.account_deletions`      | none | own read | own read | RLS `profile_id = auth.uid()`; select on four columns only; no insert, update or delete for anyone | OK      |
+| `private.account_deletion_mail` | none | none     | none     | RLS on, no policy, no grant to any API role                                                        | OK      |
+
+| Function                                                                                           | Who           | Enforcing line                                                                                                                        | Verdict |
+| -------------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `request_account_deletion(successor, close)`                                                       | authenticated | acts for `auth.uid()` only (42501 without one); the successor must be a teacher of the caller's own workspace; refusals write nothing | OK      |
+| `cancel_account_deletion()`, `account_deletion_preview()`                                          | authenticated | `auth.uid()` only; the preview lists colleague names a teacher already sees on the member list                                        | OK      |
+| `due_account_deletion_mail()`, `record_account_deletion_mail(id, log)`                             | service_role  | the cron route, after the bearer secret                                                                                               | OK      |
+| `private.delete_account`, `run_account_deletions`, `deletion_pending`, the route call and schedule | none          | revoked from every API role, the service role included; pg_cron runs them as the owner                                                | OK      |
+
+- **The lock.** `private.is_author()` and `private.current_org_id()` answer as for an account with
+  no workspace while a deletion is pending, so no workspace row is read or written through RLS by a
+  locked teacher, whatever token they hold. The app sends a pending account to `/account/delete`
+  from `readViewer`, `authorForRoute` and every sign-in path (`signedInTarget`). Asking signs out
+  the account's other devices (their `auth.sessions` rows). Students' own definer functions are not
+  guarded: what a locked student could still change is their own, and it goes on the day.
+- **Confirming.** The typed sign-in address, checked on the server; 5 tries per account in 15
+  minutes (`account_delete`, failing closed); the demo account is refused.
+- **The session guard.** `sessions_guard_change` now has a `WHEN` clause that skips it while
+  `learn.host_handover` is `on`. Only `private.delete_account` sets it, transaction-local, around
+  the one update that hands a deleted teacher's sessions to a colleague; no API role can run SQL.
+- **What stays.** Audit events keep the account id, never a name; email log rows keep
+  `sha256:<hex>` of the address in place of it; a student's live answers keep the row with the
+  name "Deleted student" and no account.
+- **Tested:** pgTAP `account_deletion.test.sql` (60 checks) against the migration applied twice on
+  a local Postgres 16 with stub roles, a stub `auth` schema and a minimal pgTAP stand-in; every
+  other pgTAP file gives the same result with it there. Its first real run is CI's `db` job.
+
 ## Still open
 
 - **#178**: drop the open select policy on `live.session_public_state`. It is blocked on the owner

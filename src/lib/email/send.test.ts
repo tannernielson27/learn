@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryMailer } from "./memory";
 import { createMemoryEmailLog } from "./memoryLog";
 import {
+  EMAIL_KINDS,
+  REQUIRED_EMAIL_KINDS,
   createLoggedEmailSender,
   sendLoggedEmail,
   type EmailLogStore,
@@ -314,5 +316,16 @@ describe("createMemoryEmailLog", () => {
     await log.finish(id, { resendId: "re_1" });
     await log.finish(id, { errorKind: "network" });
     expect(log.rows()[0]).toMatchObject({ status: "sent", resendId: "re_1", errorKind: null });
+  });
+});
+
+describe("required kinds (#708)", () => {
+  it("are the three account deletion notices, and each is a kind the log knows", () => {
+    expect([...REQUIRED_EMAIL_KINDS].sort()).toEqual([
+      "account_deleted",
+      "account_deletion_reminder",
+      "account_deletion_requested",
+    ]);
+    for (const kind of REQUIRED_EMAIL_KINDS) expect(EMAIL_KINDS).toContain(kind);
   });
 });
