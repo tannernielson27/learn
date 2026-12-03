@@ -33,6 +33,7 @@ function envSnapshot() {
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     EMAIL_FROM: process.env.EMAIL_FROM,
     SITE_URL: process.env.SITE_URL,
+    RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET,
     VERCEL_ENV: process.env.VERCEL_ENV,
     CRON_SECRET: process.env.CRON_SECRET,
     DEMO_ACCOUNT_EMAIL: process.env.DEMO_ACCOUNT_EMAIL,
