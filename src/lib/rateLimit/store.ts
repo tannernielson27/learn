@@ -73,6 +73,8 @@ export const RATE_LIMIT_BUCKETS = [
   // (`src/lib/ai/draftLimit.ts`).
   "ai_draft_rationale",
   "ai_draft_variant",
+  // #706: "Download your data", one file per account in ten minutes (`src/lib/account/exportLimit.ts`).
+  "account_export",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];
