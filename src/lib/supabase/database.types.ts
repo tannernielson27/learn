@@ -2283,6 +2283,7 @@ export type Database = {
         Returns: Json;
       };
       is_email_suppressed: { Args: { p_email: string }; Returns: boolean };
+      is_platform_owner: { Args: { p_profile: string }; Returns: boolean };
       issue_beta_pass: {
         Args: {
           p_created_by: string;
@@ -2633,6 +2634,48 @@ export type Database = {
           joined_at: string;
           profile_id: string;
           role: Database["public"]["Enums"]["org_role"];
+        }[];
+      };
+      owner_add_person: {
+        Args: {
+          p_destination: string;
+          p_email: string;
+          p_name: string;
+          p_owner: string;
+          p_reason?: string;
+        };
+        Returns: {
+          org_id: string;
+          outcome: string;
+          profile_id: string;
+        }[];
+      };
+      owner_list_people: {
+        Args: {
+          p_limit?: number;
+          p_offset?: number;
+          p_owner: string;
+          p_search?: string;
+        };
+        Returns: {
+          access_ends_at: string;
+          access_plan: string;
+          access_source: string;
+          access_status: string;
+          created_at: string;
+          display_name: string;
+          email: string;
+          email_confirmed: boolean;
+          last_email_at: string;
+          last_email_kind: string;
+          last_email_status: string;
+          last_sign_in_at: string;
+          org_id: string;
+          org_name: string;
+          org_shared: boolean;
+          profile_id: string;
+          role: string;
+          total_count: number;
         }[];
       };
       participant_link: {

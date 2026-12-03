@@ -230,7 +230,7 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 79  | `20261205000100_access_reminders`               | reminders before a pass, Program trial or contract ends; daily pg_cron job (#665, §7.8)    | **not applied**            |
 | 80  | `20261206000100_program_founder_confirmed`      | a Program grant finds only a confirmed founder address (#664 follow-up)                    | **not applied**            |
 | 81  | `20261207000100_email_log`                      | a log row per app email, the do-not-send list; addresses blanked at 180 days (#684)        | **not applied**            |
-| 82  | `20261207000200_platform_owners`                | platform owners for the owner-only People page; Add a person (#687, ADR 0021)              | **not applied**            |
+| 82  | `20261207000200_platform_owners`                | platform owners, the owner's People list and Add a person, service role only (#687)        | **not applied**            |
 | 83  | `20261207000300_audit_events`                   | append-only audit trail of owner, workspace, role and grant changes (#688, ADR 0021)       | **not applied**            |
 | 84  | `20261207000400_owner_grants`                   | free access given and revoked from the People page (#689, ADR 0021)                        | **not applied**            |
 | 91  | `20261208000700_email_change_kinds`             | email log kinds for an address change; Cancel drops the caller's own pending change (#704) | **not applied**            |
@@ -360,7 +360,7 @@ pnpm exec supabase db reset     # drops, recreates, applies all migrations in or
 
 `db reset` prints each migration as it applies it and stops at the first failure. It also runs `seed.sql` and `seed-demo.sql`, so a green run proves the sample content and the local demo account still load against the current schema. Afterwards `pnpm db:types` regenerates `src/lib/supabase/database.types.ts`; CI fails if the committed file differs.
 
-### 7.6 Adding a colleague: by invitation in the app, or by hand to the shared workspace
+### 7.6 Adding a colleague: by invitation in the app, or on the owner's People page
 
 > **ADR 0021 replaces the by-hand steps below once S18 ships**: the owner adds and removes people in the shared workspace on the owner-only People page (`/owner/people`, #687, #688), which emails them, and `make_instructor` is kept one release as a fallback. Until then, follow this section.
 
@@ -376,7 +376,7 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
 
 **What is still by hand.**
 
-- **The shared workspace.** Nobody can be invited into the shared LeaRN workspace, the one `seed.sql` made: it has AI import on, so who joins it stays the owner's decision. Its Workspace page shows the members and says so. The two steps below are the only way in.
+- **The shared workspace.** Nobody can be invited into the shared LeaRN workspace, the one `seed.sql` made: it has AI import on, so who joins it stays the owner's decision. Its Workspace page shows the members and says so. The owner adds a teacher there on the People page (below); `make_instructor` stays as the fallback.
 - **Removing a colleague from the shared workspace.** There is no removal there in the app, and no written procedure yet. A member who should lose access is an owner step in the SQL editor; write it down here the first time it is needed.
 - **A workspace whose founder is gone.** Only the founder can remove (below). If the founder's account is deleted, `orgs.founder_id` becomes null and nobody in the app can; naming a new one is `update public.orgs set founder_id = '<profile id>' where id = '<org id>';`, for a profile that is an instructor of that workspace.
 - **Moving a teacher out of the shared workspace**, handing a workspace to another founder, and raising a workspace past 10 members: not available.
@@ -387,7 +387,24 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
 1. **Remove.** The teacher who started a self-registered workspace sees "Started this workspace" on their own row and **Remove** on every other. Confirming takes the colleague out at once and puts them in a new, empty workspace of their own, as if they had just signed up. What they made stays. A live session they were hosting ends, invitations they had sent that nobody accepted are revoked, and so is any invitation into the workspace still waiting at their own address. They are signed out everywhere and sign in again with the same password. Removal is not a ban: any teacher still in the workspace can invite them back.
 2. **Move.** A teacher who already has a workspace and opens an invitation is shown the workspace they would leave, with a count of its item banks and classes, and a box to tick. They are refused instead, with the reason, when they teach in the shared workspace, when they started their workspace and other teachers are still in it, or when they are its only teacher and it still has a student in a class, an assignment that has not closed or a live session that has not ended. Nothing in the workspace they leave is deleted or comes with them. Their other browsers are signed out. A workspace left with no teacher takes no new student: its class links and codes answer as a link that leads nowhere.
 
-**The shared workspace: two steps, since #204.** A new account, however it was made, gets a profile with **no org and no role**: it can sign in, lands on the welcome page, and row level security shows it nothing. Do this before the colleague signs up as a teacher: `make_instructor` puts an account in the shared workspace only if it has no workspace yet, so one that has already set up its own stays where it is. Adding one is two steps:
+**Add a person: the owner's People page (#687, ADR 0021).** This replaces Dashboard → Add user and `make_instructor` for the shared workspace, and adds a second destination: a teacher with a workspace of their own and free access. It needs row 82 pushed (§7.2) and the owner step below.
+
+1. **Owner step, once, after row 82 is pushed.** Dashboard → SQL Editor, in each project, with the owner's own sign-in address:
+
+   ```sql
+   insert into private.platform_owners (profile_id, note)
+   select id, 'owner' from auth.users where lower(email) = lower('<owner address>')
+   on conflict (profile_id) do nothing;
+   ```
+
+   Nothing in the app adds or removes an owner; this table is written only here. A second owner is a second run with their address; removing one is `delete from private.platform_owners where profile_id = (select id from auth.users where lower(email) = lower('<address>'));`. Being an owner is not the workspace `admin` role and gives nothing inside a workspace.
+
+2. **Open `/owner/people`** (signed in as the owner: **People** in the account menu on any teacher page). Anyone else, signed in or not, gets the ordinary not-found page. The page lists every account: address, name, role, workspace (marked shared), access, whether the address is confirmed, sign-up, last sign-in and the latest email with its status. The search box matches an address or a name.
+3. **Add a person:** their address, their name, and where they go: **Teacher in the shared LeaRN workspace**, or **Teacher with their own workspace and free access** (then a reason, kept on the grant). Changes need a sign-in within the last 15 minutes (the session's own authentication time, the access token's `amr`); an older one is asked to sign in again and comes back to the page. 30 adds or resends an hour per owner.
+4. The app makes the account (confirmed for Auth, no password, marked unconfirmed for the app) or finds the one the address already has, and `owner_add_person` puts it there: the shared workspace exactly as `make_instructor` does, or a new self-registered workspace named after them, founded by them, with an `exempt` access grant (`granted_by` `owner:<owner's profile id>`). It refuses a student's address and an account that already teaches anywhere else, and says so; nothing changes. An account the app made for a refused add is deleted again.
+5. They get an email (kind `owner_invite` in the email log) with a link on the canonical origin: it signs them in, asks them to choose a password, then opens the library. If the email does not send, the page says **Added, but the email did not send** and offers **Send again**; the account is already where it should be.
+
+**The fallback for one release: `make_instructor` in the SQL editor (#204).** A new account, however it was made, gets a profile with **no org and no role**: it can sign in, lands on the welcome page, and row level security shows it nothing. Do this before the colleague signs up as a teacher: `make_instructor` puts an account in the shared workspace only if it has no workspace yet, so one that has already set up its own stays where it is. Adding one by hand is two steps, and the person gets no email from either:
 
 1. Dashboard → Authentication → Users → **Add user**, their address, **Auto Confirm User on**.
 2. Dashboard → SQL Editor, in the same project:
@@ -396,7 +413,7 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
    select private.make_instructor('person@example.com');
    ```
 
-It finds the account by address (any letter case), puts it in the org (`seed.sql`'s, or a new "LeaRN" org on a project that has none) and makes it an instructor. An admin stays an admin, running it twice is harmless, and an address with no account is an error rather than a silent success. A student's address is refused too, so a typo cannot hand a student the answer keys. It runs only from the SQL editor: no API role (`anon`, `authenticated`, `service_role`) may call it. The person reloads and lands on the author home.
+It finds the account by address (any letter case), puts it in the org (`seed.sql`'s, or a new "LeaRN" org on a project that has none) and makes it an instructor. An admin stays an admin, running it twice is harmless, and an address with no account is an error rather than a silent success. A student's address is refused too, so a typo cannot hand a student the answer keys. It runs only from the SQL editor: no API role (`anon`, `authenticated`, `service_role`) may call it. The person reloads and lands on the author home. ADR 0021 drops it after one release with the People page.
 
 To check who is what: `select u.email, p.role from auth.users u join public.profiles p on p.id = u.id order by u.email;`
 
@@ -673,7 +690,7 @@ To repeat the drill locally: dump the running stack with `PROD_DB_URL=postgresql
 Before the first real student gets an invite, do these in order, then run the check until every automated line passes. Each step is written out in full in the section it names; this is the order, not the detail.
 
 1. **[ ] Production project** (§7.3 steps 1–4): create `learn-prod`, copy its ref, `db push` every migration in §7.2, load `seed.sql`. Check the replay locally first if §7.2 changed since the last one (§7.5). §7.4 is only for catching up a project that already exists.
-2. **[ ] Instructor accounts in the shared workspace** (§7.3 step 5 and §7.6): Add user, then `select private.make_instructor('<address>');` for each colleague who shares it. Everyone else signs up for themselves (§7.12). **Leave the demo account out of production**: do not set `DEMO_ACCOUNT_EMAIL` or `DEMO_ACCOUNT_PASSWORD` in Vercel Production (delete them if they are there), so "Use the demo account" is not on the sign-in page students see. The check fails while either is set.
+2. **[ ] Instructor accounts in the shared workspace** (§7.3 step 5 and §7.6): **Add a person** on `/owner/people` for each colleague who shares it, once row 82 is pushed and the owner is in `private.platform_owners`; until then, Add user, then `select private.make_instructor('<address>');`. Everyone else signs up for themselves (§7.12). **Leave the demo account out of production**: do not set `DEMO_ACCOUNT_EMAIL` or `DEMO_ACCOUNT_PASSWORD` in Vercel Production (delete them if they are there), so "Use the demo account" is not on the sign-in page students see. The check fails while either is set.
 3. **[ ] Vercel Production variables** (§7.3 step 6): the Supabase URL, publishable key, `SUPABASE_SECRET_KEY` and `SUPABASE_JWT_SIGNING_KEY`, all from the production project. Redeploy and check the ref (§7.3 step 7).
 4. **[ ] Realtime private-only** (§7.3 step 8): "Allow public access" off. Never add `live` or `private` to the Data API's exposed schemas. Then push migration 49 (#178), which drops the last open policy on `live.session_public_state`. Do it in that order: with public access still on, a phone already in a room on a public channel would stop hearing the room.
 5. **[ ] Email** (§7.7 steps 1–8): Resend domain and key, custom SMTP, the magic-link template, the Auth rate limits, the Auth URL configuration, `RESEND_API_KEY` and `EMAIL_FROM` in Vercel, a real link to your own inbox, and the Resend webhook with `RESEND_WEBHOOK_SECRET`.

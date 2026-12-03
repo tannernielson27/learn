@@ -6,6 +6,8 @@
 import { assignmentLink, renderReminderEmail, reminderLayout } from "@/lib/reminders/reminderEmail";
 import type { ReminderContent } from "@/lib/reminders/reminderEmail";
 import { renderEmailBody } from "./layout";
+import type { Destination } from "@/lib/owner/addPersonState";
+import { ownerInviteEmail, renderOwnerInviteEmail } from "./templates/ownerInvite";
 import { classInviteEmail, renderClassInviteEmail } from "./templates/classInvite";
 import {
   emailChangeCurrentEmail,
@@ -32,6 +34,8 @@ export interface EmailPreview {
     | "welcome-student"
     | "welcome-teacher"
     | "workspace-invite"
+    | "owner-invite-shared"
+    | "owner-invite-own"
     | "reminder-opened"
     | "reminder-closing-soon"
     | "email-change-current"
@@ -113,6 +117,24 @@ function workspaceInvitePreview(): EmailPreview {
   };
 }
 
+// Where an owner's invitation lands: sign in, choose a password, then the library (#687).
+const SAMPLE_OWNER_INVITE_LINK = `${ORIGIN}/auth/confirm?next=%2Fauthor&token_hash=sample-token-hash&type=email`;
+
+function ownerInvitePreview(
+  id: EmailPreview["id"],
+  name: string,
+  destination: Destination,
+): EmailPreview {
+  const rendered = renderOwnerInviteEmail(destination, SAMPLE_OWNER_INVITE_LINK);
+  return {
+    id,
+    name,
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(ownerInviteEmail(destination, SAMPLE_OWNER_INVITE_LINK)),
+    text: rendered.text,
+  };
+}
+
 export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   {
     id: "magic-link",
@@ -138,6 +160,12 @@ export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   welcomePreview("welcome-student", "Welcome, student", "student", "/learn"),
   welcomePreview("welcome-teacher", "Welcome, teacher", "teacher", "/author"),
   workspaceInvitePreview(),
+  ownerInvitePreview(
+    "owner-invite-shared",
+    "Added by the owner, shared workspace",
+    "shared_workspace_teacher",
+  ),
+  ownerInvitePreview("owner-invite-own", "Added by the owner, own workspace", "own_workspace_free"),
   reminderPreview("reminder-opened", "Assignment is open", "opened"),
   reminderPreview("reminder-closing-soon", "Assignment closes soon", "closing_soon"),
   {
