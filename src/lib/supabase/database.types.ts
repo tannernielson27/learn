@@ -2244,7 +2244,11 @@ export type Database = {
         }[];
       };
       grant_semester: {
-        Args: { p_checkout_session_id: string; p_code_id: string; p_org: string };
+        Args: {
+          p_checkout_session_id: string;
+          p_code_id: string;
+          p_org: string;
+        };
         Returns: string;
       };
       hit_rate_limit: {
