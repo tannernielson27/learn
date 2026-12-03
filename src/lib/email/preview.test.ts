@@ -26,7 +26,20 @@ describe("the email preview samples", () => {
       "free-access-ended",
       "reminder-opened",
       "reminder-closing-soon",
+      "email-change-current",
+      "email-change-new",
+      "email-changed",
     ]);
+  });
+
+  it("shows the three emails of a sign-in email change (#704)", () => {
+    const current = preview("email-change-current");
+    expect(current.text).toContain("type=email_change");
+    expect(current.text).toContain("new.address@learn.example");
+    expect(preview("email-change-new").text).toContain("type=email_change");
+    const changed = preview("email-changed");
+    expect(changed.subject).toBe("Your LeaRN sign-in email was changed");
+    expect(changed.text).toContain("support@learnursing.app");
   });
 
   it("renders each body with sample data, escaped, and no Supabase placeholder left", () => {

@@ -12,6 +12,10 @@ vi.mock("./actions", () => ({
   saveDisplayName: vi.fn(async () => ({ status: "idle" })),
   saveProfile: vi.fn(async () => ({ status: "idle" })),
 }));
+vi.mock("./email/actions", () => ({
+  requestEmailChange: vi.fn(async () => ({ status: "idle" })),
+  cancelPendingEmailChange: vi.fn(async () => ({ status: "idle" })),
+}));
 
 // #703: the Profile section's fields, read from the viewer's own row.
 const profile = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
@@ -171,9 +175,24 @@ describe("account page", () => {
     expect(screen.getByRole("region", { name: "Sign-in and security" })).toHaveTextContent(
       "its password cannot be changed",
     );
+    expect(screen.getByRole("region", { name: "Email" })).toHaveTextContent(
+      "its sign-in email cannot be changed",
+    );
+    expect(screen.queryByRole("textbox", { name: "New email address" })).toBeNull();
     const data = screen.getByRole("region", { name: "Your data" });
     expect(data).toHaveTextContent("it has no data of its own to download");
     expect(within(data).queryByRole("button")).toBeNull();
+  });
+
+  it("puts the sign-in email and the way to change it in Email (#704)", async () => {
+    signedIn("student");
+    await renderPage();
+
+    const email = screen.getByRole("region", { name: "Email" });
+    expect(email).toHaveTextContent("You sign in with nurse@school.edu.");
+    expect(within(email).getByRole("textbox", { name: "New email address" })).toBeVisible();
+    expect(within(email).getByLabelText("Current password")).toBeVisible();
+    expect(within(email).getByRole("button", { name: "Change email" })).toBeVisible();
   });
 
   it("offers everyone a download of their data under Your data (#706)", async () => {

@@ -9,6 +9,9 @@ const ACCOUNTS = [
   ["teacher", ["Profile", "Sign-in and security", "Email", "Your data", "Workspace"], false],
   ["student", ["Profile", "Sign-in and security", "Email", "Your data"], false],
   ["demo", ["Profile", "Sign-in and security", "Email", "Your data", "Workspace"], false],
+  // #704: a sign-in email change waiting for both links, and an account with no password.
+  ["email-pending", ["Profile", "Sign-in and security", "Email", "Your data"], false],
+  ["no-password", ["Profile", "Sign-in and security", "Email", "Your data"], false],
 ] as const;
 
 for (const [account, sections, billing] of ACCOUNTS) {

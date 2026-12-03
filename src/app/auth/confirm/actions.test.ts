@@ -28,6 +28,12 @@ vi.mock("@/lib/supabase/service", () => ({
   createSupabaseServiceClient: () => ({ auth: { admin: { updateUserById } } }),
 }));
 
+// #704: the notice to the old address goes through the logged mailer; nothing real is sent.
+const sendLoggedEmail = vi.fn<(email: Record<string, unknown>) => Promise<Record<string, unknown>>>(
+  async () => ({ status: "sent", logId: "log-1", resendId: "re-1" }),
+);
+vi.mock("@/lib/email/send", () => ({ sendLoggedEmail }));
+
 const { confirmSignIn } = await import("./actions");
 
 function form(fields: Record<string, string>): FormData {
@@ -112,5 +118,52 @@ describe("confirmSignIn for an account that joined with a password", () => {
       confirmSignIn(form({ token_hash: "old", type: "email", next: "/learn" })),
     ).rejects.toThrow("redirect:/sign-in?error=link&next=%2Flearn");
     expect(updateUserById).not.toHaveBeenCalled();
+  });
+});
+
+describe("confirmSignIn for a sign-in email change (#704)", () => {
+  const LINK = { token_hash: "abc", type: "email_change", next: "/account" };
+  const changed = {
+    id: "user-1",
+    email: "new@school.edu",
+    app_metadata: { learn_email_change_from: "old@school.edu" },
+  };
+
+  it("after the first of the two links, says so on the account page and sends nothing", async () => {
+    verifyOtp.mockResolvedValueOnce({ data: { session: null, user: null }, error: null } as never);
+    await expect(confirmSignIn(form(LINK))).rejects.toThrow(
+      "redirect:/account?email_change=one#email",
+    );
+    expect(verifyOtp).toHaveBeenCalledWith({ token_hash: "abc", type: "email_change" });
+    expect(sendLoggedEmail).not.toHaveBeenCalled();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("after the second, signs out the other devices, tells the old address, and forgets it", async () => {
+    verifyOtp.mockResolvedValueOnce({
+      data: { session: { access_token: "a" }, user: changed },
+      error: null,
+    } as never);
+    await expect(confirmSignIn(form(LINK))).rejects.toThrow(
+      "redirect:/account?email_change=done#email",
+    );
+    expect(signOut).toHaveBeenCalledWith({ scope: "others" });
+    expect(sendLoggedEmail).toHaveBeenCalledOnce();
+    expect(sendLoggedEmail.mock.calls[0]![0]).toMatchObject({
+      kind: "email_changed",
+      to: "old@school.edu",
+      profileId: "user-1",
+    });
+    expect(updateUserById).toHaveBeenCalledWith("user-1", {
+      app_metadata: { learn_email_change_from: null },
+    });
+  });
+
+  it("goes back to the account page saying it did not work when the link fails", async () => {
+    verifyOtp.mockResolvedValueOnce({ data: null, error: new Error("expired") } as never);
+    await expect(confirmSignIn(form(LINK))).rejects.toThrow(
+      "redirect:/account?email_change=failed#email",
+    );
+    expect(sendLoggedEmail).not.toHaveBeenCalled();
   });
 });

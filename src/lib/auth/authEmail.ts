@@ -64,12 +64,20 @@ export interface AuthEmailDeps {
  */
 export type AuthEmailOutcome = "sent" | "no_account" | "suppressed" | "failed";
 
-/** `/auth/confirm` on `origin`, with a `next` that `safeNextPath` lets through. */
-export function authConfirmLink(origin: string, next: string, tokenHash: string): string {
+/**
+ * `/auth/confirm` on `origin`, with a `next` that `safeNextPath` lets through. `type` is `email`
+ * for a sign-in token and `email_change` for an address change's (#704).
+ */
+export function authConfirmLink(
+  origin: string,
+  next: string,
+  tokenHash: string,
+  type: "email" | "email_change" = "email",
+): string {
   const url = new URL("/auth/confirm", origin);
   url.searchParams.set("next", safeNextPath(next));
   url.searchParams.set("token_hash", tokenHash);
-  url.searchParams.set("type", "email");
+  url.searchParams.set("type", type);
   return url.toString();
 }
 

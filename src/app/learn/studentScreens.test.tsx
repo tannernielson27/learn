@@ -122,7 +122,13 @@ vi.mock("@/lib/account/profileData", async () => ({
   readAccountProfile: async () => (await import("@/lib/account/profileOptions")).EMPTY_PROFILE,
 }));
 
-const supabase = { auth: { getClaims: async () => ({ data: { claims: { sub: USER } } }) } };
+const supabase = {
+  auth: {
+    getClaims: async () => ({ data: { claims: { sub: USER } } }),
+    // #704: the account page's Email section reads the account's pending change and identities.
+    getUser: async () => ({ data: { user: { id: USER, identities: [{ provider: "email" }] } } }),
+  },
+};
 const signedIn = () => ({
   supabase,
   userId: USER,

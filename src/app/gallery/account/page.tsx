@@ -18,6 +18,13 @@ const ACCOUNTS = {
   teacher: { label: "A teacher invited to a workspace", role: "instructor", owner: false },
   student: { label: "A student", role: "student", owner: false },
   demo: { label: "The shared demo account", role: "instructor", owner: false },
+  // #704: the Email section's other two states.
+  "email-pending": {
+    label: "A student whose sign-in email change waits for both links",
+    role: "student",
+    owner: false,
+  },
+  "no-password": { label: "A student with no password", role: "student", owner: false },
 } as const satisfies Record<
   string,
   { label: string; role: SignedInViewer["role"]; owner: boolean }
@@ -42,16 +49,27 @@ function fixtureProfile(role: SignedInViewer["role"]) {
 }
 
 /**
- * Answers `workspace_access()` and the viewer's own profile row from the fixture; the account
- * page reads nothing else.
+ * Answers `workspace_access()`, the viewer's own profile row (#703) and `auth.getUser()` from the
+ * fixture; the account page reads nothing else. The user says whether a sign-in email change is
+ * waiting and whether the account has a password (#704).
  */
-function fixtureClient(owner: boolean, role: SignedInViewer["role"]): SignedInViewer["supabase"] {
+function fixtureClient(
+  name: AccountFixture,
+  owner: boolean,
+  role: SignedInViewer["role"],
+): SignedInViewer["supabase"] {
   const row = { has_access: true, is_founder: owner, plan: "team", teacher_cap: 5 };
   const profile = { data: fixtureProfile(role), error: null };
   const query = { select: () => query, eq: () => query, maybeSingle: async () => profile };
+  const user = {
+    id: "00000000-0000-4000-8000-0000000000a1",
+    identities: [{ provider: name === "no-password" ? "google" : "email" }],
+    new_email: name === "email-pending" ? "ana.reyes@hospital.example.org" : undefined,
+  };
   return {
     rpc: async () => ({ data: [row], error: null }),
     from: () => query,
+    auth: { getUser: async () => ({ data: { user }, error: null }) },
   } as unknown as SignedInViewer["supabase"];
 }
 
@@ -60,7 +78,7 @@ export default async function AccountGallery({ searchParams }: PageProps<"/galle
   const fixture = ACCOUNTS[name];
   const viewer: SignedInViewer = {
     status: "signed_in",
-    supabase: fixtureClient(fixture.owner, fixture.role),
+    supabase: fixtureClient(name, fixture.owner, fixture.role),
     userId: "00000000-0000-4000-8000-0000000000a1",
     email: name === "demo" ? "demo@learn.test" : "ana.reyes@nursing.example.edu",
     role: fixture.role,

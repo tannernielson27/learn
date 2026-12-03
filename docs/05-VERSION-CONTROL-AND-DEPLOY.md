@@ -147,95 +147,98 @@ Rules:
 
 Everything in `supabase/migrations/` today, in filename order — this is the replay list, and a new project must end with every row below. Add a row in the same PR as the migration; a table that silently falls behind the directory is worse than none, because a replay checked against it looks complete when it is not.
 
-| #   | Migration                                       | What it adds                                                                             | On `vauokqoyvewtzubqajgh`? |
-| --- | ----------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------- |
-| 1   | `20260913000000_authoring_schema`               | orgs, profiles, item banks, items, versions, case studies, RLS                           | applied                    |
-| 2   | `20260914000000_case_study_steps`               | step items live in the case study's bank; atomic reorder                                 | applied                    |
-| 3   | `20260915000000_import_bank_content`            | one-call JSON import                                                                     | applied                    |
-| 4   | `20260916000000_bank_folders`                   | nested folders per bank                                                                  | applied                    |
-| 5   | `20260919000000_item_tags`                      | tag filtering on the bank page                                                           | applied                    |
-| 6   | `20260919110000_start_step_and_rate_limits`     | `start_case_study_step`, per-user rate limit on authoring mutations                      | applied                    |
-| 7   | `20260919120600_duplicate_content`              | duplicate an item or a case study                                                        | applied                    |
-| 8   | `20260919130000_item_search`                    | full-text search over a bank                                                             | applied                    |
-| 9   | `20260919150000_import_into_folder`             | import straight into a folder                                                            | applied                    |
-| 10  | `20260919160000_archive_content`                | archive and restore                                                                      | applied                    |
-| 11  | `20260919170000_live_sessions`                  | live sessions with a six-character join code (#128)                                      | applied                    |
-| 12  | `20260920130000_live_responses_and_aggregates`  | live responses, server-side scoring, per-participant submit limit (#131, #133)           | applied                    |
-| 13  | `20260920140000_session_participants`           | join with a display name and no account (#129)                                           | applied                    |
-| 14  | `20260921000000_resume_participant_joined_at`   | resume a participant after a reload (#133)                                               | applied                    |
-| 15  | `20260921100000_live_view_rate_limit`           | per-participant limit on `POST /api/live/view` (#152)                                    | applied                    |
-| 16  | `20260921200000_authoring_limit_at_the_write`   | authoring rate limit enforced at the write, not only in the UI (#123)                    | applied                    |
-| 17  | `20260921210000_private_live_channel`           | private Realtime channel with a per-participant token (#149)                             | applied                    |
-| 18  | `20260923010000_item_timer`                     | optional per-item timer on a live session (#182)                                         | applied                    |
-| 19  | `20260923060000_session_goto`                   | skip an item or go back to one (#183)                                                    | applied                    |
-| 20  | `20260923070000_case_study_live_record`         | run a case study live with the patient record on every phone (#184)                      | applied                    |
-| 21  | `20260923080000_student_paced`                  | student-paced mode (#185)                                                                | applied                    |
-| 22  | `20260924000000_invite_only_signup`             | new accounts get no role; `private.make_instructor` (#204, §7.6)                         | applied                    |
-| 23  | `20260924010000_classes`                        | classes, rosters and invite links; completes the invite seam (#205)                      | applied                    |
-| 24  | `20260924020000_assignments`                    | assign a bank or case study to a class with a window and attempts (#207)                 | applied                    |
-| 25  | `20260924030800_assignment_attempts`            | take an assignment: attempts, autosave, submit, submit at close (#208)                   | applied                    |
-| 26  | `20260924040000_assignment_report`              | the author's read of attempt scores for the assignment report (#211)                     | applied                    |
-| 27  | `20260924050000_my_assignment_result`           | a student's own score and marks after an assignment closes (#210)                        | applied                    |
-| 28  | `20260924060000_assignment_reminders`           | reminder email outbox, class time zone, the pg_cron entry point (#212, §7.8)             | applied                    |
-| 29  | `20260925000000_security_guard`                 | RLS on class_removals, anon execute revoked, removal trigger skips cascades (#233)       | applied                    |
-| 30  | `20260925010000_shared_rate_limits`             | sign-in, invite and cron limits shared across server instances, keys hashed (#234)       | applied                    |
-| 31  | `20260925020000_class_timezone_and_removed`     | class time zone set in the app; removed students in the assignment report (#242)         | applied                    |
-| 32  | `20260925030000_student_history`                | a student's closed assignments with their own attempts, for History (#238)               | applied                    |
-| 33  | `20260925040000_practice_shares`                | share a bank with a class for practice; the graded-reuse warning (#240)                  | applied                    |
-| 34  | `20260925050000_rate_limit_sweep`               | a pg_cron job sweeps expired shared rate-limit rows every 5 minutes (#248, §7.8)         | applied                    |
-| 35  | `20260925060000_student_steps`                  | a student's own marks by CJMM step on closed assignments, for Your steps (#239)          | applied                    |
-| 36  | `20260925070000_practice`                       | practice runs and responses on a shared bank, scored one item at a time (#241)           | applied                    |
-| 37  | `20260926000000_practice_run_items`             | a practice run records its items and their published content when it starts (#271)       | applied                    |
-| 38  | `20260926010000_sample_published`               | the sample bank imports published, in one call for one import unit (#283)                | applied                    |
-| 39  | `20260926020000_perf_org_fk_indexes`            | composite indexes for RLS and FK lookups on items and participants (#301)                | applied                    |
-| 40  | `20260928000000_scored_reveal`                  | the key an answer was scored with is stored beside its score, for the reveal             | applied (2026-09-29)       |
-| 41  | `20261006000000_self_serve_instructors`         | a workspace for each self-registered teacher; the onboarding record (#355)               | applied (seen 2026-10-08)  |
-| 42  | `20261006010000_class_join_code`                | an eight-character class code to type; Replace the link replaces it too (#356)           | applied (seen 2026-10-08)  |
-| 43  | `20261009000000_student_multi_workspace`        | one student account in classes of more than one workspace; `my_classes` names each       | applied (2026-10-09)       |
-| 44  | `20261009010000_workspace_invites`              | a teacher invites a colleague into their own workspace: invitations and members          | applied (2026-10-09)       |
-| 45  | `20261010000000_workspace_follow_ups`           | only an author reads their org row; three invitations per address in 24 hours            | applied (2026-10-13)       |
-| 46  | `20261011000000_workspace_remove_and_move`      | a founder removes a colleague; a teacher moves by accepting an invitation                | applied (2026-10-13)       |
-| 47  | `20261011010000_practice_workspace_name`        | a practice bank's workspace name; a number per workspace in a student's class list       | applied (2026-10-13)       |
-| 48  | `20261012000000_workspace_sweep`                | the sweep of abandoned workspaces; a dry run until the owner turns it on (§7.13)         | applied (2026-10-13)       |
-| 49  | `20261013000000_drop_open_state_policy`         | drops the last open policy on `live.session_public_state` (#178)                         | applied (2026-10-13)       |
-| 50  | `20261013120000_open_session_view`              | one round trip for a phone to read the room (#407)                                       | applied (2026-10-14)       |
-| 51  | `20261014000000_library_folders`                | library folders that hold quizzes, one tree per workspace (#411)                         | applied (2026-10-14)       |
-| 52  | `20261014200000_assignment_record_column_grant` | a take-home case study's full patient record leaves the student's client (#335)          | applied (2026-10-14)       |
-| 53  | `20261014300000_move_between_quizzes`           | move questions between quizzes, and turn an in-quiz folder into a quiz (#417)            | applied (2026-10-14)       |
-| 54  | `20261015000000_ai_import`                      | AI import batches, staged entries, a monthly cap per workspace, a private bucket         | applied (2026-10-15)       |
-| 55  | `20261015005000_ai_import_segments`             | each chunk's segment answer; one staged entry per place; a batch's source matter (#343)  | applied (2026-10-15)       |
-| 56  | `20261015010000_ai_import_commit`               | import a reviewed batch at once, discard it, sweep open batches after 7 days (#348)      | **not applied**            |
-| 57  | `20261016010000_room_count`                     | the waiting-screen count is stored on the session, from the host's roster (#426)         | **not applied**            |
-| 58  | `20261021000000_quiz_order`                     | one order per quiz for questions and case studies; whole-quiz runs follow it (#468)      | **not applied**            |
-| 59  | `20261022000000_quiz_case_studies_live`         | a whole-quiz live session plays each case study in place, with its record (#469)         | **not applied**            |
-| 60  | `20261022010000_quiz_case_studies_assign`       | a whole-quiz assignment plays each case study in place, with its record (#470)           | **not applied**            |
-| 61  | `20261023020000_practice_missed`                | practise only the questions missed in a practice run or a released assignment            | **not applied**            |
-| 62  | `20261024000000_class_live_sessions`            | a live session can be started for a class; a signed-in member of it is linked (ADR 0013) | **not applied**            |
-| 63  | `20261025010000_student_live_results`           | a student reads their own ended live session results; live answers count toward steps    | **not applied**            |
-| 64  | `20261027000000_billing`                        | workspace billing state, free-access grants, trials, Stripe events; nothing enforced yet | **not applied**            |
-| 65  | `20261028000000_beta_passes`                    | owner-issued beta passes and their redemption into a beta grant; nothing enforced yet    | **not applied**            |
-| 66  | `20261102000000_trial_use_once`                 | one trial record per Stripe subscription (#518 follow-up)                                | **not applied**            |
-| 67  | `20261103000000_billing_enforcement`            | write policies and functions refuse a workspace without access when `enforced` (#521)    | **not applied**            |
-| 68  | `20261110000000_device_gate`                    | the staging device gate's passkeys and invite links; empty on production (ADR 0017)      | **not applied**            |
-| 69  | `20261126000100_question_stats_reads`           | a teacher reads a quiz's counted scored answers for question statistics (#616)           | **not applied**            |
-| 70  | `20261126000200_class_progress_trend`           | a class's results per activity by step and client needs category (#618)                  | **not applied**            |
-| 71  | `20261126000300_ai_usage_kind`                  | a reservation's kind, so import and AI drafting share one monthly cap (#621, ADR 0018)   | **not applied**            |
-| 72  | `20261126000400_review_entries`                 | a student's review list from practice and released assignments, and review runs (#627)   | **not applied**            |
-| 73  | `20261201000100_ai_drafted_marks`               | author-only 'Drafted with AI' marks on items and versions; Duplicate keeps them (#622)   | **not applied**            |
-| 74  | `20261201000200_review_from_live_sessions`      | questions missed in a student's ended class live sessions join the review list (#629)    | **not applied**            |
-| 75  | `20261202000100_ai_variants`                    | author-only variant columns on items; an unconfirmed key never publishes (#623)          | **not applied**            |
-| 76  | `20261203000100_plans`                          | plans and teacher caps; invites read the cap (#659)                                      | **not applied**            |
-| 77  | `20261204000300_offer_codes`                    | single-use semester codes; a paid one-time Checkout grants 5 months (#663)               | **not applied**            |
-| 78  | `20261204000200_program_grants`                 | owner-issued Program trials and contracts by founder address; service role only (#664)   | **not applied**            |
-| 79  | `20261205000100_access_reminders`               | reminders before a pass, Program trial or contract ends; daily pg_cron job (#665, §7.8)  | **not applied**            |
-| 80  | `20261206000100_program_founder_confirmed`      | a Program grant finds only a confirmed founder address (#664 follow-up)                  | **not applied**            |
-| 81  | `20261207000100_email_log`                      | a log row per app email, the do-not-send list; addresses blanked at 180 days (#684)      | **not applied**            |
-| 82  | `20261207000200_platform_owners`                | platform owners, the owner's People list and Add a person, service role only (#687)      | **not applied**            |
-| 83  | `20261207000300_audit_events`                   | append-only audit log, the owner's per-person actions and History, owner digest (#688)   | **not applied**            |
-| 84  | `20261207000400_owner_grants`                   | free access and Program from the People page, through #664's functions; audited (#689)   | **not applied**            |
-| 85  | `20261208000100_account_profile`                | school, program type, student band and time zone on profiles, own row only (#703)        | **not applied**            |
+| #   | Migration                                       | What it adds                                                                               | On `vauokqoyvewtzubqajgh`? |
+| --- | ----------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------- |
+| 1   | `20260913000000_authoring_schema`               | orgs, profiles, item banks, items, versions, case studies, RLS                             | applied                    |
+| 2   | `20260914000000_case_study_steps`               | step items live in the case study's bank; atomic reorder                                   | applied                    |
+| 3   | `20260915000000_import_bank_content`            | one-call JSON import                                                                       | applied                    |
+| 4   | `20260916000000_bank_folders`                   | nested folders per bank                                                                    | applied                    |
+| 5   | `20260919000000_item_tags`                      | tag filtering on the bank page                                                             | applied                    |
+| 6   | `20260919110000_start_step_and_rate_limits`     | `start_case_study_step`, per-user rate limit on authoring mutations                        | applied                    |
+| 7   | `20260919120600_duplicate_content`              | duplicate an item or a case study                                                          | applied                    |
+| 8   | `20260919130000_item_search`                    | full-text search over a bank                                                               | applied                    |
+| 9   | `20260919150000_import_into_folder`             | import straight into a folder                                                              | applied                    |
+| 10  | `20260919160000_archive_content`                | archive and restore                                                                        | applied                    |
+| 11  | `20260919170000_live_sessions`                  | live sessions with a six-character join code (#128)                                        | applied                    |
+| 12  | `20260920130000_live_responses_and_aggregates`  | live responses, server-side scoring, per-participant submit limit (#131, #133)             | applied                    |
+| 13  | `20260920140000_session_participants`           | join with a display name and no account (#129)                                             | applied                    |
+| 14  | `20260921000000_resume_participant_joined_at`   | resume a participant after a reload (#133)                                                 | applied                    |
+| 15  | `20260921100000_live_view_rate_limit`           | per-participant limit on `POST /api/live/view` (#152)                                      | applied                    |
+| 16  | `20260921200000_authoring_limit_at_the_write`   | authoring rate limit enforced at the write, not only in the UI (#123)                      | applied                    |
+| 17  | `20260921210000_private_live_channel`           | private Realtime channel with a per-participant token (#149)                               | applied                    |
+| 18  | `20260923010000_item_timer`                     | optional per-item timer on a live session (#182)                                           | applied                    |
+| 19  | `20260923060000_session_goto`                   | skip an item or go back to one (#183)                                                      | applied                    |
+| 20  | `20260923070000_case_study_live_record`         | run a case study live with the patient record on every phone (#184)                        | applied                    |
+| 21  | `20260923080000_student_paced`                  | student-paced mode (#185)                                                                  | applied                    |
+| 22  | `20260924000000_invite_only_signup`             | new accounts get no role; `private.make_instructor` (#204, §7.6)                           | applied                    |
+| 23  | `20260924010000_classes`                        | classes, rosters and invite links; completes the invite seam (#205)                        | applied                    |
+| 24  | `20260924020000_assignments`                    | assign a bank or case study to a class with a window and attempts (#207)                   | applied                    |
+| 25  | `20260924030800_assignment_attempts`            | take an assignment: attempts, autosave, submit, submit at close (#208)                     | applied                    |
+| 26  | `20260924040000_assignment_report`              | the author's read of attempt scores for the assignment report (#211)                       | applied                    |
+| 27  | `20260924050000_my_assignment_result`           | a student's own score and marks after an assignment closes (#210)                          | applied                    |
+| 28  | `20260924060000_assignment_reminders`           | reminder email outbox, class time zone, the pg_cron entry point (#212, §7.8)               | applied                    |
+| 29  | `20260925000000_security_guard`                 | RLS on class_removals, anon execute revoked, removal trigger skips cascades (#233)         | applied                    |
+| 30  | `20260925010000_shared_rate_limits`             | sign-in, invite and cron limits shared across server instances, keys hashed (#234)         | applied                    |
+| 31  | `20260925020000_class_timezone_and_removed`     | class time zone set in the app; removed students in the assignment report (#242)           | applied                    |
+| 32  | `20260925030000_student_history`                | a student's closed assignments with their own attempts, for History (#238)                 | applied                    |
+| 33  | `20260925040000_practice_shares`                | share a bank with a class for practice; the graded-reuse warning (#240)                    | applied                    |
+| 34  | `20260925050000_rate_limit_sweep`               | a pg_cron job sweeps expired shared rate-limit rows every 5 minutes (#248, §7.8)           | applied                    |
+| 35  | `20260925060000_student_steps`                  | a student's own marks by CJMM step on closed assignments, for Your steps (#239)            | applied                    |
+| 36  | `20260925070000_practice`                       | practice runs and responses on a shared bank, scored one item at a time (#241)             | applied                    |
+| 37  | `20260926000000_practice_run_items`             | a practice run records its items and their published content when it starts (#271)         | applied                    |
+| 38  | `20260926010000_sample_published`               | the sample bank imports published, in one call for one import unit (#283)                  | applied                    |
+| 39  | `20260926020000_perf_org_fk_indexes`            | composite indexes for RLS and FK lookups on items and participants (#301)                  | applied                    |
+| 40  | `20260928000000_scored_reveal`                  | the key an answer was scored with is stored beside its score, for the reveal               | applied (2026-09-29)       |
+| 41  | `20261006000000_self_serve_instructors`         | a workspace for each self-registered teacher; the onboarding record (#355)                 | applied (seen 2026-10-08)  |
+| 42  | `20261006010000_class_join_code`                | an eight-character class code to type; Replace the link replaces it too (#356)             | applied (seen 2026-10-08)  |
+| 43  | `20261009000000_student_multi_workspace`        | one student account in classes of more than one workspace; `my_classes` names each         | applied (2026-10-09)       |
+| 44  | `20261009010000_workspace_invites`              | a teacher invites a colleague into their own workspace: invitations and members            | applied (2026-10-09)       |
+| 45  | `20261010000000_workspace_follow_ups`           | only an author reads their org row; three invitations per address in 24 hours              | applied (2026-10-13)       |
+| 46  | `20261011000000_workspace_remove_and_move`      | a founder removes a colleague; a teacher moves by accepting an invitation                  | applied (2026-10-13)       |
+| 47  | `20261011010000_practice_workspace_name`        | a practice bank's workspace name; a number per workspace in a student's class list         | applied (2026-10-13)       |
+| 48  | `20261012000000_workspace_sweep`                | the sweep of abandoned workspaces; a dry run until the owner turns it on (§7.13)           | applied (2026-10-13)       |
+| 49  | `20261013000000_drop_open_state_policy`         | drops the last open policy on `live.session_public_state` (#178)                           | applied (2026-10-13)       |
+| 50  | `20261013120000_open_session_view`              | one round trip for a phone to read the room (#407)                                         | applied (2026-10-14)       |
+| 51  | `20261014000000_library_folders`                | library folders that hold quizzes, one tree per workspace (#411)                           | applied (2026-10-14)       |
+| 52  | `20261014200000_assignment_record_column_grant` | a take-home case study's full patient record leaves the student's client (#335)            | applied (2026-10-14)       |
+| 53  | `20261014300000_move_between_quizzes`           | move questions between quizzes, and turn an in-quiz folder into a quiz (#417)              | applied (2026-10-14)       |
+| 54  | `20261015000000_ai_import`                      | AI import batches, staged entries, a monthly cap per workspace, a private bucket           | applied (2026-10-15)       |
+| 55  | `20261015005000_ai_import_segments`             | each chunk's segment answer; one staged entry per place; a batch's source matter (#343)    | applied (2026-10-15)       |
+| 56  | `20261015010000_ai_import_commit`               | import a reviewed batch at once, discard it, sweep open batches after 7 days (#348)        | **not applied**            |
+| 57  | `20261016010000_room_count`                     | the waiting-screen count is stored on the session, from the host's roster (#426)           | **not applied**            |
+| 58  | `20261021000000_quiz_order`                     | one order per quiz for questions and case studies; whole-quiz runs follow it (#468)        | **not applied**            |
+| 59  | `20261022000000_quiz_case_studies_live`         | a whole-quiz live session plays each case study in place, with its record (#469)           | **not applied**            |
+| 60  | `20261022010000_quiz_case_studies_assign`       | a whole-quiz assignment plays each case study in place, with its record (#470)             | **not applied**            |
+| 61  | `20261023020000_practice_missed`                | practise only the questions missed in a practice run or a released assignment              | **not applied**            |
+| 62  | `20261024000000_class_live_sessions`            | a live session can be started for a class; a signed-in member of it is linked (ADR 0013)   | **not applied**            |
+| 63  | `20261025010000_student_live_results`           | a student reads their own ended live session results; live answers count toward steps      | **not applied**            |
+| 64  | `20261027000000_billing`                        | workspace billing state, free-access grants, trials, Stripe events; nothing enforced yet   | **not applied**            |
+| 65  | `20261028000000_beta_passes`                    | owner-issued beta passes and their redemption into a beta grant; nothing enforced yet      | **not applied**            |
+| 66  | `20261102000000_trial_use_once`                 | one trial record per Stripe subscription (#518 follow-up)                                  | **not applied**            |
+| 67  | `20261103000000_billing_enforcement`            | write policies and functions refuse a workspace without access when `enforced` (#521)      | **not applied**            |
+| 68  | `20261110000000_device_gate`                    | the staging device gate's passkeys and invite links; empty on production (ADR 0017)        | **not applied**            |
+| 69  | `20261126000100_question_stats_reads`           | a teacher reads a quiz's counted scored answers for question statistics (#616)             | **not applied**            |
+| 70  | `20261126000200_class_progress_trend`           | a class's results per activity by step and client needs category (#618)                    | **not applied**            |
+| 71  | `20261126000300_ai_usage_kind`                  | a reservation's kind, so import and AI drafting share one monthly cap (#621, ADR 0018)     | **not applied**            |
+| 72  | `20261126000400_review_entries`                 | a student's review list from practice and released assignments, and review runs (#627)     | **not applied**            |
+| 73  | `20261201000100_ai_drafted_marks`               | author-only 'Drafted with AI' marks on items and versions; Duplicate keeps them (#622)     | **not applied**            |
+| 74  | `20261201000200_review_from_live_sessions`      | questions missed in a student's ended class live sessions join the review list (#629)      | **not applied**            |
+| 75  | `20261202000100_ai_variants`                    | author-only variant columns on items; an unconfirmed key never publishes (#623)            | **not applied**            |
+| 76  | `20261203000100_plans`                          | plans and teacher caps; invites read the cap (#659)                                        | **not applied**            |
+| 77  | `20261204000300_offer_codes`                    | single-use semester codes; a paid one-time Checkout grants 5 months (#663)                 | **not applied**            |
+| 78  | `20261204000200_program_grants`                 | owner-issued Program trials and contracts by founder address; service role only (#664)     | **not applied**            |
+| 79  | `20261205000100_access_reminders`               | reminders before a pass, Program trial or contract ends; daily pg_cron job (#665, §7.8)    | **not applied**            |
+| 80  | `20261206000100_program_founder_confirmed`      | a Program grant finds only a confirmed founder address (#664 follow-up)                    | **not applied**            |
+| 81  | `20261207000100_email_log`                      | a log row per app email, the do-not-send list; addresses blanked at 180 days (#684)        | **not applied**            |
+| 82  | `20261207000200_platform_owners`                | platform owners, the owner's People list and Add a person, service role only (#687)        | **not applied**            |
+| 83  | `20261207000300_audit_events`                   | append-only audit log, the owner's per-person actions and History, owner digest (#688)     | **not applied**            |
+| 84  | `20261207000400_owner_grants`                   | free access and Program from the People page, through #664's functions; audited (#689)     | **not applied**            |
+| 85  | `20261208000100_account_profile`                | school, program type, student band and time zone on profiles, own row only (#703)          | **not applied**            |
+| 91  | `20261208000700_email_change_kinds`             | email log kinds for an address change; Cancel drops the caller's own pending change (#704) | **not applied**            |
 
 Rows 81–84 are reserved for S18 (ADR 0021): main took 20261206000100 and row 80 for #692, so the S18 migrations moved to 20261207.
+
+Rows 85–90 belong to the other S19 migrations (ADR 0022), which land in their own PRs; row 91 is #704's.
 
 Checked 2026-09-24 with `pnpm exec supabase migration list --linked`: rows 1–38 are applied to `vauokqoyvewtzubqajgh`, local and remote histories match (rows 4–21 were pushed on 2026-09-22 and 23, row 22 straight after #214 merged, row 23 straight after #220, row 24 straight after #222, row 25 straight after #224, row 26 straight after #226, row 27 straight after #228, row 28 straight after #230, row 29 straight after #245, row 30 after #247 and row 31 after #251 and row 32 after #254 and row 33 after #255 and row 34 after #257 and row 35 after #258 and row 36 after #261, all on 2026-09-24; the owner pushed row 37 (#284) on 2026-09-26, about a day after its merge, because the permission classifier refused the orchestrator's push, and row 38 straight after #286 the same day). Checked 2026-09-26. Re-run that command before trusting this column; a new row is **not applied** until someone pushes it.
 
@@ -520,10 +523,13 @@ Do these in order, in **both** Supabase projects (production and `vauokqoyvewtzu
      Redeploy each (env vars apply to a new build only). The reminder job (#212, §7.8) and the welcome email (#360) send app email, and a missing `RESEND_API_KEY` or `EMAIL_FROM` breaks no page; without them the job sends nothing and keeps every reminder for its next run, logging an error that names `RESEND_API_KEY`, and a new student still joins but gets no welcome email (`[welcome] sending the welcome email failed`, kind `config`) until the key is set and they press "Send the email again". Without `SITE_URL`, production falls back to Vercel's production domain, which is right only until a domain is added; `/api/health` counts it as missing (#304).
 7. **[ ] Check it.** On the production URL, ask for a link to an instructor address you own: it arrives from `LeaRN <noreply@learnursing.app>` with the LeaRN template, and signs you in. Then open a class's invite link in a private window and ask for a link to a second address you own: its link must start with `<SITE_URL>/auth/confirm?next=`, and it signs you in as a student. Then, on the same invite link in another private window, join with a third address you own and a password: it arrives as "Welcome to LeaRN: confirm your email address", its button's link starts with `<SITE_URL>/auth/confirm?next=%2Flearn`, and opening it removes the "Confirm your email address" banner. Resend → Emails lists them as delivered.
 8. **[ ] Resend webhook (#685).** Resend → **Webhooks** → **Add endpoint**: URL `https://www.learnursing.app/api/webhooks/resend`, events `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained` and `email.failed` (nothing else; any other event is answered 200 and ignored). Open the endpoint and copy its **Signing secret** (`whsec_...`). Vercel → Settings → Environment Variables: `RESEND_WEBHOOK_SECRET` = that secret, server-only, in **Production** and **Preview**. Redeploy (env vars apply to a new build only). Until it is set the route answers `503 webhook_not_configured` (Resend retries, then gives up), logs `[resend-webhook] RESEND_WEBHOOK_SECRET is not set` once per server instance, the log never moves past `sent`, and `/api/health` counts the variable as missing. To check: send yourself a welcome email, then `select status from private.email_log order by created_at desc limit 1;` reads `delivered`, and Resend → Webhooks → the endpoint lists the deliveries as 200. Findamine shares this Resend account, so its events arrive here too; the route finds no row for them and answers 200 without a log line.
+9. **[ ] Secure email change on (#704).** Authentication → **Providers** → Email (or Sign In / Providers → Email): **Secure email change** on, in both projects. It is `double_confirm_changes = true` in `supabase/config.toml`, which sets the local stack only; nothing in the repository pushes it to a hosted project. Off, the link to the old address is refused by `generateLink` and nobody can change their sign-in email from the account page. Leave **Email changed** under Authentication → Emails → Notifications off: the app sends that notice itself. Check it: on `/account`, Email, change to an address you own; both inboxes get a link from `LeaRN <noreply@learnursing.app>`, and after both are opened the old one gets "Your LeaRN sign-in email was changed".
 
 The app mailer never logs a recipient's address, a message body or the key, and its errors carry only the HTTP status and Resend's error name. Build each message's idempotency key from what it is about (`reminder:<assignmentId>:<userId>:<kind>`), never from the address; Resend drops a repeat of the same key for 24 hours. The welcome email's key is `welcome:<userId>:<random>`, fresh per send, because a resend is meant to arrive.
 
 **The email log (#684).** Every app send goes through `sendLoggedEmail` (`src/lib/email/send.ts`), which writes a row in `private.email_log` (kind, address, account, who caused it, Resend's id, status) before sending, refuses an address on the do-not-send list (`private.email_suppressions`, filled from Resend's bounces and complaints by #685, or by the owner), and records `sent` or `failed`. The Resend webhook (`POST /api/webhooks/resend`, #685, step 8) then moves the row on by Resend's id: `sent`, `delayed`, `delivered`, `bounced`, `complained` or `failed`, only ever forward, so a repeat or a late event changes nothing. It checks Resend's Svix signature on the raw body first (a signature older than 5 minutes is refused), and puts the recipient on the do-not-send list on a complaint or a permanent (hard) bounce; a transient bounce only marks the row. It logs Resend's id and the event type, never an address. The address is blanked after 180 days (§7.8). On `VERCEL_ENV=production` the mailer refuses an `EMAIL_FROM` outside `@learnursing.app`. To read the latest sends in the SQL editor: `select created_at, kind, status, error_kind from private.email_log order by created_at desc limit 20;`.
+
+**Changing the sign-in email (#704, ADR 0022 §3).** The account page's Email section asks for the new address and the current password. The password is checked by a throwaway client that keeps no session (`checkCurrentPassword`, `src/lib/supabase/emailChange.ts`), counted per caller, per caller and account, and per account (`src/lib/auth/emailChangeLimit.ts`: 30 and 5 per 15 minutes, 10 an hour). Then `auth.admin.generateLink` makes an `email_change_current` and an `email_change_new` token, and the app sends both links (`/auth/confirm?...&type=email_change`) through `sendLoggedEmail`, logged as `email_change_current` and `email_change_new`. The change happens when both are opened (step 9); the second also signs out the account's other devices, and the old address is told (`email_changed`, with a line to write to support@learnursing.app). The old address waits in the account's `app_metadata` (`learn_email_change_from`) until then. Cancel calls `public.cancel_my_email_change()` (row 91). Supabase's own `PUT /user` can still start a change with GoTrue's templates and no password, from any browser holding the session; with secure email change on it still needs both inboxes, which is why step 9 matters.
 
 ### 7.8 Scheduled jobs: reminder emails, the submit at close, and the rate-limit sweep (#212, #248, ADR 0007)
 

@@ -78,6 +78,10 @@ export const RATE_LIMIT_BUCKETS = [
   "owner_add_person",
   // #706: "Download your data", one file per account in ten minutes (`src/lib/account/exportLimit.ts`).
   "account_export",
+  // #704: password tries before a sign-in email change (`src/lib/auth/emailChangeLimit.ts`).
+  "email_change",
+  "email_change_pair",
+  "email_change_account",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];

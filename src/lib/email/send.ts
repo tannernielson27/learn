@@ -53,6 +53,10 @@ export const EMAIL_KINDS = [
   "access_revoked",
   "owner_invite",
   "digest",
+  // #704: a sign-in email change. Both confirmations, then the notice to the old address.
+  "email_change_current",
+  "email_change_new",
+  "email_changed",
 ] as const;
 
 export type EmailKind = (typeof EMAIL_KINDS)[number];
