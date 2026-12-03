@@ -49,6 +49,10 @@ vi.mock("@/lib/onboarding/teacherWelcome", async (original) => ({
   readTeacherWelcomeState: () => rt.trip("welcome", null),
 }));
 
+vi.mock("@/lib/account/profileData", () => ({
+  readAccountProfile: () => rt.trip("profile", null),
+}));
+
 const action = () => vi.fn();
 vi.mock("@/app/author/actions", () => ({ createBank: action() }));
 vi.mock("@/app/author/libraryActions", () => ({
@@ -63,6 +67,7 @@ vi.mock("@/app/author/onboardingActions", () => ({
   importSample: action(),
   markOnboarded: action(),
 }));
+vi.mock("@/app/author/profilePromptActions", () => ({ answerProfilePrompt: action() }));
 vi.mock("@/app/sign-in/actions", () => ({ resendConfirmation: action() }));
 vi.mock("@/app/live/actions", () => ({ startLiveSession: action() }));
 
@@ -79,10 +84,10 @@ beforeEach(() => {
 });
 
 describe("the library home's round trips (perf-audit #14)", () => {
-  it("reads the checklist and the welcome beside the library: 2 trips in a row, not 3", async () => {
+  it("reads the checklist, the welcome and the profile beside the library: 2 trips in a row, not 3", async () => {
     const result = await render();
     expect(result.ok).toBe(true);
-    for (const read of ["library", "shares", "claims", "welcome", ...CHECKLIST]) {
+    for (const read of ["library", "shares", "claims", "welcome", "profile", ...CHECKLIST]) {
       expect(rt.waveOf(read)).toBe(2);
     }
     expect(rt.waveOf("listBanks")).toBeUndefined();
@@ -97,7 +102,7 @@ describe("the library home's round trips (perf-audit #14)", () => {
     };
     const result = await render();
     expect(result.ok).toBe(true);
-    for (const read of ["welcome", ...CHECKLIST]) expect(rt.waveOf(read)).toBe(2);
+    for (const read of ["welcome", "profile", ...CHECKLIST]) expect(rt.waveOf(read)).toBe(2);
     expect(rt.waveOf("listBanks")).toBe(3);
     expect(result.waves).toBe(3);
   });
@@ -105,7 +110,7 @@ describe("the library home's round trips (perf-audit #14)", () => {
   it("reads no checklist or welcome inside a folder, and a folder that is not there is a 404", async () => {
     const result = await render({ folder: FOLDER });
     expect(!result.ok && (result.error as Error).message).toBe("notFound");
-    for (const read of ["welcome", "listBanks", ...CHECKLIST]) {
+    for (const read of ["welcome", "profile", "listBanks", ...CHECKLIST]) {
       expect(rt.waveOf(read)).toBeUndefined();
     }
   });

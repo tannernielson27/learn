@@ -36,6 +36,7 @@ vi.mock("./actions", () => ({
   signOutToInvitation: mocks.signOutToInvitation,
 }));
 vi.mock("next/headers", () => ({ headers: async () => mocks.requestHeaders }));
+vi.mock("@/app/auth/google/actions", () => ({ continueWithGoogle: vi.fn(async () => {}) }));
 vi.mock("@/lib/supabase/service", () => ({
   createSupabaseServiceClient: () => ({
     rpc: mocks.rpc,
@@ -209,6 +210,19 @@ describe("/w/[token]: a visitor", () => {
       "href",
       `/sign-in?next=${encodeURIComponent(`/w/${TOKEN}`)}`,
     );
+  });
+
+  it("offers Continue with Google only with the flag on, coming back to the invitation (#710)", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GOOGLE_SIGN_IN", "");
+    const { unmount } = await renderPage();
+    expect(screen.queryByRole("button", { name: "Continue with Google" })).toBeNull();
+    unmount();
+
+    vi.stubEnv("NEXT_PUBLIC_GOOGLE_SIGN_IN", "1");
+    await renderPage();
+    const form = screen.getByRole("button", { name: "Continue with Google" }).closest("form");
+    expect(form?.querySelector<HTMLInputElement>('input[name="next"]')?.value).toBe(`/w/${TOKEN}`);
+    vi.unstubAllEnvs();
   });
 
   it("names the inviter by address when they have no name, and renders every name as text", async () => {

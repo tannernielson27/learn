@@ -33,6 +33,14 @@ describe("updateSession", () => {
   it("reports a verified session as signed in", async () => {
     getClaims.mockResolvedValue({ data: { claims: { sub: "user-1" } }, error: null });
     await expect(updateSession(request())).resolves.toMatchObject({ signedIn: true });
+    getClaims.mockResolvedValue({
+      data: { claims: { sub: "user-2", app_metadata: { provider: "google" } } },
+      error: null,
+    });
+    await expect(updateSession(request())).resolves.toMatchObject({
+      signedIn: true,
+      pendingSignUp: true,
+    });
   });
 
   it("passes the browser's user agent to the auth service, so a refresh names the device (#705)", async () => {
