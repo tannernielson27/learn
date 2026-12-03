@@ -40,20 +40,10 @@ import type Stripe from "stripe";
 import { semesterGrantOf, type SemesterGrant } from "./semester";
 import { asCustomerId, type SyncOutcome } from "./sync";
 import type { StripeConfig } from "./stripeConfig";
+import { HANDLED_EVENTS } from "./webhookEvents";
 
-/** Exactly the events docs/05 §7.15 step 6 subscribes the endpoint to. */
-export const HANDLED_EVENTS = [
-  "checkout.session.completed",
-  "customer.subscription.created",
-  "customer.subscription.updated",
-  "customer.subscription.deleted",
-  "customer.subscription.paused",
-  "customer.subscription.resumed",
-  "customer.subscription.trial_will_end",
-  "invoice.paid",
-  "invoice.payment_failed",
-  "invoice.payment_action_required",
-] as const;
+/** Exactly the events docs/05 §7.15 step 6 subscribes the endpoint to (./webhookEvents). */
+export { HANDLED_EVENTS };
 
 export type HandledEvent = (typeof HANDLED_EVENTS)[number];
 

@@ -26,6 +26,15 @@ import {
   type Gh,
   type Query,
 } from "./sources.ts";
+import {
+  decideCatalogKey,
+  isProductionTarget,
+  readStripeCatalog,
+  stripeCatalogCheck,
+  stripeCatalogLine,
+  STRIPE_CATALOG_ID,
+  type StripeCatalogClient,
+} from "./stripeCatalog.ts";
 import type { CheckResult, CheckStatus } from "./types.ts";
 
 export interface GoLiveOptions {
@@ -44,6 +53,11 @@ export interface GoLiveOptions {
    * config (#307, #359). Null keeps those lines manual.
    */
   authConfig: { ref: string; token: string } | null;
+  /**
+   * `STRIPE_SECRET_KEY` from the shell running the check, never `.env.local` (#669), to read the
+   * Stripe catalog and webhook endpoints. Null keeps that line manual.
+   */
+  stripeKey: string | null;
 }
 
 export interface GoLiveDeps {
@@ -51,6 +65,8 @@ export interface GoLiveDeps {
   fetch: FetchLike;
   gh: Gh;
   now: () => Date;
+  /** Builds a Stripe client for the key; called only once the key is accepted for the target. */
+  stripe: (key: string) => StripeCatalogClient;
 }
 
 const SECRET_PATTERNS: readonly RegExp[] = [
@@ -61,6 +77,8 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /postgres(?:ql)?:\/\/\S+/g,
   /Bearer\s+\S+/gi,
   /(?:password|token|secret|key)=\S+/gi,
+  /\b(?:sk|rk|pk)_(?:live|test)_\w+/g,
+  /\bwhsec_\S+/g,
 ];
 
 const MAX_REASON = 200;
@@ -129,6 +147,29 @@ async function authConfigStep(
   }
 }
 
+/**
+ * The Stripe catalog line (#669). A key the target may not use is refused before any client is
+ * built, so a test key never stands in for production's live catalog.
+ */
+async function stripeCatalogStep(options: GoLiveOptions, deps: GoLiveDeps): Promise<CheckResult[]> {
+  const decision = decideCatalogKey(
+    options.stripeKey,
+    isProductionTarget(options.siteUrl, options.expectedProject),
+  );
+  if (decision.kind !== "run") return [stripeCatalogLine(decision)];
+  return guarded(
+    STRIPE_CATALOG_ID,
+    "the Stripe account has every plan price, and its webhook hears every event",
+    "fail",
+    "Can the key read Prices and Webhook Endpoints (docs/05 §7.11)?",
+    async () =>
+      stripeCatalogCheck(
+        await readStripeCatalog(deps.stripe(decision.key), decision.mode),
+        options.siteUrl,
+      ),
+  );
+}
+
 /** One check at a time, in the order the report prints them: no burst of CLI processes. */
 export async function runGoLiveCheck(
   options: GoLiveOptions,
@@ -160,6 +201,7 @@ export async function runGoLiveCheck(
       );
       return healthChecks(reading, options.expectedProject);
     },
+    () => stripeCatalogStep(options, deps),
     () =>
       guarded("cron", "the reminder job is scheduled", "fail", DB_HINT, async () =>
         reminderJobCheck(await readReminderJob(query)),
