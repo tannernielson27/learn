@@ -946,6 +946,41 @@ change.
   stand-in; every other pgTAP file gives the same result with and without the migration there.
   Its first real run is CI's `db` job.
 
+## Free access from the People page (#689)
+
+`20261207000400_owner_grants.sql` and `freeAccessAction` on `/owner/people`. Giving, extending and
+revoking free access is gated as every owner action is (owner, recent sign-in, rate limit),
+behind a confirm step, and audited by the database in the same transaction as the change. No
+function grants `exempt`.
+
+| Function                                                                               | Who          | Returns                     | Enforcing line                                                                                                                                                                                           | Verdict |
+| -------------------------------------------------------------------------------------- | ------------ | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `owner_give_access(owner, org, kind, reason, ends)`                                    | service_role | outcome, grant id, end      | `not_owner` unless `owner` is one; `beta` or `grandfathered` only (`exempt` and every other kind `bad_kind`); refused for any active grant or a counting subscription, under the org's row lock; audited | OK      |
+| `owner_give_program(owner, founder_email, kind, band, cap, starts, ends, ref, reason)` | service_role | outcome, grant id, end      | `not_owner` unless `owner` is one; `program_trial` or `program` only; refused for a counting subscription; then **calls** #664's `grant_program_trial` / `grant_program`, which keep every rule; audited | OK      |
+| `owner_extend_program(owner, founder_email, ends)`                                     | service_role | outcome, end                | `not_owner` unless `owner` is one; then calls #664's `extend_program`; audited when extended                                                                                                             | OK      |
+| `owner_revoke_program(owner, founder_email, reason)`                                   | service_role | outcome, count              | `not_owner` unless `owner` is one; then calls #664's `revoke_program`; audited when it closed a grant                                                                                                    | OK      |
+| `owner_revoke_access(owner, grant_id, reason)`                                         | service_role | outcome, org, kind, founder | `not_owner` unless `owner` is one; never the shared workspace's exempt grant, a semester pass or a Program kind (those answer `program`, for `owner_revoke_program`); revoke, never delete; audited      | OK      |
+| `owner_list_free_access(owner)`                                                        | service_role | active grants               | raises 42501 unless `owner` is one; read-only; founder address from `auth.users`, no Stripe ids                                                                                                          | OK      |
+| `owner_list_people(owner, ...)`                                                        | service_role | rows                        | remade with `is_founder`; otherwise unchanged (42501 unless `owner` is one)                                                                                                                              | OK      |
+| `private.owner_org_subscription_counts`, `private.owner_clean_reason`                  | none         |                             | revoked from every role, the service role included                                                                                                                                                       | OK      |
+
+| Surface            | Check                                                                                                                                                                                                                                                                                                 | Verdict |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `freeAccessAction` | `requireRecentOwner` first; the form parsed (an unknown action or kind refused before any call); then 30 an hour per owner (the shared owner bucket), failing closed; the founder read by `profile_id` with the service role (never an address or an org id from the form); Revoke by `grant_id` only | OK      |
+
+- **Email.** Kinds `access_granted` and `access_revoked` through `sendLoggedEmail`, the owner as
+  `caused_by`, to the address Auth holds for the founder; an address on the do-not-send list gets
+  nothing. The grant is made first and stands when the email fails; the answer says so. Revoking
+  emails nobody unless the owner ticks Tell them (ADR 0021 §7). No link in it signs anyone in: it
+  is `/sign-in?next=/author/workspace`, which a signed-in visitor passes straight through.
+- **Audit rows.** `owner_give_access`, `owner_give_program`, `owner_extend_program`,
+  `owner_revoke_access`, `owner_revoke_program`: actor the owner, subject the founder and the
+  workspace, detail the kind, grant id, last day and reason. A refusal writes none. No address.
+- **Tested:** pgTAP `owner_grants.test.sql` (70 checks) against all 83 migrations, the newest
+  applied twice, on a local Postgres 16 with stub roles, a stub `auth` schema and a minimal pgTAP
+  stand-in; `platform_owners`, `audit_events`, `program_grants`, `beta_passes`, `billing` and
+  `plans` give the same result with the migration there. Its first real run is CI's `db` job.
+
 ## Changing the sign-in email (#704)
 
 The account page's Email section changes the sign-in address, confirmed from both addresses

@@ -9,6 +9,11 @@ import { renderEmailBody } from "./layout";
 import type { Destination } from "@/lib/owner/addPersonState";
 import type { DigestContent } from "@/lib/ownerDigest/digest";
 import {
+  freeAccessEmail,
+  renderFreeAccessEmail,
+  type FreeAccessEmailContent,
+} from "./templates/freeAccess";
+import {
   ownerAccountLinkEmail,
   renderOwnerAccountLinkEmail,
   type AccountLinkKind,
@@ -46,6 +51,9 @@ export interface EmailPreview {
     | "owner-sign-in-link"
     | "owner-password-reset"
     | "owner-digest"
+    | "free-access-given"
+    | "program-given"
+    | "free-access-ended"
     | "reminder-opened"
     | "reminder-closing-soon"
     | "email-change-current"
@@ -185,6 +193,23 @@ function ownerDigestPreview(): EmailPreview {
   };
 }
 
+// Free access from the People page (#689): given with a last day, a Program, and ended.
+function freeAccessPreview(
+  id: EmailPreview["id"],
+  name: string,
+  content: Omit<FreeAccessEmailContent, "link">,
+): EmailPreview {
+  const full = { ...content, link: `${ORIGIN}/sign-in?next=%2Fauthor%2Fworkspace` };
+  const rendered = renderFreeAccessEmail(full);
+  return {
+    id,
+    name,
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(freeAccessEmail(full)),
+    text: rendered.text,
+  };
+}
+
 export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   {
     id: "magic-link",
@@ -229,6 +254,24 @@ export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
     "/account/password?next=%2Fauthor",
   ),
   ownerDigestPreview(),
+  freeAccessPreview("free-access-given", "Free access given", {
+    event: "granted",
+    access: "free_access",
+    lastDay: "31 May 2027",
+    teacherCap: null,
+  }),
+  freeAccessPreview("program-given", "Program given", {
+    event: "granted",
+    access: "program",
+    lastDay: "31 August 2027",
+    teacherCap: 40,
+  }),
+  freeAccessPreview("free-access-ended", "Free access ended", {
+    event: "revoked",
+    access: "free_access",
+    lastDay: null,
+    teacherCap: null,
+  }),
   reminderPreview("reminder-opened", "Assignment is open", "opened"),
   reminderPreview("reminder-closing-soon", "Assignment closes soon", "closing_soon"),
   {

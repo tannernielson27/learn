@@ -21,6 +21,9 @@ describe("the email preview samples", () => {
       "owner-sign-in-link",
       "owner-password-reset",
       "owner-digest",
+      "free-access-given",
+      "program-given",
+      "free-access-ended",
       "reminder-opened",
       "reminder-closing-soon",
       "email-change-current",
@@ -101,5 +104,19 @@ describe("the email preview samples", () => {
     expect(invite.text).toContain(`"Adult Health & "Pharm" team"`);
     expect(invite.text).toContain("ada.lovelace@learn.example invited you");
     expect(invite.text).toContain("https://learn.example/w/sample-invite-token-0123456789ab");
+  });
+
+  it("shows free access given, a Program given and free access ended, with no price (#689)", () => {
+    const given = preview("free-access-given");
+    expect(given.subject).toBe("Your LeaRN workspace has free access");
+    expect(given.text).toContain("Your free access lasts through 31 May 2027.");
+    expect(given.text).toContain("https://learn.example/sign-in?next=%2Fauthor%2Fworkspace");
+    expect(preview("program-given").text).toContain("for up to 40 teachers");
+    expect(preview("free-access-ended").subject).toBe(
+      "Your LeaRN workspace's free access has ended",
+    );
+    for (const id of ["free-access-given", "program-given", "free-access-ended"] as const) {
+      expect(preview(id).text).not.toMatch(/\$|beta|grandfather/i);
+    }
   });
 });
