@@ -560,7 +560,7 @@ With #335 (PR #435) a student is sent the chart of each step they have reached a
 
 Demo: a stranger signs up as a teacher, starts a free trial in the Stripe sandbox, and their workspace turns read-only when the trial is cancelled, while their student finishes an open assignment.
 
-A workspace pays $39.99 a month, flat, for up to 10 teachers, after a 7-day free trial with a card at Checkout. The decision record is `docs/adr/0016-billing.md`; the owner's Stripe steps are docs/05 §7.15. Issue titles keep the words they were filed with; the interface follows docs/glossary.md ("subscription", "free trial", "Billing", "beta access"; never "paywall").
+(Pricing superseded on 2026-12-02 by ADR 0020, `docs/adr/0020-plans-and-prices.md`, and S17 below; this section keeps what was decided then.) A workspace pays $39.99 a month, flat, for up to 10 teachers, after a 7-day free trial with a card at Checkout. The decision record is `docs/adr/0016-billing.md`; the owner's Stripe steps are docs/05 §7.15. Issue titles keep the words they were filed with; the interface follows docs/glossary.md ("subscription", "free trial", "Billing", "beta access"; never "paywall").
 
 | #                                                           | Title                                                                             | Gates             | Status                                                                   |
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
@@ -581,7 +581,7 @@ Parallelization: #517, #520 and #521 each add a migration; never build two migra
 
 Owner decisions, 2026-10-27, all final:
 
-1. **Flat $39.99 a month per workspace**, up to 10 teachers (the existing cap). Not per teacher. Students never pay.
+1. **Flat $39.99 a month per workspace**, up to 10 teachers (the existing cap). Not per teacher. Students never pay. (Superseded by ADR 0020: Individual, Team and Program.)
 2. **A 7-day free trial through Stripe's hosted Checkout, card required**, which converts to paid on its own.
 3. **A lapsed workspace is read-only for teachers**: view, export, reports and Billing work; creating, editing, starting, assigning and inviting do not. Open assignments run to their close. Students never see a billing message.
 4. **Beta testers get a private beta pass**, an owner-issued link bound to one address and used once, which gives free access until revoked. Nothing in the interface hints it exists. No Stripe promotion codes.
@@ -661,6 +661,30 @@ Differs from the issue:
 - Confirm answer key writes only the mark. Publish then sends the form as it stands; the server reads the mark from the row, never from the request.
 - The marks are not mirrored on `item_versions`: a version is only written on publish, which needs a confirmed key.
 - Screenshots at 375, 768 and 1280 are attached by `e2e/writeVariant.spec.ts` to the run, not compared with baselines.
+
+## S17: Plans
+
+Demo: a teacher picks the Individual plan on `/pricing`, starts a free trial in the Stripe sandbox, upgrades to Team from Billing and invites four colleagues but not a fifth; the owner gives a school a 30-day Program trial with a script.
+
+Three plans replace S15's one price: Individual (1 teacher), Team (up to 5) and Program (nursing schools, banded, sold and invoiced by the owner), with semester passes by code. The decision record is `docs/adr/0020-plans-and-prices.md` (owner decisions of 2026-12-02); it supersedes ADR 0016 in part. Billing enforcement (docs/05 §7.15 step 11) stays off; nothing in S17 turns it on. The interface follows docs/glossary.md ("Individual plan", "Team plan", "Program", "semester pass", "code").
+
+| #                                                           | Title                                                                   | Gates | Status                                            |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------- | ----- | ------------------------------------------------- |
+| [#658](https://github.com/tannernielson27/learn/issues/658) | docs(billing): ADR 0020 plans and prices                                | none  | open                                              |
+| [#659](https://github.com/tannernielson27/learn/issues/659) | feat(billing): plan and teacher cap for every workspace                 | db    | open; migration `20261203000100_plans`            |
+| [#660](https://github.com/tannernielson27/learn/issues/660) | feat(billing): six Stripe prices and a lookup-key map                   | none  | open                                              |
+| [#661](https://github.com/tannernielson27/learn/issues/661) | feat(billing): plan picker and cap checks at Checkout                   | none  | open                                              |
+| [#662](https://github.com/tannernielson27/learn/issues/662) | feat(billing): upgrade Individual to Team and monthly to annual         | none  | open                                              |
+| [#663](https://github.com/tannernielson27/learn/issues/663) | feat(billing): semester pass through a single-use code                  | db    | open; migration `20261204000100_offer_codes`      |
+| [#664](https://github.com/tannernielson27/learn/issues/664) | feat(billing): Program trials and contracts                             | db    | open; migration `20261204000200_program_grants`   |
+| [#665](https://github.com/tannernielson27/learn/issues/665) | feat(billing): reminders before a pass, trial or contract ends          | db    | open; migration `20261205000100_access_reminders` |
+| [#666](https://github.com/tannernielson27/learn/issues/666) | feat(billing): Program invoices and the selling runbook                 | none  | open                                              |
+| [#667](https://github.com/tannernielson27/learn/issues/667) | feat(site): new plans on /pricing and in the Terms                      | none  | open                                              |
+| [#668](https://github.com/tannernielson27/learn/issues/668) | docs(sales): quote template, Program one-pager, accessibility statement | none  | open                                              |
+| [#669](https://github.com/tannernielson27/learn/issues/669) | chore(billing): S17 go-live checks and sandbox walk                     | none  | open                                              |
+| [#670](https://github.com/tannernielson27/learn/issues/670) | feat(site): no price on the homepage                                    | none  | open                                              |
+
+Parallelization: #659, #663, #664 and #665 each add a migration; never build two at once, and number them at merge time.
 
 ## No milestone
 
