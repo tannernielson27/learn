@@ -35,6 +35,7 @@ vi.mock("@/lib/auth/turnstile", () => ({
 }));
 vi.mock("./sign-in/actions", () => ({
   requestSignInLink: action(),
+  requestPasswordReset: action(),
   signInAsDemo: action(),
   signInWithEmailPassword: action(),
   verifySignInCode: action(),

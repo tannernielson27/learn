@@ -8,9 +8,11 @@ function preview(id: (typeof EMAIL_PREVIEWS)[number]["id"]) {
 }
 
 describe("the email preview samples", () => {
-  it("covers every message LeaRN sends: the magic link, welcomes, invitation and reminders", () => {
+  it("covers every message LeaRN sends: sign-in, reset, class invite, welcomes, invitation and reminders", () => {
     expect(EMAIL_PREVIEWS.map((p) => p.id)).toEqual([
       "magic-link",
+      "password-reset",
+      "class-invite",
       "welcome-student",
       "welcome-teacher",
       "workspace-invite",
@@ -34,8 +36,16 @@ describe("the email preview samples", () => {
     expect(opened.bodyHtml).toContain("For NURS 301 Adult Health.");
   });
 
-  it("gives each app-sent message its plain-text part, and says the magic link has none", () => {
-    expect(preview("magic-link").text).toBeNull();
+  it("gives every message its plain-text part, the auth emails' with the link and the code (#686)", () => {
+    for (const id of ["magic-link", "password-reset", "class-invite"] as const) {
+      const auth = preview(id);
+      expect(auth.text).toContain("https://learn.example/auth/confirm?next=");
+      expect(auth.text).toContain("token_hash=sample-token-hash&type=email");
+      expect(auth.text).toContain("482913");
+      expect(auth.bodyHtml).toContain("482913");
+    }
+    expect(preview("password-reset").text).toContain("next=%2Faccount%2Fpassword");
+    expect(preview("class-invite").subject).toBe("Join your class on LeaRN");
     const opened = preview("reminder-opened");
     const closing = preview("reminder-closing-soon");
     expect(opened.text).toContain("Heart failure & fluid balance is open in LeaRN.");

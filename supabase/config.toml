@@ -236,11 +236,14 @@ web3 = 30
 # #268: the file is generated from src/lib/email/templates/magicLink.ts, in the layout the app's
 # own emails share. Do not edit it by hand: change the module, then run
 # `pnpm vitest run src/lib/email/templates -u`, and paste the result into each hosted project.
+# #686: no longer used by the app, which sends its own sign-in, reset and class invite emails
+# (src/lib/auth/authEmail.ts). Kept for one release as the fallback (ADR 0021), then removed.
 [auth.email.template.magic_link]
 subject = "Sign in to LeaRN"
 content_path = "./supabase/templates/magic_link.html"
 
-# The app never asks for a recovery email, but Supabase's public /recover endpoint can send one.
+# The app never asks Supabase for a recovery email (since #686 it sends its own reset), but
+# Supabase's public /recover endpoint can send one. Kept for one release as the fallback.
 # This version resets nothing and links only to the sign-in page. Generated from
 # src/lib/email/templates/passwordReset.ts; paste it into each hosted project under Reset password.
 [auth.email.template.recovery]

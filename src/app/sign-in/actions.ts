@@ -2,10 +2,12 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import type { DemoSignInState } from "@/components/auth/DemoSignIn";
 import type { EmailCodeState } from "@/components/auth/EmailCodeForm";
 import type { PasswordSignInState } from "@/components/auth/PasswordSignInForm";
 import type { SignInState } from "@/components/auth/SignInForm";
+import { sendSignInEmail } from "@/lib/auth/authEmail";
 import { readDemoAccount, signInToDemo } from "@/lib/auth/demoAccount";
 import type { ConfirmEmailState } from "@/components/auth/ConfirmEmailBanner";
 import { verifyEmailCode } from "@/lib/auth/emailCode";
@@ -26,7 +28,6 @@ import {
 } from "@/lib/auth/signInRateLimit";
 import { sendWelcomeEmail, welcomeRoleFor } from "@/lib/auth/welcomeEmail";
 import { takeWelcomeEmail } from "@/lib/auth/welcomeLimit";
-import { canonicalSiteOrigin } from "@/lib/http/siteOrigin";
 import { alertCeilingRefusal } from "@/lib/observability/ceilingAlert";
 import { confirmedDeps, earlierAccessDeps, signedInUserId } from "@/lib/supabase/emailConfirmed";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -39,30 +40,28 @@ function sent(email: string): SignInState {
 }
 
 /**
- * Emails a sign-in link. The link returns to /auth/confirm on the canonical origin, never one the
- * request names, so a forged Host header cannot redirect it.
+ * The emailed link and "Forgot your password?" (#686): counted, then answered, then — after the
+ * answer — a token from the admin API and the app's own email. The link returns to /auth/confirm on
+ * the canonical origin, never one the request names, so a forged Host header cannot redirect it.
  *
  * Once the form has been read and the caller counted, every path out of this function is the
  * same `sent` result, and that is the whole design (#139). A link really sent, an address whose
- * budget or ceiling is spent, an address with no account, a Supabase outage: the caller cannot
- * tell any of them from any other. The rule is blunt on purpose — *no* answer from Supabase is
- * ever shown — because a rule that shows some answers has to decide which, and that decision is
- * the account-existence oracle. Whether an address has an account is Supabase's to know and
- * nobody's to ask.
+ * budget or ceiling is spent, an address with no account, a Supabase outage, a mailer outage: the
+ * caller cannot tell any of them from any other. The rule is blunt on purpose — *no* answer from
+ * Supabase or the mailer is ever shown — because a rule that shows some answers has to decide
+ * which, and that decision is the account-existence oracle. Since #686 the work happens in
+ * `after()`, once the answer has gone back, so not even the time it takes can say which it was.
  *
  * The cost, stated plainly: a genuine outage now looks to the person like a link that is on its
- * way. It is visible only in the log below. That is why the log line exists and why it fires on
- * every failure, not on the ones some function thought worth reporting.
+ * way. It is visible only in the log `sendSignInEmail` writes, which fires on every failure with a
+ * status and a code and never the address.
  */
-export async function requestSignInLink(
-  _previous: SignInState,
-  formData: FormData,
-): Promise<SignInState> {
+async function emailSignIn(formData: FormData, purpose: "sign_in" | "reset"): Promise<SignInState> {
   const parsed = parseSignInForm(formData);
   if (!parsed.ok) return { status: "error", error: parsed.error };
 
   // Counted here, where the request is about to reach Supabase; an address that never gets past
-  // the form spends nothing.
+  // the form spends nothing. A reset spends the same budget as a link: it is one.
   const requestHeaders = await headers();
   const limit = await takeSignInAttempt(requestHeaders, "email");
   if (!limit.ok) return { status: "error", error: limit.error };
@@ -89,37 +88,37 @@ export async function requestSignInLink(
     return sent(parsed.email);
   }
 
-  // The same origin a class invite's link uses (#304), so both land on the host Supabase's
-  // allow-list names and the session cookie is set where the person will keep using the app.
-  const confirmUrl = new URL("/auth/confirm", canonicalSiteOrigin(requestHeaders));
-  confirmUrl.searchParams.set("next", parsed.next);
-
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithOtp({
-    email: parsed.email,
-    // Sign-up is not self-serve: the owner creates author accounts in the Supabase dashboard.
-    // That decision is most of #139 — with this off, Supabase will not mail an address that has
-    // no account at all, so nobody's inbox can be filled with links to an account they lack.
-    options: { emailRedirectTo: confirmUrl.toString(), shouldCreateUser: false },
-  });
-
-  // Every failure goes to the log and none of it to the caller. Unconditional by design: the
-  // alternative is a list of error codes that are safe to show, and that list rots. `otp_disabled`
-  // is the no-account answer today, but `AuthError.code` is typed `ErrorCode | (string & {})`, so
-  // GoTrue renaming it would still compile and would silently reopen the oracle. Nothing here
-  // reads the code to decide what to return, so nothing here can rot that way. 429 is the same
-  // story: Supabase refuses a second link to one address inside sixty seconds, which depends on
-  // the address and so could never have been shown either.
-  //
-  // The address never reaches the log. The status and the code are what say what broke, and an
-  // operator watching for an outage wants those, not a list of who tried to sign in.
-  if (error) {
-    console.error("[sign-in] Supabase did not send a sign-in link", {
-      status: error.status,
-      code: error.code,
-    });
-  }
+  // Sign-up is not self-serve from this form: `sendSignInEmail` asks for a recovery token, which
+  // GoTrue refuses for an address with no account and makes nothing (#139's
+  // `shouldCreateUser: false`). Nothing it answers changes what the caller sees.
+  const input = { email: parsed.email, next: parsed.next, purpose };
+  after(() =>
+    sendSignInEmail(input, {
+      requestHeaders,
+      // Made inside the call, so a missing secret key is a logged failure, not a thrown one.
+      generateLink: (params) => createSupabaseServiceClient().auth.admin.generateLink(params),
+    }),
+  );
   return sent(parsed.email);
+}
+
+/** Emails a sign-in link and code (#686); see `emailSignIn`. */
+export async function requestSignInLink(
+  _previous: SignInState,
+  formData: FormData,
+): Promise<SignInState> {
+  return emailSignIn(formData, "sign_in");
+}
+
+/**
+ * "Forgot your password?" (#686): emails a link and code that sign in and land on choosing a new
+ * password. Counted and answered exactly as the emailed link is; see `emailSignIn`.
+ */
+export async function requestPasswordReset(
+  _previous: SignInState,
+  formData: FormData,
+): Promise<SignInState> {
+  return emailSignIn(formData, "reset");
 }
 
 /**
