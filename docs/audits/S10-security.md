@@ -788,6 +788,33 @@ the assignment reminders now send through.
   with stub roles, a stub `auth.users`/`profiles` and a minimal pgTAP stand-in; its first real
   run is CI's `db` job.
 
+## Resend webhook (#685)
+
+`POST /api/webhooks/resend` (`src/lib/email/resendWebhook.ts`). Public by necessity: Resend calls
+it with no session. Outside `src/proxy.ts`'s production matcher, as the Stripe webhook is.
+
+| Route                       | anon                             | Student | Author | Enforced by                                                                                                                                                                                                                                                                                                            | Verdict |
+| --------------------------- | -------------------------------- | ------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `POST /api/webhooks/resend` | only with a valid Svix signature | same    | same   | `RESEND_WEBHOOK_SECRET` unset: 503 before the body is read. HMAC-SHA256 over `id.timestamp.rawBody`, `timingSafeEqual` against each `v1,` entry, timestamp within 5 minutes either way; anything else 400 before the JSON is parsed. Writes only through `set_email_status` and `add_email_suppression` (service role) | OK      |
+
+- **What a valid event can do.** Move one `email_log` row forward by Resend's id (never back, never
+  out of a final status) and, on a complaint or a permanent bounce, add the recipients Resend names
+  to the do-not-send list. Nothing is read back to the caller: every body is a fixed string.
+- **Replays.** A captured request is refused after 5 minutes. Within them it changes nothing:
+  both writes are idempotent. Svix's message id is not stored (ADR 0021 asked for "each event id
+  once"; the idempotent writes give the same result without a table).
+- **Another app's events.** Findamine shares the Resend account. Its email ids match no row:
+  answered 200 with no write and no log line, and never suppressed.
+- **No rate limit.** Like the Stripe webhook, and on purpose: an unsigned request costs one HMAC
+  and no database round trip, while a limiter would cost a round trip on every request and could
+  refuse Resend's own bursts.
+- **Logs.** Svix message id, event type, Resend email id, suppression reason and a
+  `<function>: <code>` error at most. Never an address, a subject, a bounce message or the
+  secret (`resendWebhook.test.ts` feeds addresses into every error path and checks the log).
+- **Tested:** `resendWebhook.test.ts` signs real Svix HMACs in the test: valid, wrong secret,
+  tampered body, stale and future timestamps, several signatures with one valid, each missing
+  header, unset secret; every event's status; hard and soft bounces; an unknown id.
+
 ## Still open
 
 - **#178**: drop the open select policy on `live.session_public_state`. It is blocked on the owner
