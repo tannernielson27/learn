@@ -1,5 +1,7 @@
 # ADR 0016 — A workspace pays for itself, after a free trial; Stripe holds the money, the database holds the answer
 
+> Superseded in part by ADR 0020 (`docs/adr/0020-plans-and-prices.md`): the flat $39.99 for up to 10 teachers, no plan changes and no promotion codes.
+
 - **Status:** Accepted, 2026-10-27 (S15 kickoff, issue #514). Changes ADR 0009 ("every self-registered workspace is free"), ADR 0011 (who may move away from a workspace) and ADR 0012 (which workspaces the sweep may delete). Issue #514 was filed as "ADR 0013"; 0013 to 0015 were taken by then, so this record is 0016.
 - **Deciders:** product owner (seven decisions at kickoff, all final), Claude (orchestrator; the defaults marked "added" below)
 
