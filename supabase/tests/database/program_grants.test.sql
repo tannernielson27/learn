@@ -48,6 +48,11 @@ insert into auth.users (id, email, aud, role, raw_app_meta_data, raw_user_meta_d
   ('00000000-0000-0000-0000-0000006640f1', 'max@program.test', 'authenticated', 'authenticated',
    '{"provider": "email"}', '{}');
 
+-- Every founder here has confirmed their address (#664 follow-up: an unconfirmed address is never a
+-- founder; program_founder_confirmed.test.sql holds that).
+update auth.users set email_confirmed_at = now()
+ where id::text like '00000000-0000-0000-0000-0000006640%';
+
 insert into public.orgs (id, name, self_registered) values
   ('00000000-0000-0000-0000-000000664f0a', 'Program A 664', true),
   ('00000000-0000-0000-0000-000000664f0b', 'Program B 664', true),
