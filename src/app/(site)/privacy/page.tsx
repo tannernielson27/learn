@@ -29,6 +29,11 @@ const SECTIONS: readonly LegalSection[] = [
           scrambled form of your password, whether you teach or study, and when you sign in.
         </li>
         <li>
+          <strong className="font-semibold">Signing in with Google:</strong> if you choose Continue
+          with Google, Google tells LeaRN your name and email address so we can sign you in. LeaRN
+          does not use or show your Google profile picture, and asks Google for nothing else.
+        </li>
+        <li>
           <strong className="font-semibold">Workspace and class data:</strong> workspace names, the
           teachers in a workspace, classes and who is in them, and invitations, which include the
           invited email address.

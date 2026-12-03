@@ -7,8 +7,8 @@ import type { SignedInViewer } from "@/lib/classes/viewer";
 /**
  * The account page (`/account`, #702) for each kind of account, from the real section list with
  * no database behind it, so the screenshot suite covers the sections stacked at 375px and the side
- * navigation from 1024px. `?account=` picks one. The name form posts to the real Server Function,
- * which finds nobody signed in and sends the browser to sign in.
+ * navigation from 1024px. `?account=` picks one. The name and profile forms post to the real Server
+ * Functions, which find nobody signed in and send the browser to sign in.
  *
  * Opened by URL, not from the gallery nav, as `/gallery/class-page` is: a nav entry would change
  * the sidebar in every full-page gallery baseline.
@@ -29,12 +29,26 @@ function parseAccount(value: string | string[] | undefined): AccountFixture {
   return typeof value === "string" && value in ACCOUNTS ? (value as AccountFixture) : "owner";
 }
 
+/** The Profile section's fields (#703): a teacher's school and time zone, a student's zone. */
+function fixtureProfile(role: SignedInViewer["role"]) {
+  const teacher = role === "instructor" || role === "admin";
+  return {
+    school_name: teacher ? "Westfield College of Nursing" : null,
+    program_type: teacher ? "bsn" : null,
+    student_count: teacher ? "25_to_100" : null,
+    time_zone: "America/Denver",
+    profile_prompted_at: "2026-12-08T15:00:00Z",
+  };
+}
+
 /**
- * Answers `workspace_access()` from the fixture, and the email switches (#707) as a person who
- * turned assignment reminders off; the account page reads nothing else.
+ * Answers `workspace_access()`, the viewer's own profile row (#703) and the email switches (#707),
+ * as a person who turned assignment reminders off; the account page reads nothing else.
  */
-function fixtureClient(owner: boolean): SignedInViewer["supabase"] {
+function fixtureClient(owner: boolean, role: SignedInViewer["role"]): SignedInViewer["supabase"] {
   const row = { has_access: true, is_founder: owner, plan: "team", teacher_cap: 5 };
+  const profile = { data: fixtureProfile(role), error: null };
+  const query = { select: () => query, eq: () => query, maybeSingle: async () => profile };
   const preferences = {
     select: () => preferences,
     eq: () => preferences,
@@ -42,7 +56,7 @@ function fixtureClient(owner: boolean): SignedInViewer["supabase"] {
   };
   return {
     rpc: async () => ({ data: [row], error: null }),
-    from: () => preferences,
+    from: (table: string) => (table === "email_preferences" ? preferences : query),
   } as unknown as SignedInViewer["supabase"];
 }
 
@@ -51,7 +65,7 @@ export default async function AccountGallery({ searchParams }: PageProps<"/galle
   const fixture = ACCOUNTS[name];
   const viewer: SignedInViewer = {
     status: "signed_in",
-    supabase: fixtureClient(fixture.owner),
+    supabase: fixtureClient(fixture.owner, fixture.role),
     userId: "00000000-0000-4000-8000-0000000000a1",
     email: name === "demo" ? "demo@learn.test" : "ana.reyes@nursing.example.edu",
     role: fixture.role,
