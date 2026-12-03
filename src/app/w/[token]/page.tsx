@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { continueWithGoogle } from "@/app/auth/google/actions";
+import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
 import { Button } from "@/components/ui/Button";
 import { FocusHeading } from "@/components/status/FocusHeading";
 import { AcceptInviteForm } from "@/components/workspaceInvite/AcceptInviteForm";
@@ -11,6 +13,7 @@ import { MoveWorkspaceForm } from "@/components/workspaceInvite/MoveWorkspaceFor
 import { clientIp } from "@/lib/auth/signInRateLimit";
 import { readViewer } from "@/lib/classes/viewer";
 import { previewOrgMove, resolveOrgInvite } from "@/lib/supabase/orgInvites";
+import { workspaceInvitePath } from "@/lib/workspace/invitePage";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import {
   INVITE_UNAVAILABLE,
@@ -124,6 +127,12 @@ export default async function WorkspaceInvitePage({ params }: PageProps<"/w/[tok
           heading={heading}
           invitedEmail={invite.invitedEmail}
           signInHref={signInToAcceptPath(token)}
+        />
+        {/* #710: back here signed in as the Google address, then the same accept button. */}
+        <GoogleSignIn
+          action={continueWithGoogle}
+          next={workspaceInvitePath(token)}
+          placement="below"
         />
       </Shell>
     );

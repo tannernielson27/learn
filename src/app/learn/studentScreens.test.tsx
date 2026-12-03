@@ -113,12 +113,17 @@ vi.mock("@/app/c/[token]/actions", () => ({
 }));
 vi.mock("@/app/account/actions", () => ({
   saveDisplayName: action(),
+  saveProfile: action(),
   leaveClassAction: action(),
 }));
 // #702: the account page's Workspace section asks `workspace_access()` whether the teacher
 // manages billing; here, they do, so the Billing link is in the words checked too.
 vi.mock("@/lib/billing/requestAccess", () => ({
   readWorkspaceAccessOnce: async () => ({ canManage: true }),
+}));
+// #703: the Profile section reads the profile's fields; none are saved here.
+vi.mock("@/lib/account/profileData", async () => ({
+  readAccountProfile: async () => (await import("@/lib/account/profileOptions")).EMPTY_PROFILE,
 }));
 
 const supabase = { auth: { getClaims: async () => ({ data: { claims: { sub: USER } } }) } };

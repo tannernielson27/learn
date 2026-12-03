@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { FINISH_SIGN_UP_PATH } from "@/lib/auth/googleSignIn";
 import { redirectForAccess } from "@/lib/auth/routeAccess";
 import { galleryIsAvailable, isGalleryPath } from "@/lib/gallery/availability";
 import { updateSession } from "@/lib/supabase/proxy";
@@ -88,7 +89,16 @@ export async function proxy(request: NextRequest) {
     return galleryIsAvailable() ? NextResponse.next() : galleryClosed();
   }
 
-  const { response, signedIn, homeFor } = await updateSession(request);
+  const { response, signedIn, homeFor, pendingSignUp } = await updateSession(request);
+  // #710: an account Google has just made has accepted nothing yet. Every page the proxy runs on
+  // but /auth/* (the callback and the completion step itself) sends it to the completion step, so
+  // no class, workspace or invitation can be reached before the Terms are. The step's own Server
+  // Function is the only thing that ends this.
+  if (pendingSignUp && !url.pathname.startsWith("/auth/")) {
+    const redirect = NextResponse.redirect(new URL(FINISH_SIGN_UP_PATH, url.origin));
+    for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+    return redirect;
+  }
   // A workspace invitation's path is its secret: every answer under /w/, the page and the answer
   // to a post alike, tells the browser to send no Referer from it. So does a page that carries the
   // invitation in its own `next`, as /sign-in?next=/w/<token> does.

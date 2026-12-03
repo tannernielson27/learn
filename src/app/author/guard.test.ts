@@ -30,6 +30,8 @@ const READ_ONLY_SAFE_ACTIONS = new Set([
   // The teacher's own onboarding state, not workspace content.
   "hideGetStarted",
   "markOnboarded",
+  // #703: the teacher's own profile row (school, time zone), never the workspace's content.
+  "answerProfilePrompt",
   // They take access away: a lapsed workspace can still tidy who is in it.
   "revokeInvite",
   "removeMember",
