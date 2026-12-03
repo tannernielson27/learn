@@ -3,6 +3,9 @@
  * "Subscription", "Free trial", "Billing", "Plan", "Individual", "Team", "Program"), and which one
  * button it offers. Pure: no React, no Next, no Stripe.
  *
+ * A Program contract or trial (#664) is named, with its end and its teachers, the same for every
+ * teacher; it is sold by the owner, so it has no price and no button.
+ *
  * The words never name the grant (a workspace on beta access, grandfathered or exempt is told
  * only that it has free access, and no plan), never say "org", "founder", "member", "seat",
  * "tier" or "paywall". A trial or a subscription names its plan ("Your plan: Team plan"). Only the
@@ -175,6 +178,16 @@ export function formatPassEndDate(iso: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : DAY_MONTH.format(date);
 }
 
+/**
+ * The last day a grant counts, "31 August 2027": the Mountain-time day of the instant before it
+ * ends. A Program contract through 31 August ends at the start of 1 September (#664).
+ */
+export function formatBillingLastDay(iso: string | null): string | null {
+  if (!iso) return null;
+  const end = new Date(iso).getTime();
+  return Number.isNaN(end) ? null : DATE.format(new Date(end - 1));
+}
+
 export interface BillingViewOptions {
   /** Stripe is set up on this deployment (`stripeConfigFromEnv()` is not null). */
   configured: boolean;
@@ -196,11 +209,20 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
       return { lines: access.canManage ? said : [...said, BILLING_ASK_FOUNDER], action: null };
     }
     case "free":
-    // A Program grant reads as free access until #664 words it.
-    case "program_trial":
-    case "program":
       // Nothing to pay and nothing to manage, for anyone: no price, no button, no "ask".
       return { lines: ["This workspace has free access. There is nothing to pay."], action: null };
+    case "program": {
+      // Sold by the owner, never priced or managed here (#664, ADR 0020): one line, the same for
+      // every teacher in the workspace, and no Stripe button.
+      const date = formatBillingLastDay(state.endsAt);
+      const through = date ? ` through ${date},` : "";
+      return { lines: [`Program,${through} up to ${state.teacherCap} teachers.`], action: null };
+    }
+    case "program_trial": {
+      const date = formatBillingDate(state.endsAt);
+      const ends = date ? ` ends ${date},` : "";
+      return { lines: [`Program trial,${ends} up to ${state.teacherCap} teachers.`], action: null };
+    }
     case "trial": {
       const date = formatBillingDate(state.endsAt);
       lines.push(date ? `Your free trial ends on ${date}.` : "Your free trial has started.");
