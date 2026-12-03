@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { LoggedEmail, SendLoggedEmailResult } from "@/lib/email/send";
+import type { LoggedEmail, RequiredLoggedEmail, SendLoggedEmailResult } from "@/lib/email/send";
 import { RateLimitUnavailableError } from "@/lib/rateLimit/store";
 import { createMemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
 import type { DigestRow } from "./digest";
@@ -133,9 +133,11 @@ describe("handleOwnerDigest", () => {
       ["digest", OWNER_B.email, OWNER_B.profileId],
     ]);
     expect(sent[0]!.idempotencyKey).toBe(`digest:${OWNER_A.profileId}:2026-12-04`);
-    expect(sent[0]!.subject).toBe("LeaRN today: 1 sign-up, 1 bounce");
-    expect(sent[0]!.text).toContain("Open People: https://learn.example/owner/people");
-    expect(sent[0]!.text).toContain("7 emails sent in the last day");
+    // The digest always sends, so it carries its rendered parts (#707).
+    const first = sent[0] as RequiredLoggedEmail;
+    expect(first.subject).toBe("LeaRN today: 1 sign-up, 1 bounce");
+    expect(first.text).toContain("Open People: https://learn.example/owner/people");
+    expect(first.text).toContain("7 emails sent in the last day");
   });
 
   it("counts a suppressed or failed digest, and logs no address", async () => {

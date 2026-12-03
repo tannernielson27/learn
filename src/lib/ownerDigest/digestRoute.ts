@@ -148,7 +148,8 @@ export async function handleOwnerDigest(
       idempotencyKey: `digest:${owner.profileId}:${day}`,
     });
     if (result.status === "sent") counts.sent += 1;
-    else if (result.status === "suppressed") counts.suppressed += 1;
+    // The digest always sends (EMAIL_KIND_POLICY); a skip would mean nothing went, like a suppression.
+    else if (result.status === "suppressed" || result.status === "skipped") counts.suppressed += 1;
     else {
       counts.failed += 1;
       log("[owner-digest] a digest did not send", { kind: result.errorKind });

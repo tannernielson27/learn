@@ -131,6 +131,9 @@ export async function sendOwnerAccountLink(
       idempotencyKey: `owner_${kind}:${person.profileId}:${nonce}`,
     });
     if (result.status === "sent" || result.status === "suppressed") return result.status;
+    // A sign-in link always sends (EMAIL_KIND_POLICY), so it is never opted out of; if it were,
+    // nothing went, as with a suppressed address.
+    if (result.status === "skipped") return "suppressed";
     log("sending the link", { kind: result.errorKind });
     return "failed";
   } catch (error) {
