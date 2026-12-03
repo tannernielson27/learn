@@ -27,11 +27,14 @@ vi.mock("./sign-up/actions", () => ({ createAccount: vi.fn(async () => ({ status
 vi.mock("./account/actions", () => ({
   saveDisplayName: vi.fn(async () => ({ status: "idle" })),
   saveProfile: vi.fn(async () => ({ status: "idle" })),
+  leaveClassAction: vi.fn(async () => ({ ok: true })),
 }));
 // #703: the Profile section reads the profile's fields; none are saved here.
 vi.mock("@/lib/account/profileData", async () => ({
   readAccountProfile: async () => (await import("@/lib/account/profileOptions")).EMPTY_PROFILE,
 }));
+// A student's account page lists their classes (#709).
+vi.mock("@/lib/supabase/classInvites", () => ({ myClasses: async () => [] }));
 vi.mock("@/lib/auth/demoAccount", () => ({ readDemoAccount: () => null }));
 
 import { AuthFrame } from "@/components/auth/AuthFrame";

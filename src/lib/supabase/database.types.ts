@@ -2338,6 +2338,7 @@ export type Database = {
           rejoin_secret: string;
         }[];
       };
+      leave_class: { Args: { p_class_id: string }; Returns: string };
       list_bank_items: {
         Args: {
           in_folder?: string;

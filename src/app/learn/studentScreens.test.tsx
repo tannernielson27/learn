@@ -111,7 +111,11 @@ vi.mock("@/app/c/[token]/actions", () => ({
   requestInviteLink: action(),
   signUpWithPassword: action(),
 }));
-vi.mock("@/app/account/actions", () => ({ saveDisplayName: action(), saveProfile: action() }));
+vi.mock("@/app/account/actions", () => ({
+  saveDisplayName: action(),
+  saveProfile: action(),
+  leaveClassAction: action(),
+}));
 // #702: the account page's Workspace section asks `workspace_access()` whether the teacher
 // manages billing; here, they do, so the Billing link is in the words checked too.
 vi.mock("@/lib/billing/requestAccess", () => ({

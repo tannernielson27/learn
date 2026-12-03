@@ -18,6 +18,7 @@ const ACCOUNTS = {
   teacher: { label: "A teacher invited to a workspace", role: "instructor", owner: false },
   student: { label: "A student", role: "student", owner: false },
   demo: { label: "The shared demo account", role: "instructor", owner: false },
+  "demo-student": { label: "The shared demo account, as a student", role: "student", owner: false },
 } as const satisfies Record<
   string,
   { label: string; role: SignedInViewer["role"]; owner: boolean }
@@ -41,16 +42,37 @@ function fixtureProfile(role: SignedInViewer["role"]) {
   };
 }
 
+/** A student's classes for Your classes (#709), as `my_classes()` returns them. */
+const CLASSES = [
+  {
+    class_id: "00000000-0000-4000-8000-0000000000c1",
+    class_name: "NUR 201 Fundamentals",
+    joined_at: "2026-08-24T15:00:00Z",
+    time_zone: "America/Denver",
+    workspace_name: "Riverside School of Nursing",
+    workspace_number: 1,
+  },
+  {
+    class_id: "00000000-0000-4000-8000-0000000000c2",
+    class_name: "NUR 310 Adult Health II",
+    joined_at: "2026-09-02T15:00:00Z",
+    time_zone: "America/Denver",
+    workspace_name: "Hillcrest College",
+    workspace_number: 2,
+  },
+];
+
 /**
- * Answers `workspace_access()` and the viewer's own profile row from the fixture; the account
- * page reads nothing else.
+ * Answers `workspace_access()`, `my_classes()` (#709) and the viewer's own profile row (#703)
+ * from the fixture; the account page reads nothing else.
  */
 function fixtureClient(owner: boolean, role: SignedInViewer["role"]): SignedInViewer["supabase"] {
   const row = { has_access: true, is_founder: owner, plan: "team", teacher_cap: 5 };
   const profile = { data: fixtureProfile(role), error: null };
   const query = { select: () => query, eq: () => query, maybeSingle: async () => profile };
   return {
-    rpc: async () => ({ data: [row], error: null }),
+    rpc: async (fn: string) =>
+      fn === "my_classes" ? { data: CLASSES, error: null } : { data: [row], error: null },
     from: () => query,
   } as unknown as SignedInViewer["supabase"];
 }
@@ -58,15 +80,16 @@ function fixtureClient(owner: boolean, role: SignedInViewer["role"]): SignedInVi
 export default async function AccountGallery({ searchParams }: PageProps<"/gallery/account">) {
   const name = parseAccount((await searchParams).account);
   const fixture = ACCOUNTS[name];
+  const demo = name === "demo" || name === "demo-student";
   const viewer: SignedInViewer = {
     status: "signed_in",
     supabase: fixtureClient(fixture.owner, fixture.role),
     userId: "00000000-0000-4000-8000-0000000000a1",
-    email: name === "demo" ? "demo@learn.test" : "ana.reyes@nursing.example.edu",
+    email: demo ? "demo@learn.test" : "ana.reyes@nursing.example.edu",
     role: fixture.role,
-    displayName: name === "demo" ? "Demo teacher" : "Ana Reyes",
+    displayName: demo ? "Demo teacher" : "Ana Reyes",
   };
-  const sections = await renderAccountSections(ACCOUNT_SECTIONS, { viewer, demo: name === "demo" });
+  const sections = await renderAccountSections(ACCOUNT_SECTIONS, { viewer, demo });
   const { href, label } = landingEntry(viewer);
 
   return (

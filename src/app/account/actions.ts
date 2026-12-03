@@ -6,10 +6,14 @@ import type { AccountNameState } from "@/components/auth/AccountNameForm";
 import { ACCOUNT_PATH } from "@/lib/auth/accountPaths";
 import { readDemoAccount } from "@/lib/auth/demoAccount";
 import { parseAccountName } from "@/lib/auth/displayName";
+import { isUuid } from "@/lib/authoring/ids";
 import { readViewer } from "@/lib/classes/viewer";
 import { parseProfileForm } from "@/lib/account/profile";
 import { writeOwnProfile } from "@/lib/account/profileData";
 import { isTeacherRole, type ProfileFormState } from "@/lib/account/profileOptions";
+import { LEAVE_CLASS_DEMO, LEAVE_CLASS_FAILED, leaveClassOutcome } from "@/lib/classes/yourClasses";
+import { leaveClass } from "@/lib/supabase/classInvites";
+import type { ConfirmOutcome } from "@/components/classes/ConfirmSubmit";
 
 const DEMO_NAME_FIXED = "The demo account is shared, so its name cannot be changed.";
 const NAME_NOT_SAVED = "Your name could not be saved just now. Try again.";
@@ -80,4 +84,35 @@ export async function saveProfile(
   }
   refresh();
   return { status: "saved" };
+}
+
+/**
+ * A student leaves one of their classes (#709), bound to the class's id by "Your classes". The
+ * database deletes the caller's own membership only (`leave_class` reads auth.uid()), so nothing
+ * here chooses whose. The role and the demo account are checked again: the section only decides
+ * what is drawn.
+ */
+export async function leaveClassAction(classId: string): Promise<ConfirmOutcome> {
+  const viewer = await readViewer();
+  if (viewer.status === "signed_out") {
+    redirect(`/sign-in?next=${encodeURIComponent(ACCOUNT_PATH)}`);
+  }
+  // Everyone who taps "Use the demo account" shares its classes.
+  if (readDemoAccount()?.email === viewer.email.toLowerCase()) {
+    return { ok: false, message: LEAVE_CLASS_DEMO };
+  }
+  if (viewer.role !== "student" || !isUuid(classId)) {
+    return { ok: false, message: LEAVE_CLASS_FAILED };
+  }
+
+  const answer = await leaveClass(viewer.supabase, classId);
+  const outcome = leaveClassOutcome(answer);
+  if (!outcome.ok) {
+    // The class id only: which classes someone is in is not the log's business beyond that.
+    console.error("[account] a class could not be left", { classId });
+    return outcome;
+  }
+  // The list, the student home and the header all read the classes again.
+  refresh();
+  return outcome;
 }

@@ -65,6 +65,23 @@ export async function joinClassByCode(client: Client, code: string): Promise<Joi
   return data as JoinAnswer;
 }
 
+export type LeaveAnswer = "left" | "not_member" | "unavailable";
+
+const LEAVE_ANSWERS = new Set<LeaveAnswer>(["left", "not_member"]);
+
+/**
+ * Leaving one class (#709), as the caller: `leave_class` deletes the caller's own membership and
+ * nothing else (the profile is `auth.uid()`, never sent). `not_member` when there was none to
+ * delete. Anything else, a database without 20261208000500 included, is `unavailable`.
+ */
+export async function leaveClass(client: Client, classId: string): Promise<LeaveAnswer> {
+  const { data, error } = await client.rpc("leave_class", { p_class_id: classId });
+  if (error || typeof data !== "string" || !LEAVE_ANSWERS.has(data as LeaveAnswer)) {
+    return "unavailable";
+  }
+  return data as LeaveAnswer;
+}
+
 export interface StudentClass {
   id: string;
   name: string;

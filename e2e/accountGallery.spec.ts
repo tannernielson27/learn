@@ -7,8 +7,13 @@ import { expect, test } from "@playwright/test";
 const ACCOUNTS = [
   ["owner", ["Profile", "Sign-in and security", "Email", "Your data", "Workspace"], true],
   ["teacher", ["Profile", "Sign-in and security", "Email", "Your data", "Workspace"], false],
-  ["student", ["Profile", "Sign-in and security", "Email", "Your data"], false],
+  ["student", ["Profile", "Sign-in and security", "Email", "Your data", "Your classes"], false],
   ["demo", ["Profile", "Sign-in and security", "Email", "Your data", "Workspace"], false],
+  [
+    "demo-student",
+    ["Profile", "Sign-in and security", "Email", "Your data", "Your classes"],
+    false,
+  ],
 ] as const;
 
 for (const [account, sections, billing] of ACCOUNTS) {

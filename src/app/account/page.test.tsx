@@ -11,12 +11,18 @@ vi.mock("next/navigation", () => ({ redirect }));
 vi.mock("./actions", () => ({
   saveDisplayName: vi.fn(async () => ({ status: "idle" })),
   saveProfile: vi.fn(async () => ({ status: "idle" })),
+  leaveClassAction: vi.fn(async () => ({ ok: true })),
 }));
 
 // #703: the Profile section's fields, read from the viewer's own row.
 const profile = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 const readProfile = vi.hoisted(() => vi.fn(async () => profile.current));
 vi.mock("@/lib/account/profileData", () => ({ readAccountProfile: readProfile }));
+
+// #709: a student's classes, as `my_classes()` gives them.
+const classes = vi.hoisted(() => ({ current: [] as unknown[] | null }));
+const readClasses = vi.hoisted(() => vi.fn(async () => classes.current));
+vi.mock("@/lib/supabase/classInvites", () => ({ myClasses: readClasses }));
 
 const viewer = vi.hoisted(() => ({ current: { status: "signed_out" } as Record<string, unknown> }));
 vi.mock("@/lib/classes/viewer", () => ({ readViewer: async () => viewer.current }));
@@ -29,6 +35,7 @@ const access = vi.hoisted(() => ({ current: null as { canManage: boolean } | nul
 const readAccess = vi.hoisted(() => vi.fn(async () => access.current));
 vi.mock("@/lib/billing/requestAccess", () => ({ readWorkspaceAccessOnce: readAccess }));
 
+import { isForAudience } from "@/components/account/accountSection";
 import AccountPage from "./page";
 import { ACCOUNT_SECTIONS } from "./sections";
 
@@ -65,6 +72,16 @@ beforeEach(() => {
     timeZone: "America/Denver",
     promptedAt: null,
   };
+  classes.current = [
+    {
+      id: "00000000-0000-4000-8000-0000000000c1",
+      name: "NUR 201",
+      joinedAt: "2026-09-23T10:00:00Z",
+      timeZone: "America/Denver",
+      workspaceName: "Riverside Nursing",
+      workspaceNumber: 1,
+    },
+  ];
 });
 
 describe("account page", () => {
@@ -138,7 +155,13 @@ describe("account page", () => {
     signedIn("student");
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Your data"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Your data",
+      "Your classes",
+    ]);
     expect(screen.queryByRole("link", { name: "Teachers and invitations" })).toBeNull();
     expect(readAccess).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Go to your classes" })).toBeInTheDocument();
@@ -149,6 +172,37 @@ describe("account page", () => {
     await renderPage();
 
     expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Your data"]);
+    expect(readClasses).not.toHaveBeenCalled();
+  });
+
+  it("lists a student's classes, each with a way to leave it (#709)", async () => {
+    signedIn("student");
+    await renderPage();
+
+    const yours = screen.getByRole("region", { name: "Your classes" });
+    expect(yours).toHaveAttribute("id", "your-classes");
+    expect(yours).toHaveTextContent("NUR 201");
+    expect(yours).toHaveTextContent("Riverside Nursing");
+    expect(yours).toHaveTextContent("Joined Sep 23, 2026");
+    expect(within(yours).getByRole("button", { name: "Leave class NUR 201" })).toBeInTheDocument();
+  });
+
+  it("never lists classes for a teacher", async () => {
+    signedIn("instructor");
+    await renderPage();
+
+    expect(screen.queryByRole("region", { name: "Your classes" })).toBeNull();
+    expect(readClasses).not.toHaveBeenCalled();
+  });
+
+  it("tells a demo student in one line that it cannot leave its classes", async () => {
+    demo.current = { email: "demo@learn.test", password: "learn-demo-local" };
+    signedIn("student", "demo@learn.test");
+    await renderPage();
+
+    const yours = screen.getByRole("region", { name: "Your classes" });
+    expect(within(yours).queryByRole("button")).toBeNull();
+    expect(yours).toHaveTextContent("The demo account is shared, so it cannot leave its classes.");
   });
 
   it("offers the shared demo account no name or password change", async () => {
@@ -227,10 +281,14 @@ describe("account page", () => {
 
     const nav = screen.getByRole("navigation", { name: "Settings" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual(
-      ACCOUNT_SECTIONS.map((entry) => [entry.title, `#${entry.id}`]),
+    // A teacher's sections: every entry but the student-only ones (Your classes, #709).
+    const forTeacher = ACCOUNT_SECTIONS.filter((entry) =>
+      isForAudience(entry.audience, "instructor"),
     );
-    for (const entry of ACCOUNT_SECTIONS) {
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual(
+      forTeacher.map((entry) => [entry.title, `#${entry.id}`]),
+    );
+    for (const entry of forTeacher) {
       const region = screen.getByRole("region", { name: entry.title });
       expect(region).toHaveAttribute("id", entry.id);
     }

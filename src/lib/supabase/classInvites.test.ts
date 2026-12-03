@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { joinClass, joinClassByCode, myClasses, resolveClassInvite } from "./classInvites";
+import {
+  joinClass,
+  joinClassByCode,
+  leaveClass,
+  myClasses,
+  resolveClassInvite,
+} from "./classInvites";
 
 type Reply = { data?: unknown; error?: { code?: string; message?: string } | null };
 type Client = Parameters<typeof resolveClassInvite>[0];
@@ -166,5 +172,22 @@ describe("myClasses", () => {
 
   it("returns null when the list cannot be read", async () => {
     expect(await myClasses(fakeRpc({ data: null, error: { code: "08006" } }).client)).toBeNull();
+  });
+});
+
+describe("leaveClass (#709)", () => {
+  it.each(["left", "not_member"] as const)("passes %s through", async (answer) => {
+    const fake = fakeRpc({ data: answer, error: null });
+    expect(await leaveClass(fake.client, CLASS_ID)).toBe(answer);
+    // Only the class: the database leaves as auth.uid(), never a profile the app names.
+    expect(fake.rpc).toHaveBeenCalledWith("leave_class", { p_class_id: CLASS_ID });
+  });
+
+  it("treats an answer it does not know, or an error, as unavailable", async () => {
+    const odd = fakeRpc({ data: "removed", error: null }).client;
+    expect(await leaveClass(odd, CLASS_ID)).toBe("unavailable");
+    // A database without 20261208000500 answers that the function does not exist.
+    const missing = fakeRpc({ data: null, error: { code: "PGRST202" } }).client;
+    expect(await leaveClass(missing, CLASS_ID)).toBe("unavailable");
   });
 });
