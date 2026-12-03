@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { continueWithGoogle } from "@/app/auth/google/actions";
+import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
 import { InvitePanel } from "@/components/classes/InvitePanel";
 import { InviteUnavailable } from "@/components/classes/InviteUnavailable";
 import { ALREADY_INSTRUCTOR, JoinClassButton } from "@/components/classes/JoinClassButton";
@@ -84,6 +86,12 @@ export default async function ClassInvitePage({ params }: PageProps<"/c/[token]"
           // Back here signed in: a new account is already in the class, and an existing one
           // gets the one-tap join, exactly as the emailed link does for each.
           codeNext={invitePath(clipInviteToken(token))}
+        />
+        {/* #710: back here signed in, then the one-tap join below, as for any other account. */}
+        <GoogleSignIn
+          action={continueWithGoogle}
+          next={invitePath(clipInviteToken(token))}
+          placement="below"
         />
       </Shell>
     );

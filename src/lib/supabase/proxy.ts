@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "./database.types";
+import { needsGoogleSignUp } from "@/lib/auth/googleSignIn";
 import { readSupabasePublicEnv } from "./env";
 import { homeForAccount } from "./signedInHome";
 
@@ -15,6 +16,11 @@ export interface SessionUpdate {
    * Signed out, it returns `target` untouched.
    */
   homeFor: (target: string) => Promise<string>;
+  /**
+   * An account Google has made that has not accepted the Terms yet (#710, `needsGoogleSignUp`),
+   * read from the verified token alone. The proxy keeps it on the completion step.
+   */
+  pendingSignUp?: boolean;
 }
 
 const unchanged = async (target: string) => target;
@@ -59,6 +65,7 @@ export async function updateSession(request: NextRequest): Promise<SessionUpdate
       response,
       signedIn: true,
       homeFor: (target) => homeForAccount(supabase, userId, target),
+      pendingSignUp: needsGoogleSignUp(data?.claims),
     };
   } catch {
     return { response, signedIn: false, homeFor: unchanged };
