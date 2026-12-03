@@ -2649,7 +2649,10 @@ export type Database = {
           profile_id: string;
         }[];
       };
-      owner_clear_suppression: { Args: { p_email: string; p_owner: string }; Returns: string };
+      owner_clear_suppression: {
+        Args: { p_email: string; p_owner: string };
+        Returns: string;
+      };
       owner_digest_recipients: {
         Args: never;
         Returns: {
