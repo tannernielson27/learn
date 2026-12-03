@@ -1,4 +1,10 @@
+import { FreeAccessControls } from "./FreeAccessControls";
 import { PersonActions } from "./PersonActions";
+import {
+  freeAccessActionsFor,
+  type FreeAccessState,
+  type FreeGrantSummary,
+} from "@/lib/owner/freeAccessState";
 import type { PersonActionState, PersonHistoryState } from "@/lib/owner/personActionState";
 import {
   accessLabel,
@@ -14,6 +20,10 @@ export interface PeopleListProps {
   action?: (state: PersonActionState, formData: FormData) => Promise<PersonActionState>;
   /** `personHistoryAction` (#688). */
   historyAction?: (profileId: string) => Promise<PersonHistoryState>;
+  /** `freeAccessAction` (#689). Without it, no row offers free access. */
+  freeAccessAction?: (state: FreeAccessState, formData: FormData) => Promise<FreeAccessState>;
+  /** Each workspace's active grant from the Free access list, by workspace id. */
+  grantsByOrg?: Readonly<Record<string, FreeGrantSummary>>;
 }
 
 /** Their latest email says the address may be on the do-not-send list. */
@@ -23,9 +33,16 @@ const MAY_BE_SUPPRESSED = new Set(["bounced", "complained", "suppressed"]);
  * The People page's list (#687): one row per account, phone first. Each row leads with the name
  * (or the address when there is none), then the facts as short labelled pairs that wrap. Names,
  * addresses and workspace names are other people's words: drawn as text, never as markup. With
- * the two actions, each row ends with its Actions and History (#688).
+ * the two actions, each row ends with its Actions and History (#688). The row of a person who
+ * started their own workspace also gets its free access buttons (#689).
  */
-export function PeopleList({ people, action, historyAction }: PeopleListProps) {
+export function PeopleList({
+  people,
+  action,
+  historyAction,
+  freeAccessAction,
+  grantsByOrg = {},
+}: PeopleListProps) {
   return (
     <ul aria-label="People" className="flex flex-col divide-y divide-line border-y border-line">
       {people.map((person) => (
@@ -60,6 +77,22 @@ export function PeopleList({ people, action, historyAction }: PeopleListProps) {
               {lastEmailLabel(person.lastEmail)}
             </Fact>
           </dl>
+          {freeAccessAction && person.isFounder && person.workspace && !person.workspace.shared ? (
+            <FreeAccessControls
+              actions={freeAccessActionsFor({
+                profileId: person.profileId,
+                name: person.displayName ?? person.email,
+                email: person.email,
+                workspaceName: person.workspace.name,
+                grant: grantsByOrg[person.workspace.id] ?? null,
+              })}
+              workspaceName={person.workspace.name}
+              name={person.displayName ?? person.email}
+              profileId={person.profileId}
+              grantId={grantsByOrg[person.workspace.id]?.grantId ?? null}
+              action={freeAccessAction}
+            />
+          ) : null}
           {action && historyAction ? (
             <PersonActions
               person={{

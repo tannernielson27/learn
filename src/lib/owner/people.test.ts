@@ -44,7 +44,9 @@ describe("toPerson", () => {
       createdAt: "2026-12-01T10:00:00Z",
       lastSignInAt: null,
       lastEmail: { kind: "owner_invite", status: "delivered", at: "2026-12-02T10:00:00Z" },
+      isFounder: false,
     });
+    expect(toPerson({ ...ROW, is_founder: true }).isFounder).toBe(true);
   });
 
   it("answers nothing for what an account without a workspace or email does not have", () => {

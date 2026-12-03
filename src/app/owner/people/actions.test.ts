@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   takeOwnerAdd: vi.fn(),
   sendLoggedEmail: vi.fn(),
   profileRow: vi.fn(),
+  orgRow: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -34,8 +35,10 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/supabase/service", () => ({
   createSupabaseServiceClient: () => ({
     rpc: mocks.rpc,
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: mocks.profileRow }) }),
+    from: (table: string) => ({
+      select: () => ({
+        eq: () => ({ maybeSingle: table === "orgs" ? mocks.orgRow : mocks.profileRow }),
+      }),
     }),
     auth: {
       admin: {
@@ -59,8 +62,11 @@ import { RESEND_MESSAGES } from "@/lib/owner/addPersonState";
 import { OWNER_LIMIT_MESSAGES } from "@/lib/owner/addLimit";
 import { HISTORY_FAILED } from "@/lib/owner/personActionState";
 import { PERSON_ACTION_MESSAGES } from "@/lib/owner/personActions";
+import { FREE_ACCESS_MESSAGES } from "@/lib/owner/freeAccess";
+import { FREE_ACCESS_FIELD_MESSAGES } from "@/lib/owner/freeAccessState";
 import {
   addPersonAction,
+  freeAccessAction,
   personAction,
   personHistoryAction,
   sendInviteAgainAction,
@@ -553,5 +559,180 @@ describe("personHistoryAction", () => {
     actionDatabase({ owner_person_history: { data: null, error: { code: "42501" } } });
     expect(await personHistoryAction(PERSON)).toEqual({ status: "error", message: HISTORY_FAILED });
     expect(await personHistoryAction("nope")).toEqual({ status: "error", message: HISTORY_FAILED });
+  });
+});
+
+describe("freeAccessAction", () => {
+  const ORG = "00000000-0000-4000-8000-0000000006f1";
+  const GRANT = "00000000-0000-4000-8000-0000000006c1";
+  const GIVE = {
+    action: "give_access",
+    profile_id: PERSON,
+    kind: "beta",
+    reason: "Spring pilot",
+    ends_on: "2031-03-31",
+  };
+
+  /** The database's answers for the free access functions. */
+  function grants(answers: Record<string, unknown> = {}) {
+    mocks.rpc.mockImplementation(async (fn: string) => {
+      if (fn === "is_platform_owner") return { data: true, error: null };
+      if (fn in answers) return { data: answers[fn], error: null };
+      return { data: null, error: { code: "42883" } };
+    });
+  }
+
+  beforeEach(() => {
+    mocks.profileRow.mockResolvedValue({
+      data: { role: "instructor", display_name: "Ada Lovelace", org_id: ORG },
+      error: null,
+    });
+    mocks.orgRow.mockResolvedValue({ data: { name: "Ward 4", founder_id: PERSON }, error: null });
+    grants({
+      owner_give_access: [
+        { outcome: "granted", grant_id: GRANT, expires_at: "2031-04-01T06:00:00Z" },
+      ],
+    });
+  });
+
+  it("is not found for someone who is not an owner, and does nothing", async () => {
+    database({ owner: false });
+    await expect(freeAccessAction(IDLE, form(GIVE))).rejects.toThrow("NEXT_HTTP_ERROR_FALLBACK");
+    expect(mocks.takeOwnerAdd).not.toHaveBeenCalled();
+  });
+
+  it("sends an owner who signed in more than 15 minutes ago to sign in again", async () => {
+    signedIn(16);
+    await expect(freeAccessAction(IDLE, form(GIVE))).rejects.toThrow(
+      "NEXT_REDIRECT /owner/sign-in-again",
+    );
+    expect(mocks.rpc).not.toHaveBeenCalledWith("owner_give_access", expect.anything());
+    expect(mocks.sendLoggedEmail).not.toHaveBeenCalled();
+  });
+
+  it("gives free access to the founder's workspace, by ids read on the server, and emails them", async () => {
+    const answer = await freeAccessAction(IDLE, form({ ...GIVE, org_id: "forged" }));
+    expect(answer).toEqual({
+      status: "done",
+      action: "give_access",
+      message:
+        "Ward 4 has beta access through 31 March 2031. An email is on its way to ada@school.edu.",
+    });
+    expect(mocks.rpc).toHaveBeenCalledWith("owner_give_access", {
+      p_owner: OWNER,
+      p_org: ORG,
+      p_kind: "beta",
+      p_reason: "Spring pilot",
+      p_ends: "2031-03-31",
+    });
+    expect(mocks.sendLoggedEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "access_granted",
+        to: "ada@school.edu",
+        profileId: PERSON,
+        causedBy: OWNER,
+        subject: "Your LeaRN workspace has free access",
+      }),
+    );
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/owner/people");
+  });
+
+  it("still grants when the email fails, and says so", async () => {
+    mocks.sendLoggedEmail.mockResolvedValue({
+      status: "failed",
+      logId: "l1",
+      errorKind: "unavailable",
+      retryable: true,
+    });
+    const answer = await freeAccessAction(IDLE, form(GIVE));
+    expect(answer).toMatchObject({ status: "done" });
+    expect(answer.message).toContain("did not send; the change stands.");
+    expect(mocks.rpc).toHaveBeenCalledWith("owner_give_access", expect.anything());
+  });
+
+  it("stops at the owner's rate limit, before the database", async () => {
+    mocks.takeOwnerAdd.mockResolvedValue("rate_limited");
+    expect(await freeAccessAction(IDLE, form(GIVE))).toEqual({
+      status: "error",
+      action: "give_access",
+      message: OWNER_LIMIT_MESSAGES.rate_limited,
+    });
+    expect(mocks.rpc).not.toHaveBeenCalledWith("owner_give_access", expect.anything());
+  });
+
+  it("answers a bad form field by field, without spending the limit", async () => {
+    expect(await freeAccessAction(IDLE, form({ ...GIVE, kind: "exempt" }))).toEqual({
+      status: "error",
+      action: "give_access",
+      message: FREE_ACCESS_FIELD_MESSAGES.kind,
+      field: "kind",
+    });
+    expect(mocks.takeOwnerAdd).not.toHaveBeenCalled();
+  });
+
+  it("refuses a row whose person did not start the workspace", async () => {
+    mocks.orgRow.mockResolvedValue({
+      data: { name: "Ward 4", founder_id: "someone" },
+      error: null,
+    });
+    const answer = await freeAccessAction(IDLE, form(GIVE));
+    expect(answer).toMatchObject({ status: "error" });
+    expect(mocks.rpc).not.toHaveBeenCalledWith("owner_give_access", expect.anything());
+  });
+
+  it("answers nothing was done when the workspace cannot be read", async () => {
+    mocks.orgRow.mockResolvedValue({ data: null, error: { code: "57014" } });
+    expect(await freeAccessAction(IDLE, form(GIVE))).toMatchObject({
+      status: "error",
+      message: FREE_ACCESS_MESSAGES.failed,
+    });
+  });
+
+  it("gives a Program trial by the founder's address", async () => {
+    grants({
+      owner_give_program: [
+        { outcome: "granted", grant_id: GRANT, expires_at: "2027-01-02T07:00:00Z" },
+      ],
+    });
+    const answer = await freeAccessAction(
+      IDLE,
+      form({ action: "give_program", profile_id: PERSON, kind: "program_trial", band: "S" }),
+    );
+    expect(answer).toMatchObject({ status: "done", action: "give_program" });
+    expect(mocks.rpc).toHaveBeenCalledWith("owner_give_program", {
+      p_owner: OWNER,
+      p_founder_email: "ada@school.edu",
+      p_kind: "program_trial",
+      p_band: "S",
+    });
+  });
+
+  it("extends a Program", async () => {
+    grants({ owner_extend_program: [{ outcome: "extended", expires_at: "2032-09-01T06:00:00Z" }] });
+    expect(
+      await freeAccessAction(
+        IDLE,
+        form({ action: "extend_program", profile_id: PERSON, ends_on: "2032-08-31" }),
+      ),
+    ).toMatchObject({ status: "done", action: "extend_program" });
+  });
+
+  it("revokes by grant id and emails only when Tell them is ticked", async () => {
+    grants({
+      owner_revoke_access: [
+        { outcome: "revoked", org_id: ORG, kind: "beta", founder_profile_id: PERSON },
+      ],
+    });
+    expect(await freeAccessAction(IDLE, form({ action: "revoke", grant_id: GRANT }))).toEqual({
+      status: "done",
+      action: "revoke",
+      message: "Ward 4's free access is revoked. No email was sent.",
+    });
+    expect(mocks.sendLoggedEmail).not.toHaveBeenCalled();
+
+    await freeAccessAction(IDLE, form({ action: "revoke", grant_id: GRANT, tell_them: "on" }));
+    expect(mocks.sendLoggedEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "access_revoked", to: "ada@school.edu" }),
+    );
   });
 });
