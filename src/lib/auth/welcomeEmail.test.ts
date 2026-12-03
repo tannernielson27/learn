@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EmailError, type EmailMessage, type Mailer } from "@/lib/email";
+import { createMemoryEmailLog, type MemoryEmailLog } from "@/lib/email/memoryLog";
+import { createLoggedEmailSender } from "@/lib/email/send";
 import { WELCOME_SUBJECT } from "@/lib/email/templates/welcome";
 import { safeNextPath } from "./nextPath";
 import { sendWelcomeEmail, welcomeLink, type WelcomeEmailDeps } from "./welcomeEmail";
@@ -18,7 +20,17 @@ function mailer(send: Mailer["send"] = async () => ({ id: "m-1" })): Mailer & {
   return { send: vi.fn(send) };
 }
 
-function deps(overrides: Partial<WelcomeEmailDeps> = {}): WelcomeEmailDeps {
+type TestDeps = WelcomeEmailDeps & { mailer: ReturnType<typeof mailer>; log: MemoryEmailLog };
+
+/** The real `sendLoggedEmail` over a fake mailer and the in-memory email log. */
+function deps(
+  overrides: Partial<WelcomeEmailDeps> & {
+    mailer?: ReturnType<typeof mailer>;
+    suppressed?: string[];
+  } = {},
+): TestDeps {
+  const { mailer: m = mailer(), suppressed, ...rest } = overrides;
+  const log = createMemoryEmailLog({ suppressed });
   let n = 0;
   return {
     requestHeaders: FORGED,
@@ -30,14 +42,16 @@ function deps(overrides: Partial<WelcomeEmailDeps> = {}): WelcomeEmailDeps {
       },
       error: null,
     })),
-    mailer: mailer(),
+    send: createLoggedEmailSender({ mailer: m, log }),
     allow: vi.fn(async () => true),
     nonce: () => `n${(n += 1)}`,
-    ...overrides,
+    ...rest,
+    mailer: m,
+    log,
   };
 }
 
-function sentMessage(d: WelcomeEmailDeps): EmailMessage {
+function sentMessage(d: TestDeps): EmailMessage {
   return vi.mocked(d.mailer.send).mock.calls[0]![0];
 }
 
@@ -121,6 +135,29 @@ describe("sendWelcomeEmail", () => {
     expect(sentMessage(d).idempotencyKey).toMatch(new RegExp(`^welcome:${USER_ID}:[0-9a-f-]{36}$`));
   });
 
+  it("logs the send as a welcome email for the new account", async () => {
+    const d = deps();
+    await sendWelcomeEmail(USER, "student", d);
+    expect(d.log.rows()).toEqual([
+      expect.objectContaining({
+        kind: "welcome",
+        recipientEmail: USER.email,
+        profileId: USER_ID,
+        causedBy: null,
+        status: "sent",
+        resendId: "m-1",
+      }),
+    ]);
+  });
+
+  it("sends nothing to an address on the do-not-send list, and answers false", async () => {
+    const d = deps({ suppressed: [USER.email] });
+    await expect(sendWelcomeEmail(USER, "student", d)).resolves.toBe(false);
+    expect(d.mailer.send).not.toHaveBeenCalled();
+    expect(d.log.rows()[0]).toMatchObject({ status: "suppressed" });
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("school.edu");
+  });
+
   it("never throws: a mailer error is logged and answered false", async () => {
     const d = deps({
       mailer: mailer(async () => {
@@ -130,6 +167,7 @@ describe("sendWelcomeEmail", () => {
     await expect(sendWelcomeEmail(USER, "student", d)).resolves.toBe(false);
     expect(logged).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logged.mock.calls)).toContain("config");
+    expect(d.log.rows()[0]).toMatchObject({ status: "failed", errorKind: "config" });
   });
 
   it("sends nothing when the admin API refuses, throws, or answers without a token", async () => {

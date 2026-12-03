@@ -14,7 +14,7 @@
  * limit, is still the boundary.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { Mailer } from "@/lib/email";
+import type { LoggedEmailSender } from "@/lib/email/send";
 import { clientIp, type RequestHeaders } from "@/lib/auth/signInRateLimit";
 import type { RateLimit, RateLimitStore } from "@/lib/rateLimit/store";
 import { sendDueReminders, type ReminderLog, type ReminderStore } from "./sendReminders";
@@ -36,7 +36,8 @@ export interface ReminderCronDeps {
   /** CRON_SECRET. */
   secret: string | undefined;
   store: () => ReminderStore;
-  mailer: () => Mailer;
+  /** `sendLoggedEmail` over this deployment's mailer and the email log (#684). */
+  send: () => LoggedEmailSender;
   /** The submit at close for every assignment; resolves to how many it submitted. */
   autoSubmit: () => Promise<number>;
   origin: (headers: RequestHeaders) => string;
@@ -147,7 +148,7 @@ export async function handleReminderCron(
 
   const autoSubmitted = await runAutoSubmit(deps, log);
   try {
-    const result = await sendDueReminders(deps.store(), deps.mailer(), {
+    const result = await sendDueReminders(deps.store(), deps.send(), {
       origin: deps.origin(request.headers),
       now: (deps.now ?? (() => new Date()))(),
       log,

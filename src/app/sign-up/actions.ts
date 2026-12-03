@@ -20,7 +20,6 @@ import { takeSignUpAttempt } from "@/lib/auth/signUpLimit";
 import { SIGN_UP_CAPTCHA_ACTION } from "@/lib/auth/turnstile";
 import { sendWelcomeEmail } from "@/lib/auth/welcomeEmail";
 import { takeWelcomeEmail } from "@/lib/auth/welcomeLimit";
-import { getMailer } from "@/lib/email";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
@@ -92,7 +91,6 @@ export async function createAccount(
         {
           requestHeaders,
           generateLink: (params) => service.auth.admin.generateLink(params),
-          mailer: getMailer(),
           allow: () => takeWelcomeEmail(),
         },
       ),

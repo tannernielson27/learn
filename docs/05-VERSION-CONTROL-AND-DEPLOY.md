@@ -229,7 +229,7 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 78  | `20261204000200_program_grants`                 | owner-issued Program trials and contracts by founder address; service role only (#664)   | **not applied**            |
 | 79  | `20261205000100_access_reminders`               | reminders before a pass, Program trial or contract ends; daily pg_cron job (#665, §7.8)  | **not applied**            |
 | 80  | `20261206000100_program_founder_confirmed`      | a Program grant finds only a confirmed founder address (#664 follow-up)                  | **not applied**            |
-| 81  | `20261207000100_email_log`                      | one row per email sent, its status, and suppressed addresses (#684, ADR 0021)            | **not applied**            |
+| 81  | `20261207000100_email_log`                      | a log row per app email, the do-not-send list; addresses blanked at 180 days (#684)      | **not applied**            |
 | 82  | `20261207000200_platform_owners`                | platform owners for the owner-only People page; Add a person (#687, ADR 0021)            | **not applied**            |
 | 83  | `20261207000300_audit_events`                   | append-only audit trail of owner, workspace, role and grant changes (#688, ADR 0021)     | **not applied**            |
 | 84  | `20261207000400_owner_grants`                   | free access given and revoked from the People page (#689, ADR 0021)                      | **not applied**            |
@@ -478,6 +478,8 @@ Do these in order, in **both** Supabase projects (production and `vauokqoyvewtzu
 
 The app mailer never logs a recipient's address, a message body or the key, and its errors carry only the HTTP status and Resend's error name. Build each message's idempotency key from what it is about (`reminder:<assignmentId>:<userId>:<kind>`), never from the address; Resend drops a repeat of the same key for 24 hours. The welcome email's key is `welcome:<userId>:<random>`, fresh per send, because a resend is meant to arrive.
 
+**The email log (#684).** Every app send goes through `sendLoggedEmail` (`src/lib/email/send.ts`), which writes a row in `private.email_log` (kind, address, account, who caused it, Resend's id, status) before sending, refuses an address on the do-not-send list (`private.email_suppressions`, filled from Resend's bounces and complaints by #685, or by the owner), and records `sent` or `failed`. The address is blanked after 180 days (§7.8). On `VERCEL_ENV=production` the mailer refuses an `EMAIL_FROM` outside `@learnursing.app`. To read the latest sends in the SQL editor: `select created_at, kind, status, error_kind from private.email_log order by created_at desc limit 20;`.
+
 ### 7.8 Scheduled jobs: reminder emails, the submit at close, and the rate-limit sweep (#212, #248, ADR 0007)
 
 pg_cron in the database calls the app's `POST /api/cron/assignment-reminders` every 15 minutes through pg_net, with a shared secret. Each run submits attempts left open at close (#208) and sends the reminder emails that are due: "Week 5 is open" to every class member when an assignment opens, and "Week 5 closes tomorrow at 17:00" 24 hours before close to members who have not submitted. Until these steps are done in a project nothing is scheduled: no reminder goes out, and the submit at close happens only when someone opens the assignment or its report, as before. Do them after migration 28 is applied and after §7.7 (the job sends through Resend).
@@ -497,9 +499,12 @@ Until the §7.3 split there is one project and one job, pointed at the productio
    select cron.schedule('learn-assignment-reminders', '*/15 * * * *', $$select private.call_reminder_route()$$);
    select private.schedule_rate_limit_sweep();
    select private.schedule_ai_import_sweep();
+   select private.schedule_email_log_retention();
    ```
 
-   The newest line schedules `learn-ai-import-sweep` (#348): daily at 03:23 UTC it deletes AI import batches still open and untouched for 7 days. Like the rate-limit sweep it needs only pg_cron, is scheduled by its own migration where pg_cron is already on, and is idempotent.
+   `select private.schedule_email_log_retention();` schedules `learn-email-log-retention` (#684): daily at 04:41 UTC it blanks the recipient address on email log rows older than 180 days (owner decision 2026-12-02), keeping the row. Pure SQL, no URL and no secret; like the two sweeps it is scheduled by its own migration (`20261207000100_email_log`) where pg_cron is already on, answers `no_pg_cron` otherwise, and is idempotent.
+
+   `select private.schedule_ai_import_sweep();` schedules `learn-ai-import-sweep` (#348): daily at 03:23 UTC it deletes AI import batches still open and untouched for 7 days. Like the rate-limit sweep it needs only pg_cron, is scheduled by its own migration where pg_cron is already on, and is idempotent.
 
    The last line schedules the second job, `learn-rate-limit-sweep` (#248): every 5 minutes it deletes up to 5000 expired rows from `private.shared_rate_limits`, the sign-in, invite and cron limiter of #234, so a flood from many addresses cannot grow that table faster than the limiter's own cleanup. It needs no URL and no secret, only pg_cron. It answers `scheduled`, or `updated` when its migration (`20260925050000_rate_limit_sweep`) already scheduled it (the migration does that on a project where pg_cron was on before it was applied), or `no_pg_cron` when step 3 is not done. Running it again never makes a second job: it resets the existing one and switches it back on.
 

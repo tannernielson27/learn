@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EmailError, type EmailMessage, type Mailer } from "@/lib/email";
+import { createMemoryEmailLog, type MemoryEmailLog } from "@/lib/email/memoryLog";
+import { createLoggedEmailSender } from "@/lib/email/send";
 import { WORKSPACE_INVITE_SUBJECT } from "@/lib/email/templates/workspaceInvite";
 import {
   sendWorkspaceInviteEmail,
@@ -28,17 +30,32 @@ function mailer(send: Mailer["send"] = async () => ({ id: "m-1" })): Mailer & {
   return { send: vi.fn(send) };
 }
 
-function deps(overrides: Partial<WorkspaceInviteEmailDeps> = {}): WorkspaceInviteEmailDeps {
+type TestDeps = WorkspaceInviteEmailDeps & {
+  mailer: ReturnType<typeof mailer>;
+  log: MemoryEmailLog;
+};
+
+/** The real `sendLoggedEmail` over a fake mailer and the in-memory email log. */
+function deps(
+  overrides: Partial<WorkspaceInviteEmailDeps> & {
+    mailer?: ReturnType<typeof mailer>;
+    suppressed?: string[];
+  } = {},
+): TestDeps {
+  const { mailer: m = mailer(), suppressed, ...rest } = overrides;
+  const log = createMemoryEmailLog({ suppressed });
   return {
     requestHeaders: FORGED,
     env: PRODUCTION,
-    mailer: mailer(),
+    send: createLoggedEmailSender({ mailer: m, log }),
     allow: vi.fn(async () => "ok" as const),
-    ...overrides,
+    ...rest,
+    mailer: m,
+    log,
   };
 }
 
-function sentMessage(d: WorkspaceInviteEmailDeps): EmailMessage {
+function sentMessage(d: TestDeps): EmailMessage {
   return vi.mocked(d.mailer.send).mock.calls[0]![0];
 }
 
@@ -116,6 +133,29 @@ describe("sendWorkspaceInviteEmail", () => {
     expect(d.mailer.send).not.toHaveBeenCalled();
   });
 
+  it("logs the send as a workspace invitation caused by the inviter", async () => {
+    const d = deps();
+    await sendWorkspaceInviteEmail(INVITE, d);
+    expect(d.log.rows()).toEqual([
+      expect.objectContaining({
+        kind: "workspace_invite",
+        recipientEmail: INVITE.to,
+        profileId: null,
+        causedBy: INVITE.inviterId,
+        status: "sent",
+        resendId: "m-1",
+      }),
+    ]);
+  });
+
+  it("answers failed, not why, for an address on the do-not-send list", async () => {
+    // The inviter is not told the address bounced or complained before: that is the invitee's.
+    const d = deps({ suppressed: [INVITE.to] });
+    expect(await sendWorkspaceInviteEmail(INVITE, d)).toBe("failed");
+    expect(d.mailer.send).not.toHaveBeenCalled();
+    expect(d.log.rows()[0]).toMatchObject({ status: "suppressed" });
+  });
+
   it("never throws: a mailer error is logged and answered failed", async () => {
     const d = deps({
       mailer: mailer(async () => {
@@ -125,6 +165,7 @@ describe("sendWorkspaceInviteEmail", () => {
     await expect(sendWorkspaceInviteEmail(INVITE, d)).resolves.toBe("failed");
     expect(logged).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logged.mock.calls)).toContain("config");
+    expect(d.log.rows()[0]).toMatchObject({ status: "failed", errorKind: "config" });
   });
 
   it("never throws when the limiter itself throws", async () => {

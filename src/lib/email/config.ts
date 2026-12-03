@@ -18,7 +18,15 @@ export interface RawEmailConfig {
   from: string | undefined;
   /** NEXT_PUBLIC_RESEND_API_KEY: must never be set, since Next would inline it into the browser. */
   publicApiKey?: string | undefined;
+  /** VERCEL_ENV. On `production` the sender must be an @learnursing.app address. */
+  vercelEnv?: string | undefined;
 }
+
+/**
+ * Owner decision 2026-12-02: all app email leaves as `LeaRN <noreply@learnursing.app>`. Production
+ * refuses any other domain, so a stale EMAIL_FROM fails loudly instead of sending from the old one.
+ */
+export const PRODUCTION_SENDER_DOMAIN = "learnursing.app";
 
 const KEY_VAR = "RESEND_API_KEY";
 const FROM_VAR = "EMAIL_FROM";
@@ -64,6 +72,7 @@ export function readEmailConfig(
     apiKey: process.env.RESEND_API_KEY,
     from: process.env.EMAIL_FROM,
     publicApiKey: process.env.NEXT_PUBLIC_RESEND_API_KEY,
+    vercelEnv: process.env.VERCEL_ENV,
   },
 ): EmailConfig {
   if (raw.publicApiKey?.trim()) {
@@ -77,5 +86,15 @@ export function readEmailConfig(
     throw new EmailError("config", parsed.error.issues[0]?.message ?? `Email is not configured.`);
   }
   const { apiKey, from } = parsed.data;
-  return { apiKey, from, sender: parseSender(from) as Sender };
+  const sender = parseSender(from) as Sender;
+  if (
+    raw.vercelEnv === "production" &&
+    !sender.email.toLowerCase().endsWith(`@${PRODUCTION_SENDER_DOMAIN}`)
+  ) {
+    throw new EmailError(
+      "config",
+      `${FROM_VAR} must be an @${PRODUCTION_SENDER_DOMAIN} address on production: LeaRN <noreply@${PRODUCTION_SENDER_DOMAIN}>.`,
+    );
+  }
+  return { apiKey, from, sender };
 }

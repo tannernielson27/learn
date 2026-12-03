@@ -1,4 +1,4 @@
-import type { Mailer } from "@/lib/email";
+import { sendLoggedEmail, type LoggedEmailSender } from "@/lib/email/send";
 import { renderWorkspaceInviteEmail } from "@/lib/email/templates/workspaceInvite";
 import {
   canonicalSiteOrigin,
@@ -29,8 +29,11 @@ export interface WorkspaceInviteEmailDeps {
   requestHeaders: RequestHeaders;
   /** For tests; defaults to the deployment's own variables. */
   env?: DeploymentEnv;
-  /** `getMailer()`. */
-  mailer: Mailer;
+  /**
+   * `sendLoggedEmail` (the default): logs the send, refuses a suppressed address, sends through the
+   * app mailer. Injected in tests.
+   */
+  send?: LoggedEmailSender;
   /** `takeWorkspaceInviteEmail`: the inviter's five a day, then the deployment's ceiling. */
   allow(inviterId: string): Promise<InviteEmailAllowance>;
 }
@@ -39,7 +42,9 @@ export interface WorkspaceInviteEmailDeps {
  * - `sent`: the mailer took it.
  * - `rate_limited`: the inviter has sent their five for the day.
  * - `ceiling`: the deployment has sent all it sends in an hour; try later.
- * - `failed`: the limiter could not answer, the mailer refused, or the link could not be made.
+ * - `failed`: the limiter could not answer, the mailer refused, the link could not be made, or the
+ *   address is on the do-not-send list (not told apart, so an inviter cannot learn that someone
+ *   else's address bounced or complained).
  *
  * On anything but `sent` no email went out, and the caller should revoke the invitation it has
  * just made so the address is not left with a pending invitation nobody was told about.
@@ -68,7 +73,8 @@ function log(step: string, error: unknown): void {
 }
 
 /**
- * Emails an invitation to join a workspace, through the app mailer.
+ * Emails an invitation to join a workspace, through `sendLoggedEmail` (#684) as kind
+ * `workspace_invite`, caused by the inviter.
  *
  * Call it from the server action straight after `create_org_invite` answers `created`, with the
  * token that call returned. It takes plain values and reads no database: who may invite, and
@@ -95,13 +101,17 @@ export async function sendWorkspaceInviteEmail(
       inviterEmail: invite.inviterEmail,
       link,
     });
-    await deps.mailer.send({
+    const result = await (deps.send ?? sendLoggedEmail)({
+      kind: "workspace_invite",
       to: invite.to,
+      causedBy: invite.inviterId,
       ...email,
       // From what it is about, never the address or the token.
       idempotencyKey: `workspace-invite:${invite.inviteId}`,
     });
-    return "sent";
+    if (result.status === "sent") return "sent";
+    if (result.status === "failed") log("sending an invitation", { kind: result.errorKind });
+    return "failed";
   } catch (error) {
     log("sending an invitation", error);
     return "failed";

@@ -26,7 +26,6 @@ import { sendWelcomeEmail } from "@/lib/auth/welcomeEmail";
 import { takeWelcomeEmail } from "@/lib/auth/welcomeLimit";
 import { clipInviteToken, invitePath, STUDENT_HOME } from "@/lib/classes/classes";
 import { readViewer } from "@/lib/classes/viewer";
-import { getMailer } from "@/lib/email";
 import { canonicalSiteOrigin } from "@/lib/http/siteOrigin";
 import { alertCeilingRefusal } from "@/lib/observability/ceilingAlert";
 import { joinClass, resolveClassInvite, type ResolvedInvite } from "@/lib/supabase/classInvites";
@@ -204,7 +203,6 @@ export async function signUpWithPassword(
       sendWelcomeEmail({ email: parsed.email }, "student", {
         requestHeaders,
         generateLink: (params) => service.auth.admin.generateLink(params),
-        mailer: getMailer(),
         allow: () => takeWelcomeEmail(),
       }),
     );

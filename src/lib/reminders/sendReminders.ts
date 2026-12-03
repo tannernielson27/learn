@@ -1,13 +1,16 @@
 /**
  * Sending what the outbox says is due (#212). The database decides who is owed which email and
  * remembers what was sent (`private.email_outbox`, one row per assignment, student and kind); this
- * enqueues, claims a batch, renders and sends each through the Mailer, and records the outcome.
+ * enqueues, claims a batch, renders and sends each through `sendLoggedEmail` (#684, so every send is
+ * in the email log too), and records the outcome. The outbox still owns retries.
  *
  * - Sent: marked sent, never claimed again.
  * - A failure retrying can fix (Resend down, no reply, 429): tried again after a backoff that is
  *   at least Resend's Retry-After. The database gives up after five tries.
  * - A 429 also stops the batch: the rest are handed back untried, due after the Retry-After.
  * - A failure retrying cannot fix (the message or address was refused): given up at once.
+ * - An address on the do-not-send list: given up at once as `suppressed`, nothing sent.
+ * - The email log could not be written (`log_unavailable`): nothing sent, retried like an outage.
  * - Email not configured (no RESEND_API_KEY on the deployment): that is ours to fix, not the
  *   student's, so the whole batch is handed back untried and nobody's reminder is given up.
  *
@@ -15,7 +18,11 @@
  * neither does an error's message, which could (the Mailer's own never do, but a thrown TypeError
  * from anywhere else might).
  */
-import { EmailError, type EmailErrorKind, type Mailer } from "@/lib/email";
+import type {
+  LoggedEmailErrorKind,
+  LoggedEmailSender,
+  SendLoggedEmailResult,
+} from "@/lib/email/send";
 import { assignmentLink, renderReminderEmail, type ReminderKind } from "./reminderEmail";
 
 export interface ReminderRow {
@@ -95,26 +102,23 @@ type Outcome =
   | { type: "stop"; retryInSeconds: number; recorded: "retrying" | "failed" | null };
 
 interface Failure {
-  kind: EmailErrorKind;
+  kind: LoggedEmailErrorKind;
   retryable: boolean;
   retryAfterSeconds: number | undefined;
 }
 
-function classify(error: unknown): Failure {
-  if (error instanceof EmailError) {
-    return {
-      kind: error.kind,
-      retryable: error.retryable,
-      retryAfterSeconds: error.retryAfterSeconds,
-    };
-  }
-  // Something other than the Mailer threw. Treat it like an outage rather than blaming the student.
-  return { kind: "unavailable", retryable: true, retryAfterSeconds: undefined };
+/** `sendLoggedEmail` already turned a throw into a kind (anything not an EmailError: an outage). */
+function classify(result: Extract<SendLoggedEmailResult, { status: "failed" }>): Failure {
+  return {
+    kind: result.errorKind,
+    retryable: result.retryable,
+    retryAfterSeconds: result.retryAfterSeconds,
+  };
 }
 
 async function sendOne(
   store: ReminderStore,
-  mailer: Mailer,
+  send: LoggedEmailSender,
   row: ReminderRow,
   options: SendOptions,
 ): Promise<Outcome> {
@@ -130,17 +134,23 @@ async function sendOne(
     link: assignmentLink(options.origin, row.assignmentId),
     now: options.now,
   });
-  try {
-    const sent = await mailer.send({
-      to: row.email,
-      ...rendered,
-      idempotencyKey: reminderIdempotencyKey(row),
-    });
-    await store.complete(row.outboxId, sent.id);
+  const result = await send({
+    kind: "reminder",
+    to: row.email,
+    profileId: row.studentId,
+    ...rendered,
+    idempotencyKey: reminderIdempotencyKey(row),
+  });
+  if (result.status === "sent") {
+    await store.complete(row.outboxId, result.resendId);
     return { type: "sent" };
-  } catch (error) {
-    return recordFailure(store, row, classify(error), options.log);
   }
+  if (result.status === "suppressed") {
+    await store.fail(row.outboxId, "suppressed", null);
+    options.log?.("[reminders] a reminder was not sent", { kind: "suppressed", tries: row.tries });
+    return { type: "failed" };
+  }
+  return recordFailure(store, row, classify(result), options.log);
 }
 
 async function recordFailure(
@@ -167,7 +177,7 @@ async function recordFailure(
 
 export async function sendDueReminders(
   store: ReminderStore,
-  mailer: Mailer,
+  send: LoggedEmailSender,
   options: SendOptions,
 ): Promise<ReminderRunResult> {
   const enqueued = await store.enqueue();
@@ -175,7 +185,7 @@ export async function sendDueReminders(
   const tally = { sent: 0, retrying: 0, failed: 0, deferred: 0 };
 
   for (const [index, row] of claimed.entries()) {
-    const outcome = await sendOne(store, mailer, row, options);
+    const outcome = await sendOne(store, send, row, options);
     if (outcome.type !== "stop") {
       tally[outcome.type] += 1;
       continue;

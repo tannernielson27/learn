@@ -78,6 +78,11 @@ vi.mock("@/lib/email", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/email")>()),
   getMailer: () => ({ send }),
 }));
+// #684: every send is logged through `sendLoggedEmail`; here the log is the in-memory one.
+vi.mock("@/lib/supabase/emailLog", async () => {
+  const { createMemoryEmailLog } = await import("@/lib/email/memoryLog");
+  return { createEmailLogStore: () => createMemoryEmailLog() };
+});
 
 // Hoisted: the imports above load the mocked module before this file's own constants exist.
 const verifyCaptcha = vi.hoisted(() => vi.fn(async (): Promise<CaptchaResult> => ({ ok: true })));

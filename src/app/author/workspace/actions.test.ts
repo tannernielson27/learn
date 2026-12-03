@@ -90,6 +90,11 @@ vi.mock("@/lib/email", async (original) => ({
   ...(await original<typeof import("@/lib/email")>()),
   getMailer: () => ({ send: mailerSend }),
 }));
+// #684: every send is logged through `sendLoggedEmail`; here the log is the in-memory one.
+vi.mock("@/lib/supabase/emailLog", async () => {
+  const { createMemoryEmailLog } = await import("@/lib/email/memoryLog");
+  return { createEmailLogStore: () => createMemoryEmailLog() };
+});
 
 let allowance: "ok" | "rate_limited" | "ceiling" | "unavailable";
 const allow = vi.fn<(inviterId: string) => Promise<typeof allowance>>(async () => allowance);

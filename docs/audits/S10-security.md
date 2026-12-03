@@ -755,6 +755,42 @@ PR and noted below).
 - **Misses from class live sessions (#629).** `20261201000200_review_from_live_sessions.sql` replaces `fill_review_from_assignments(student)` in place (same signature, `service_role` only, definer, empty `search_path`, the same lock). It also reads the student's live misses only through `private.my_live_places(student)`, ADR 0015's one place: only participant rows linked to **that** student (a guest's or a quick session's answers add nothing), only `ended` sessions, only the questions the session reached, and only questions still published in the session's workspace. It returns a count, never a question or a key, and the live phone path imports none of it (`noClientStudentLiveResults.test.ts`). pgTAP: `review_from_live_sessions.test.sql`. Verdict: OK.
 - **Not run here:** the pgTAP file's first run is CI's `db` job.
 
+## Email log (#684)
+
+`20261207000100_email_log.sql`. A row for every app email (kind, address, account, actor, Resend
+id, status) and the do-not-send list. No new route and no new screen: the app writes it through
+`sendLoggedEmail` (`src/lib/email/send.ts`), which the welcome email, the workspace invitation and
+the assignment reminders now send through.
+
+| Table                        | anon | Student | Author | Enforced by                                                                                                              | Verdict |
+| ---------------------------- | ---- | ------- | ------ | ------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `private.email_log`          | none | none    | none   | RLS on, no policy; `revoke all` from anon, authenticated **and service_role**; only the definer functions below reach it | OK      |
+| `private.email_suppressions` | none | none    | none   | the same; one lower-case row per address, reason `bounced`, `complained` or `owner`                                      | OK      |
+
+| Function                                                                                                      | Who           | Returns             | Enforcing line                                                                                                                                                                                    | Verdict |
+| ------------------------------------------------------------------------------------------------------------- | ------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `log_email_send(kind, recipient, profile, caused_by)`                                                         | service_role  | row id, status      | writes the row before the send; `suppressed` (send nothing) when the address is on the list, checked in the same statement; refuses an unknown kind or a blank address (22023)                    | OK      |
+| `record_email_send(id, resend_id, error_kind)`                                                                | service_role  | `sent`/`failed`/... | only a `queued` row changes, so a late or repeated call does nothing; a Resend id another row already holds (a retried idempotency key) is recorded as `repeat`, not a second id                  | OK      |
+| `set_email_status(resend_id, status, error_kind)`                                                             | service_role  | outcome word        | for the webhook (#685); a row only moves forward (`queued` < `sent` < `delayed` < `delivered` < `bounced`/`complained`/`failed`), a final status never changes; `queued` and `suppressed` refused | OK      |
+| `is_email_suppressed(email)`, `add_email_suppression(email, reason)`                                          | service_role  | boolean             | case-insensitive; the first reason is kept                                                                                                                                                        | OK      |
+| `private.blank_old_email_recipients()`, `private.schedule_email_log_retention()`, `private.email_status_rank` | none directly |                     | revoked from every role, the service role included; pg_cron runs the retention job as postgres                                                                                                    | OK      |
+
+- **Addresses.** The log keeps the address 180 days; `learn-email-log-retention` (daily, 04:41 UTC,
+  pure SQL) blanks older ones and keeps the row. The wrapper never writes an address, subject or
+  body to the console: its lines are `[email] <step> failed` with an error name, kind and code
+  (`send.test.ts` throws errors that carry the address and checks the console never shows it).
+- **Who learns an address is suppressed.** Nobody in the interface: a suppressed workspace
+  invitation is answered `failed`, the same as any other failure, so an inviter cannot learn that
+  someone else's address bounced or complained.
+- **Fail closed.** If the log cannot be written nothing is sent (`log_unavailable`), since the
+  suppression check is that same write. A reminder is retried like an outage; a welcome email is
+  answered false and the banner offers it again.
+- **Sender.** On `VERCEL_ENV=production` the mailer refuses an `EMAIL_FROM` outside
+  `@learnursing.app` (owner decision 2026-12-02; `config.test.ts`).
+- **Tested:** pgTAP `email_log.test.sql` (40 checks) against the migration on a local Postgres 16
+  with stub roles, a stub `auth.users`/`profiles` and a minimal pgTAP stand-in; its first real
+  run is CI's `db` job.
+
 ## Still open
 
 - **#178**: drop the open select policy on `live.session_public_state`. It is blocked on the owner

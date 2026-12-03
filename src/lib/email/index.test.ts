@@ -82,6 +82,17 @@ describe("createMailer", () => {
     expect((error as EmailError).kind).toBe("config");
   });
 
+  it("refuses a sender outside learnursing.app on production, before anything is sent", async () => {
+    const fetchImpl = ok("x");
+    const mailer = createMailer(
+      { RESEND_API_KEY: KEY, EMAIL_FROM: FROM, VERCEL: "1", VERCEL_ENV: "production" },
+      fetchImpl,
+    );
+    const error = await mailer.send(MESSAGE).catch((e: unknown) => e);
+    expect((error as EmailError).kind).toBe("config");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("getMailer reads the environment without throwing", () => {
     expect(typeof getMailer().send).toBe("function");
   });

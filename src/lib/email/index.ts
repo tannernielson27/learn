@@ -13,6 +13,7 @@ import type { Mailer } from "./types";
 
 export { EmailError } from "./types";
 export type { EmailErrorKind, EmailMessage, Mailer, SentEmail } from "./types";
+// Every app send goes through `sendLoggedEmail` in ./send (#684), not straight to a Mailer.
 
 export interface MailerEnv {
   RESEND_API_KEY?: string;
@@ -20,6 +21,7 @@ export interface MailerEnv {
   NEXT_PUBLIC_RESEND_API_KEY?: string;
   NODE_ENV?: string;
   VERCEL?: string;
+  VERCEL_ENV?: string;
   SUPABASE_MAILBOX_URL?: string;
 }
 
@@ -30,7 +32,7 @@ const LOCAL_SENDER = { name: "LeaRN", email: "learn@learn.test" };
  * Picks the transport, without throwing. Configuration is checked when something is sent, so a
  * page or route that merely imports this never fails for want of a key:
  *
- * - RESEND_API_KEY set: Resend, from EMAIL_FROM.
+ * - RESEND_API_KEY set: Resend, from EMAIL_FROM (an @learnursing.app address on production).
  * - No key, local development or tests (not a production build, not on Vercel): the local stack's
  *   Mailpit, where the magic links already land.
  * - No key, a production build off Vercel that names SUPABASE_MAILBOX_URL: that Mailpit. This is
@@ -56,6 +58,7 @@ export function createMailer(env: MailerEnv, fetchImpl: typeof fetch = fetch): M
         apiKey: env.RESEND_API_KEY,
         from: env.EMAIL_FROM,
         publicApiKey: env.NEXT_PUBLIC_RESEND_API_KEY,
+        vercelEnv: env.VERCEL_ENV,
       });
       return createResendMailer(config, fetchImpl).send(message);
     },
@@ -70,6 +73,7 @@ export function getMailer(): Mailer {
     NEXT_PUBLIC_RESEND_API_KEY: process.env.NEXT_PUBLIC_RESEND_API_KEY,
     NODE_ENV: process.env.NODE_ENV,
     VERCEL: process.env.VERCEL,
+    VERCEL_ENV: process.env.VERCEL_ENV,
     SUPABASE_MAILBOX_URL: process.env.SUPABASE_MAILBOX_URL,
   });
 }

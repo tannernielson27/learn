@@ -1,5 +1,5 @@
 import { STUDENT_HOME } from "@/lib/classes/classes";
-import type { Mailer } from "@/lib/email";
+import { sendLoggedEmail, type LoggedEmailSender } from "@/lib/email/send";
 import { renderWelcomeEmail, type WelcomeRole } from "@/lib/email/templates/welcome";
 import {
   canonicalSiteOrigin,
@@ -33,8 +33,11 @@ export interface WelcomeEmailDeps {
     } | null;
     error: AuthFailure | null;
   }>;
-  /** `getMailer()`. */
-  mailer: Mailer;
+  /**
+   * `sendLoggedEmail` (the default): logs the send, refuses a suppressed address, sends through the
+   * app mailer. Injected in tests.
+   */
+  send?: LoggedEmailSender;
   /**
    * `takeWelcomeEmail`: the deployment-wide ceiling, asked before any token is made. The caller's
    * own per-caller and per-address limits come before this and are the caller's to check.
@@ -91,6 +94,9 @@ function log(step: string, error: unknown): void {
  * Only call it for an address that already has an account: the caller is what decides whose
  * address this is, and counts it against the sign-in email limits first.
  *
+ * Sent through `sendLoggedEmail` (#684) as kind `welcome`, so it is in the email log, and an
+ * address on the do-not-send list gets nothing (answered false).
+ *
  * Never throws and never blocks a sign-up (owner decision 2026-10-06): any failure is logged and
  * answered false, and the banner still offers to send it again.
  */
@@ -117,13 +123,20 @@ export async function sendWelcomeEmail(
 
     const email = renderWelcomeEmail(role, welcomeLink(origin, role, tokenHash));
     const nonce = deps.nonce?.() ?? crypto.randomUUID();
-    await deps.mailer.send({
+    const result = await (deps.send ?? sendLoggedEmail)({
+      kind: "welcome",
       to: user.email,
+      profileId: userId,
       ...email,
       // From what it is about, never the address. Fresh each time, so a resend is not a repeat.
       idempotencyKey: `welcome:${userId}:${nonce}`,
     });
-    return true;
+    if (result.status === "sent") return true;
+    // Suppressed: the address bounced or complained before, so it is not mailed again.
+    log("sending the welcome email", {
+      kind: result.status === "failed" ? result.errorKind : result.status,
+    });
+    return false;
   } catch (error) {
     log("sending the welcome email", error);
     return false;
