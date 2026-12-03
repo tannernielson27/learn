@@ -14,6 +14,7 @@ import {
   planTeachersLabel,
   cadenceOptionDetail,
   formatBillingDate,
+  formatBillingLastDay,
   formatPassEndDate,
   offersCode,
   OFFER_CODE_HINT,
@@ -46,6 +47,17 @@ describe("formatBillingDate", () => {
   });
 });
 
+describe("formatBillingLastDay", () => {
+  it("reads the last day a grant counts: the Mountain-time day before the instant it ends", () => {
+    // A contract through 31 August ends at midnight MDT, 06:00 UTC on 1 September.
+    expect(formatBillingLastDay("2027-09-01T06:00:00Z")).toBe("31 August 2027");
+    expect(formatBillingLastDay("2027-09-01T06:00:00.001Z")).toBe("1 September 2027");
+    expect(formatBillingLastDay("2028-01-01T07:00:00Z")).toBe("31 December 2027");
+    expect(formatBillingLastDay(null)).toBeNull();
+    expect(formatBillingLastDay("soon")).toBeNull();
+  });
+});
+
 describe("billingView", () => {
   it("free access: no price, no button and nothing about where it came from", () => {
     for (const grant of ["exempt", "grandfathered", "beta"] as const) {
@@ -69,20 +81,23 @@ describe("billingView", () => {
     }
   });
 
-  it("a Program grant reads as free access until it has its own words", () => {
-    for (const kind of ["program_trial", "program"] as const) {
-      const view = billingView(
-        {
-          hasAccess: true,
-          canManage: true,
-          plan: "program",
-          teacherCap: 40,
-          state: { kind, endsAt: "2027-05-01T00:00:00Z", teacherCap: 40 },
-        },
-        ON,
-      );
-      expect(view).toEqual({
-        lines: ["This workspace has free access. There is nothing to pay."],
+  it("a Program contract says its last day and teachers, the same for every teacher", () => {
+    for (const canManage of [true, false]) {
+      for (const configured of [true, false]) {
+        expect(
+          billingView(as(BILLING_FIXTURES.program.access, canManage), {
+            configured,
+            trialAvailable: true,
+          }),
+        ).toEqual({ lines: ["Program, through 31 August 2027, up to 40 teachers."], action: null });
+      }
+    }
+  });
+
+  it("a Program trial says when it ends and its teachers, the same for every teacher", () => {
+    for (const canManage of [true, false]) {
+      expect(billingView(as(BILLING_FIXTURES["program-trial"].access, canManage), ON)).toEqual({
+        lines: ["Program trial, ends 2 January 2027, up to 15 teachers."],
         action: null,
       });
     }
@@ -112,6 +127,19 @@ describe("billingView", () => {
         /\$|\b(org|founder|member|seat|paywall|tier|upgrade|beta|grandfather|code|renew)\b/i,
       );
     }
+  });
+
+  it("a Program grant with no end says only its teachers", () => {
+    const program = BILLING_FIXTURES.program.access;
+    expect(
+      billingView({ ...program, state: { kind: "program", endsAt: null, teacherCap: 40 } }, ON),
+    ).toEqual({ lines: ["Program, up to 40 teachers."], action: null });
+    expect(
+      billingView(
+        { ...program, state: { kind: "program_trial", endsAt: "soon", teacherCap: 80 } },
+        ON,
+      ),
+    ).toEqual({ lines: ["Program trial, up to 80 teachers."], action: null });
   });
 
   it("a trial says when it ends, what follows, and the plan", () => {
@@ -226,7 +254,8 @@ describe("billingView", () => {
       const fixture = BILLING_FIXTURES[name];
       const view = billingView(as(fixture.access, false), fixture);
       expect(view.action).toBeNull();
-      if (fixture.access.state.kind !== "free") {
+      // Free access and Program read the same for every teacher: there is nothing to ask for.
+      if (!["free", "program", "program_trial"].includes(fixture.access.state.kind)) {
         expect(view.lines.at(-1)).toBe(BILLING_ASK_FOUNDER);
       }
       expect(view.lines.join(" ")).not.toMatch(/Choose a plan|free trial:|Update the card/);
