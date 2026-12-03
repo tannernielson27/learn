@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalDocument, LegalList, type LegalSection } from "@/components/site/LegalDocument";
 import { TextLink, textLinkClasses } from "@/components/ui/TextLink";
+import { TERMS_LAST_UPDATED } from "@/lib/site/legal";
 import { PRICING_PATH, PRIVACY_PATH, SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/site/links";
 
 export const metadata: Metadata = {
@@ -18,8 +19,10 @@ const MAIL = (
 
 /**
  * The Terms of Service (#522), in plain English, approved by the owner on 2026-11-03; the
- * assumptions behind it are listed on the pull request. Stripe's
- * account review looks for a section headed "Refunds", so it has one of its own.
+ * assumptions behind it are listed on the pull request. #667 replaced the price and teacher limit
+ * in "Workspaces" and "Subscription and free trial" with ADR 0020's subscriptions, for the owner's
+ * approval on its pull request. Stripe's account review looks for a section headed "Refunds", so
+ * it has one of its own.
  */
 const SECTIONS: readonly LegalSection[] = [
   {
@@ -64,9 +67,11 @@ const SECTIONS: readonly LegalSection[] = [
     body: (
       <>
         <p>
-          A teacher&apos;s quizzes, classes and results live in a workspace, which up to 10 teachers
-          can share. The teacher who started a workspace manages its subscription and billing, and
-          agrees to these terms on its behalf as well as their own.
+          A teacher&apos;s quizzes, classes and results live in a workspace. An Individual workspace
+          is for one teacher, a Team workspace can be shared by up to 5 teachers, and a nursing
+          program&apos;s workspace by as many teachers as its agreement or invoice sets. The teacher
+          who started a workspace manages its subscription and billing, and agrees to these terms on
+          its behalf as well as their own.
         </p>
         <p>
           Teachers in a workspace can see its quizzes, classes, and their students&apos; answers and
@@ -81,8 +86,10 @@ const SECTIONS: readonly LegalSection[] = [
     body: (
       <>
         <p>
-          A workspace costs $39.99 a month for up to 10 teachers, plus any tax that applies.
-          Students never pay. See{" "}
+          An Individual subscription is for one teacher and costs $14.99 a month or $129 a year. A
+          Team subscription is for up to 5 teachers and costs $39.99 a month or $399 a year. A
+          nursing program&apos;s subscription covers the teachers and the price its agreement or
+          invoice sets. Prices are plus any tax that applies. Students never pay. See{" "}
           <TextLink href={PRICING_PATH} kind="inline">
             Pricing
           </TextLink>{" "}
@@ -312,6 +319,7 @@ export default function TermsPage() {
     <LegalDocument
       eyebrow="Legal"
       title="Terms of Service"
+      updated={TERMS_LAST_UPDATED}
       intro={
         <p>
           These terms are the agreement between you and LeaRN. By creating an account or using

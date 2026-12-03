@@ -17,7 +17,7 @@ async function expectNoSidewaysScroll(page: Page): Promise<void> {
 }
 
 const PAGES = [
-  { path: "/pricing", heading: "One price for the whole workspace.", title: "Pricing · LeaRN" },
+  { path: "/pricing", heading: "One teacher or a whole team.", title: "Pricing · LeaRN" },
   { path: "/terms", heading: "Terms of Service", title: "Terms of Service · LeaRN" },
   { path: "/privacy", heading: "Privacy Policy", title: "Privacy Policy · LeaRN" },
 ] as const;
@@ -49,7 +49,7 @@ for (const { path, heading, title } of PAGES) {
 
 test("pricing offers a visitor the free trial", async ({ page }) => {
   await page.goto("/pricing");
-  await expect(page.getByText("a month per workspace", { exact: true })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Annual", exact: true })).toBeChecked();
   await page.getByRole("link", { name: "Start your free trial", exact: true }).click();
   await expect(page).toHaveURL(/\/sign-up$/);
   await expect(page.getByRole("link", { name: "See pricing" })).toHaveAttribute("href", "/pricing");
