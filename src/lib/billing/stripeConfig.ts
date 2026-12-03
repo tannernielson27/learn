@@ -29,7 +29,7 @@ export const STRIPE_SETUP_STATES = [
 
 export type StripeSetup = (typeof STRIPE_SETUP_STATES)[number];
 
-/** Who a price is for (ADR 0020): one teacher, or a workspace of up to 10. */
+/** Who a price is for (ADR 0020): one teacher, or a workspace of up to 5. */
 export const PLANS = ["individual", "team"] as const;
 export type Plan = (typeof PLANS)[number];
 

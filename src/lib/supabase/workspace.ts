@@ -104,6 +104,29 @@ export async function listOpenInvites(client: Client): Promise<OpenInvite[] | nu
 }
 
 /**
+ * The caller's workspace's teachers (`org_members()`) plus its invitations still pending (not
+ * accepted, not revoked, not expired), as `create_org_invite` counts them (#661). Checkout holds a
+ * plan to it. Row level security keeps both to the caller's own workspace. Null when either could
+ * not be read.
+ */
+export async function countTeachersAndPendingInvites(
+  client: Client,
+  now: Date = new Date(),
+): Promise<number | null> {
+  const [members, pending] = await Promise.all([
+    client.rpc("org_members"),
+    client
+      .from("org_invites")
+      .select("id", { count: "exact", head: true })
+      .is("accepted_at", null)
+      .is("revoked_at", null)
+      .gt("expires_at", now.toISOString()),
+  ]);
+  if (members.error || !members.data || pending.error || pending.count === null) return null;
+  return members.data.length + pending.count;
+}
+
+/**
  * - an address: the invitation is open, in the caller's workspace.
  * - `accepted`: the colleague is already in.
  * - `gone`: revoked, or not an invitation the caller can see.

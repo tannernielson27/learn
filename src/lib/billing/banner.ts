@@ -12,8 +12,9 @@
  *
  * The windows count calendar days in Mountain time, the zone `formatBillingDate` words the date
  * in, so "ends on 6 November" appears on the same morning for every teacher. The words follow
- * docs/glossary.md: never "org", "founder", "member", "seat", "plan", "paywall", or the kind of
- * free access the workspace had.
+ * docs/glossary.md: never "org", "founder", "member", "seat", "tier", "paywall", or the kind of
+ * free access the workspace had. No banner names a plan or a teacher count, so none says a fixed
+ * 10 (#661): the cap is the Billing section's and the workspace page's to say.
  */
 import type { WorkspaceAccess } from "./access";
 import { formatBillingDate } from "./billingCopy";
@@ -179,7 +180,7 @@ export function billingBanner(
     case "none":
       return noAccessBanner(access, state.status, options, banner);
     case "free":
-    // A semester pass or a Program grant is treated as free access until #661/#664 word it.
+    // A semester pass or a Program grant is treated as free access until #663/#664 word it.
     case "semester":
     case "program_trial":
     case "program":
