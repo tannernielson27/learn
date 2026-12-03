@@ -8,6 +8,8 @@ vi.mock("./sync", () => ({ syncWorkspaceBilling }));
 const claimStripeEvent = vi.fn(async () => true);
 const supabaseBillingStore = vi.fn(() => "store");
 vi.mock("./billingStore", () => ({ claimStripeEvent, supabaseBillingStore }));
+const grantSemesterPass = vi.fn(async () => "granted");
+vi.mock("@/lib/supabase/offerCodes", () => ({ grantSemesterPass }));
 
 const { stripeWebhookDeps } = await import("./webhookDeps");
 
@@ -63,6 +65,9 @@ describe("stripeWebhookDeps", () => {
       type: "invoice.paid",
       livemode: false,
     });
+    const grant = { orgId: "org-1", codeId: "code-1", sessionId: "cs_test_1" };
+    expect(await deps.grantSemester(grant)).toBe("granted");
+    expect(grantSemesterPass).toHaveBeenCalledWith("service-client", grant);
     expect(createSupabaseServiceClient).toHaveBeenCalledTimes(1);
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

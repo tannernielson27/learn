@@ -3,14 +3,21 @@
 import { useActionState } from "react";
 import { FormError } from "@/components/auth/FormError";
 import { Button } from "@/components/ui/Button";
+import { Field } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import type { WorkspaceAccess } from "@/lib/billing/access";
 import {
   BILLING_ACTION_LABELS,
   BILLING_CONTACT_LABEL,
+  OFFER_CODE_HINT,
+  OFFER_CODE_LABEL,
+  OFFER_CODE_SUBMIT,
+  OFFER_CODE_SUMMARY,
   billingConfirmation,
   billingView,
+  offersCode,
 } from "@/lib/billing/billingCopy";
+import { OFFER_CODE_MAX } from "@/lib/billing/semester";
 import type { Plan } from "@/lib/billing/stripeConfig";
 import { SUPPORT_MAILTO } from "@/lib/site/links";
 import { textLinkClasses } from "@/components/ui/TextLink";
@@ -43,6 +50,11 @@ export interface BillingSectionProps {
   checkoutAction: BillingFormAction;
   /** Manage billing. On success it leaves for Stripe. */
   portalAction: BillingFormAction;
+  /**
+   * Have a code? (#663): a semester code's Checkout. On success it leaves for Stripe. Without it
+   * (the gallery may leave it out) there is no disclosure.
+   */
+  codeAction?: BillingFormAction;
 }
 
 const INITIAL: BillingActionState = { status: "idle" };
@@ -61,6 +73,11 @@ const INITIAL: BillingActionState = { status: "idle" };
  *
  * Starting the trial or subscribing first asks which plan and how often to pay (`PlanPicker`,
  * #661), inside the same form, so the press sends the choice. Nobody else sees the picker.
+ *
+ * Under the notice, for the same person, a closed "Have a code?" disclosure (#663, `offersCode`):
+ * not a plan card and no price, since semester passes are never advertised. Its form sends the
+ * typed code alone to its own Server Function, which answers with one refusal for every code that
+ * cannot be used, or leaves for Stripe.
  */
 export function BillingSection({
   access,
@@ -70,6 +87,7 @@ export function BillingSection({
   defaultPlan,
   checkoutAction,
   portalAction,
+  codeAction,
 }: BillingSectionProps) {
   const view = billingView(access, { configured, trialAvailable });
   const thanks = confirmed ? billingConfirmation(access) : null;
@@ -121,6 +139,40 @@ export function BillingSection({
           ) : null}
         </FormError>
       ) : null}
+      {codeAction && offersCode(access, { configured, trialAvailable }) ? (
+        <OfferCodeForm action={codeAction} />
+      ) : null}
     </section>
+  );
+}
+
+const SUMMARY =
+  "tap-target inline-flex cursor-pointer items-center rounded-md px-1 text-sm font-semibold text-accent-ink hover:underline";
+
+/** Have a code? A closed disclosure with one field and one quiet button. */
+function OfferCodeForm({ action }: { action: BillingFormAction }) {
+  const [state, submit, pending] = useActionState(action, INITIAL);
+  return (
+    <details>
+      <summary className={SUMMARY}>{OFFER_CODE_SUMMARY}</summary>
+      <form action={submit} className="mt-3 flex max-w-sm flex-col items-start gap-4">
+        <Field
+          label={OFFER_CODE_LABEL}
+          hint={OFFER_CODE_HINT}
+          name="code"
+          required
+          maxLength={OFFER_CODE_MAX}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          className="w-full"
+          inputClassName="font-mono uppercase"
+        />
+        <Button type="submit" variant="secondary" busy={pending}>
+          {OFFER_CODE_SUBMIT}
+        </Button>
+        {state.status === "error" ? <FormError>{state.error}</FormError> : null}
+      </form>
+    </details>
   );
 }

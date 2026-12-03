@@ -1,5 +1,6 @@
 import Stripe from "stripe";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
+import { grantSemesterPass } from "@/lib/supabase/offerCodes";
 import { claimStripeEvent, supabaseBillingStore } from "./billingStore";
 import { createStripeClient, stripeConfigFromEnv } from "./stripe";
 import { syncWorkspaceBilling } from "./sync";
@@ -36,6 +37,7 @@ export function stripeWebhookDeps(): WebhookDeps {
       });
     },
     claim: (event) => claimStripeEvent(service(), event),
+    grantSemester: (grant) => grantSemesterPass(service(), grant),
     log,
   };
 }

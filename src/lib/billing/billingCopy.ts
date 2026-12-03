@@ -11,7 +11,9 @@
  * "tier" or "paywall". A trial or a subscription names its plan ("Your plan: Team plan"). Only the
  * person who started the workspace gets a button and the plan picker, and only when Stripe is set
  * up on this deployment; everyone else reads the status and who to ask. Semester passes and a
- * Program's price are never offered here (ADR 0020).
+ * Program's price are never offered here (ADR 0020): a founder holding a semester code types it
+ * under "Have a code?", a quiet disclosure that names no price (#663). A workspace on a semester
+ * pass is told so, with its end date and its plan.
  */
 import type { WorkspaceAccess } from "./access";
 import {
@@ -102,7 +104,9 @@ export type BillingRefusal =
   | "already_subscribed"
   | "no_customer"
   | "rate_limited"
-  | "failed";
+  | "failed"
+  /** A semester code that cannot be used, whatever the reason (#663). */
+  | "code_refused";
 
 export const BILLING_REFUSAL_MESSAGES: Record<BillingRefusal, string> = {
   invalid_choice: "Choose a plan and how often to pay, then try again.",
@@ -112,6 +116,7 @@ export const BILLING_REFUSAL_MESSAGES: Record<BillingRefusal, string> = {
   no_customer: "This workspace has no billing to manage yet.",
   rate_limited: "Too many tries. Wait a few minutes, then try again.",
   failed: "Billing could not be opened just now. Try again in a moment.",
+  code_refused: "This code cannot be used. Check it and try again, or ask whoever gave it to you.",
 };
 
 /**
@@ -159,6 +164,20 @@ export function formatBillingDate(iso: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : DATE.format(date);
 }
 
+// The day and month alone: a pass lasts five months, so the year is never in doubt.
+const DAY_MONTH = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  timeZone: BILLING_TIME_ZONE,
+});
+
+/** "30 April", in Mountain time, or null for a value that is not a date. */
+export function formatPassEndDate(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : DAY_MONTH.format(date);
+}
+
 /**
  * The last day a grant counts, "31 August 2027": the Mountain-time day of the instant before it
  * ends. A Program contract through 31 August ends at the start of 1 September (#664).
@@ -183,9 +202,13 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
   let action: BillingAction | null = null;
 
   switch (state.kind) {
+    case "semester": {
+      // Paid once, nothing renews and nothing to manage: no button for anyone (#663).
+      const date = formatPassEndDate(state.endsAt);
+      const said = [date ? `Semester pass, ends ${date}.` : "Semester pass.", planLine(access)];
+      return { lines: access.canManage ? said : [...said, BILLING_ASK_FOUNDER], action: null };
+    }
     case "free":
-    // A semester pass reads as free access until #663 words it.
-    case "semester":
       // Nothing to pay and nothing to manage, for anyone: no price, no button, no "ask".
       return { lines: ["This workspace has free access. There is nothing to pay."], action: null };
     case "program": {
@@ -253,8 +276,29 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
   return { lines, action: manage ? action : null };
 }
 
+/** The quiet disclosure under the Billing section's state (#663). */
+export const OFFER_CODE_SUMMARY = "Have a code?";
+export const OFFER_CODE_LABEL = "Code";
+export const OFFER_CODE_HINT = "Type it as you were given it. It starts with SEM.";
+export const OFFER_CODE_SUBMIT = "Use code";
+
+/**
+ * Whether the Billing section offers "Have a code?" (#663): to the person who started the
+ * workspace, with Stripe set up, when the workspace has no subscription (or one that has ended)
+ * or is on a semester pass, which a new code extends. Never during a trial or a subscription, and
+ * never for free access. The Server Function and `check_offer_code` decide again.
+ */
+export function offersCode(access: WorkspaceAccess, options: BillingViewOptions): boolean {
+  return (
+    access.canManage &&
+    options.configured &&
+    (access.state.kind === "none" || access.state.kind === "semester")
+  );
+}
+
 /** The line after a finished Checkout, once the page shows the subscription it made. */
 export function billingConfirmation(access: WorkspaceAccess): string | null {
+  if (access.state.kind === "semester") return "Thank you. Your semester pass has started.";
   if (access.state.kind === "trial") return "Thank you. Your free trial has started.";
   if (access.state.kind === "active") return "Thank you. Your subscription has started.";
   return null;

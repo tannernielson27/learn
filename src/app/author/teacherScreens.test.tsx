@@ -126,6 +126,7 @@ vi.mock("@/app/author/workspace/actions", () => ({
 vi.mock("@/app/author/workspace/billingActions", () => ({
   openPortalAction: action(),
   startCheckoutAction: action(),
+  redeemOfferCodeAction: action(),
 }));
 vi.mock("@/app/live/actions", () => ({ startLiveSession: action() }));
 vi.mock("@/app/sign-in/actions", () => ({ resendConfirmation: action() }));

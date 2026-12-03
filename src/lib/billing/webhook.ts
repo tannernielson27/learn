@@ -15,7 +15,14 @@
  *    `program contract` when the school signs.
  * 4. Sync the event's customer (`syncWorkspaceBilling`), which re-fetches from Stripe and writes
  *    the row only when it differs.
- * 5. Only then claim the event id (`claim_stripe_event`). A duplicate answers 200 as well.
+ * 5. A `checkout.session.completed` for a paid one-time Checkout made for a semester code (#663,
+ *    `semesterGrantOf`: mode `payment`, `payment_status` `paid`, `metadata.offer_code_id`) grants
+ *    the pass (`grant_semester`). The session is read from the event itself, which the signature
+ *    has just vouched for: a finished payment does not change afterwards, so there is no later
+ *    state to re-fetch. `grant_semester` is idempotent on the session id, so a redelivery (or the
+ *    Checkout return page, which grants too) is a no-op. Subscription Checkouts are handled as
+ *    before, by step 4 alone.
+ * 6. Only then claim the event id (`claim_stripe_event`). A duplicate answers 200 as well.
  *
  * Why claim last (Decisions in #518): the migration gives the service role an insert-or-skip
  * claim and no way to remove a claim. Claiming first and then failing the sync would leave the
@@ -30,6 +37,7 @@
  * or an email address.
  */
 import type Stripe from "stripe";
+import { semesterGrantOf, type SemesterGrant } from "./semester";
 import { asCustomerId, type SyncOutcome } from "./sync";
 import type { StripeConfig } from "./stripeConfig";
 
@@ -62,6 +70,8 @@ export interface WebhookDeps {
   constructEvent: (payload: string, header: string, secret: string) => Stripe.Event;
   sync: (customerId: string) => Promise<SyncOutcome>;
   claim: (event: { id: string; type: string; livemode: boolean }) => Promise<boolean>;
+  /** `grant_semester` (#663); throws on a database error. */
+  grantSemester: (grant: SemesterGrant) => Promise<"granted" | "already_granted">;
   log: WebhookLog;
 }
 
@@ -137,6 +147,23 @@ export async function handleStripeWebhook(request: Request, deps: WebhookDeps): 
       return reply({ error: "sync_failed" }, 500);
     }
     deps.log("info", "billing synced", { ...about, customer, outcome: outcome.kind });
+  }
+
+  if (event.type === "checkout.session.completed") {
+    const grant = semesterGrantOf(event.data.object as Stripe.Checkout.Session);
+    if (grant) {
+      try {
+        const granted = await deps.grantSemester(grant);
+        deps.log("info", "semester pass", { ...about, org: grant.orgId, outcome: granted });
+      } catch (error) {
+        deps.log("error", "semester grant failed", {
+          ...about,
+          org: grant.orgId,
+          error: errorName(error),
+        });
+        return reply({ error: "grant_failed" }, 500);
+      }
+    }
   }
 
   try {

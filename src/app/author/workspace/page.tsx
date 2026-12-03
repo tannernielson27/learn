@@ -20,7 +20,7 @@ import {
 } from "@/lib/supabase/workspace";
 import { isInviteExpired, memberCountLabel, WORKSPACE_PATH } from "@/lib/workspace/workspace";
 import { inviteColleague, removeMember, resendInvite, revokeInvite } from "./actions";
-import { openPortalAction, startCheckoutAction } from "./billingActions";
+import { openPortalAction, redeemOfferCodeAction, startCheckoutAction } from "./billingActions";
 
 export const metadata: Metadata = { title: "Workspace" };
 
@@ -162,6 +162,7 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
             defaultPlan={defaultPlan}
             checkoutAction={startCheckoutAction}
             portalAction={openPortalAction}
+            codeAction={redeemOfferCodeAction}
           />
         </div>
       ) : null}

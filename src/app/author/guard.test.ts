@@ -36,6 +36,8 @@ const READ_ONLY_SAFE_ACTIONS = new Set([
   // Billing is how a lapsed workspace gets access back.
   "startCheckoutAction",
   "openPortalAction",
+  // A semester code (#663) buys access, like Subscribe.
+  "redeemOfferCodeAction",
 ]);
 
 /**
