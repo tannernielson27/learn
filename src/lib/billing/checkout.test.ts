@@ -7,11 +7,15 @@ import {
   customerIdempotencyKey,
   openPortal,
   startCheckout,
+  startSemesterCheckout,
   trialOnOffer,
   type BillingCaller,
   type BillingDeps,
+  type SemesterDeps,
   type StripeBilling,
 } from "./checkout";
+import type { OfferCodeCheck } from "@/lib/supabase/offerCodes";
+import type { OfferCodeAttempt } from "./offerCodeLimit";
 import type { CheckoutChoice } from "./plans";
 import type { BillingAllowance } from "./sessionLimit";
 import { PRICE_LOOKUP_KEYS, type StripeConfig } from "./stripeConfig";
@@ -653,5 +657,239 @@ describe("trialOnOffer", () => {
     };
     expect(await trialOnOffer(FOUNDER, down.deps)).toBe(false);
     expect(down.log).toHaveBeenCalled();
+  });
+});
+
+const CODE_ID = "6f1c1b34-2d0e-4c8a-9d55-0b6c2b0f8e11";
+const CODE = "SEM-7K3M-9QRT-2VWX";
+
+function semesterSetup(
+  options: Parameters<typeof setup>[0] & {
+    attempt?: OfferCodeAttempt;
+    check?: OfferCodeCheck | Error;
+  } = {},
+) {
+  const t = setup(options);
+  const allowCode = vi.fn(async () => options.attempt ?? { ok: true as const });
+  const checkCode = vi.fn(async (): Promise<OfferCodeCheck> => {
+    const check = options.check ?? { status: "ok", codeId: CODE_ID, offer: "team_semester" };
+    if (check instanceof Error) throw check;
+    return check;
+  });
+  const deps: SemesterDeps = { ...t.deps, allowCode, checkCode };
+  return { ...t, deps, allowCode, checkCode };
+}
+
+describe("startSemesterCheckout", () => {
+  it("opens a one-time Checkout for the code's semester price, with no trial", async () => {
+    const t = semesterSetup();
+    expect(await startSemesterCheckout(FOUNDER, CODE, t.deps)).toEqual({
+      ok: true,
+      url: "https://checkout.stripe.test/c/pay/cs_test_1",
+    });
+    expect(t.checkCode).toHaveBeenCalledWith(PROFILE, CODE);
+    expect(t.stripe.prices.list).toHaveBeenCalledWith({
+      lookup_keys: ["learn_team_semester_v1"],
+      active: true,
+      limit: 1,
+    });
+    expect(t.checkouts).toHaveLength(1);
+    const params = t.checkouts[0]!;
+    expect(params).toMatchObject({
+      mode: "payment",
+      customer: CUSTOMER,
+      client_reference_id: ORG,
+      line_items: [{ price: "price_Test01", quantity: 1 }],
+      metadata: { org_id: ORG, offer_code_id: CODE_ID },
+      success_url: `${ORIGIN}/author/workspace/billing/return?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${ORIGIN}/author/workspace`,
+    });
+    expect(params).not.toHaveProperty("subscription_data");
+    expect(params).not.toHaveProperty("allow_promotion_codes");
+    expect(JSON.stringify(params)).not.toContain("trial");
+    expect(JSON.stringify(params)).not.toContain(CODE);
+  });
+
+  it("asks for the Individual price for an Individual code", async () => {
+    const t = semesterSetup({
+      check: { status: "ok", codeId: CODE_ID, offer: "individual_semester" },
+    });
+    await startSemesterCheckout(FOUNDER, CODE, t.deps);
+    expect(t.stripe.prices.list).toHaveBeenCalledWith(
+      expect.objectContaining({ lookup_keys: ["learn_individual_semester_v1"] }),
+    );
+  });
+
+  it("makes the workspace's customer when it has none, and reuses it when it has one", async () => {
+    const fresh = semesterSetup();
+    await startSemesterCheckout(FOUNDER, CODE, fresh.deps);
+    expect(fresh.created).toEqual([
+      {
+        params: { email: "founder@school.test", metadata: { org_id: ORG, profile_id: PROFILE } },
+        key: customerIdempotencyKey(ORG),
+      },
+    ]);
+    const known = semesterSetup({ rows: [row()] });
+    await startSemesterCheckout(FOUNDER, CODE, known.deps);
+    expect(known.created).toEqual([]);
+    expect(known.checkouts[0]?.customer).toBe(CUSTOMER);
+  });
+
+  it("closes earlier Checkout pages first", async () => {
+    const t = semesterSetup({ rows: [row()], open: ["cs_test_old"] });
+    await startSemesterCheckout(FOUNDER, CODE, t.deps);
+    expect(t.expired).toEqual(["cs_test_old"]);
+  });
+
+  it("counts the network first: a spent budget checks no code and asks Stripe nothing", async () => {
+    const t = semesterSetup({ attempt: { ok: false, reason: "rate_limited" } });
+    expect(await startSemesterCheckout(FOUNDER, CODE, t.deps)).toEqual({
+      ok: false,
+      reason: "rate_limited",
+    });
+    expect(t.checkCode).not.toHaveBeenCalled();
+    expect(t.checkouts).toEqual([]);
+    const down = semesterSetup({ attempt: { ok: false, reason: "unavailable" } });
+    expect(await startSemesterCheckout(FOUNDER, CODE, down.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+  });
+
+  it("gives one refusal for every code the database refuses, and for no code at all", async () => {
+    const refused = semesterSetup({ check: { status: "refused" } });
+    expect(await startSemesterCheckout(FOUNDER, CODE, refused.deps)).toEqual({
+      ok: false,
+      reason: "code_refused",
+    });
+    expect(refused.checkouts).toEqual([]);
+    expect(refused.allow).not.toHaveBeenCalled();
+
+    const blank = semesterSetup();
+    expect(await startSemesterCheckout(FOUNDER, null, blank.deps)).toEqual({
+      ok: false,
+      reason: "code_refused",
+    });
+    expect(blank.checkCode).not.toHaveBeenCalled();
+  });
+
+  it("refuses a workspace whose subscription Stripe shows, with the same sentence", async () => {
+    const t = semesterSetup({ rows: [row({ status: "active" })] });
+    expect(await startSemesterCheckout(FOUNDER, CODE, t.deps)).toEqual({
+      ok: false,
+      reason: "code_refused",
+    });
+    expect(t.checkouts).toEqual([]);
+  });
+
+  it("fails without asking Stripe when the database or the teacher's budget cannot answer", async () => {
+    for (const t of [
+      semesterSetup({ check: { status: "unavailable" } }),
+      semesterSetup({ check: new Error("network") }),
+      semesterSetup({ allow: "unavailable" }),
+    ]) {
+      expect(await startSemesterCheckout(FOUNDER, CODE, t.deps)).toEqual({
+        ok: false,
+        reason: "failed",
+      });
+      expect(t.checkouts).toEqual([]);
+    }
+    const limited = semesterSetup({ allow: "rate_limited" });
+    expect(await startSemesterCheckout(FOUNDER, CODE, limited.deps)).toEqual({
+      ok: false,
+      reason: "rate_limited",
+    });
+  });
+
+  it("does nothing without Stripe set up", async () => {
+    const t = semesterSetup({ config: null });
+    expect(await startSemesterCheckout(FOUNDER, CODE, t.deps)).toEqual({
+      ok: false,
+      reason: "not_configured",
+    });
+    expect(t.checkCode).not.toHaveBeenCalled();
+  });
+
+  it("fails, logging the step and no code, when Stripe has no price or errs", async () => {
+    const noPrice = semesterSetup({ prices: [] });
+    expect(await startSemesterCheckout(FOUNDER, CODE, noPrice.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+    const broken = semesterSetup();
+    broken.stripe.checkout.sessions.create = vi.fn(async () => {
+      throw Object.assign(new Error("boom"), { type: "StripeAPIError", code: "api_error" });
+    });
+    expect(await startSemesterCheckout(FOUNDER, CODE, broken.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+    expect(broken.log).toHaveBeenCalledWith(
+      "semester checkout failed while creating the Checkout Session",
+      { org: ORG, error: "StripeAPIError", code: "api_error" },
+    );
+    expect(JSON.stringify(broken.log.mock.calls)).not.toContain(CODE);
+
+    const noUrl = semesterSetup();
+    noUrl.stripe.checkout.sessions.create = vi.fn(
+      async () => ({ id: "cs_test_1", url: null }) as unknown as Stripe.Checkout.Session,
+    );
+    expect(await startSemesterCheckout(FOUNDER, CODE, noUrl.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+  });
+
+  it("fails for a customer that belongs to another workspace", async () => {
+    const t = semesterSetup({ rows: [row()] });
+    t.state.customer = customer({ metadata: { org_id: OTHER_ORG, profile_id: PROFILE } });
+    expect(await startSemesterCheckout(FOUNDER, CODE, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+  });
+});
+
+describe("confirmCheckoutReturn for a semester pass", () => {
+  const paid = {
+    mode: "payment",
+    payment_status: "paid",
+    metadata: { org_id: ORG, offer_code_id: CODE_ID },
+  } as Partial<Stripe.Checkout.Session>;
+
+  it("grants the pass at once, as the webhook will, so the page shows it", async () => {
+    const t = setup({ session: paid });
+    const grantSemester = vi.fn(async () => "granted" as const);
+    expect(
+      await confirmCheckoutReturn("cs_test_abc123", { orgId: ORG }, { ...t.deps, grantSemester }),
+    ).toBe("confirmed");
+    expect(grantSemester).toHaveBeenCalledWith({
+      orgId: ORG,
+      codeId: CODE_ID,
+      sessionId: "cs_test_abc123",
+    });
+  });
+
+  it("grants nothing for a subscription, an unpaid session or another workspace's", async () => {
+    for (const session of [
+      {},
+      { ...paid, payment_status: "unpaid" as const },
+      { ...paid, client_reference_id: OTHER_ORG },
+    ]) {
+      const t = setup({ session });
+      const grantSemester = vi.fn(async () => "granted" as const);
+      await confirmCheckoutReturn("cs_test_abc123", { orgId: ORG }, { ...t.deps, grantSemester });
+      expect(grantSemester).not.toHaveBeenCalled();
+    }
+  });
+
+  it("is ignored when the grant fails; the webhook grants it later", async () => {
+    const t = setup({ session: paid });
+    const grantSemester = vi.fn(async () => {
+      throw new Error("grant_semester failed (08006)");
+    });
+    expect(
+      await confirmCheckoutReturn("cs_test_abc123", { orgId: ORG }, { ...t.deps, grantSemester }),
+    ).toBe("ignored");
   });
 });

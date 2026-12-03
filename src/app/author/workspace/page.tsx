@@ -8,9 +8,11 @@ import { MemberList } from "@/components/workspace/MemberList";
 import { PendingInvites } from "@/components/workspace/PendingInvites";
 import { requireAuthor } from "@/lib/authoring/session";
 import type { WorkspaceAccess } from "@/lib/billing/access";
+import { currentSubscriptionChoice } from "@/lib/billing/changePlan";
 import { trialOnOffer } from "@/lib/billing/checkout";
 import { billingReadDeps } from "@/lib/billing/checkoutDeps";
-import { PLAN_TEACHER_CAPS } from "@/lib/billing/plans";
+import { inviteLimit } from "@/lib/billing/planChange";
+import { PLAN_TEACHER_CAPS, type CheckoutChoice } from "@/lib/billing/plans";
 import { readWorkspaceAccessOnce } from "@/lib/billing/requestAccess";
 import {
   listMembers,
@@ -20,7 +22,12 @@ import {
 } from "@/lib/supabase/workspace";
 import { isInviteExpired, memberCountLabel, WORKSPACE_PATH } from "@/lib/workspace/workspace";
 import { inviteColleague, removeMember, resendInvite, revokeInvite } from "./actions";
-import { openPortalAction, startCheckoutAction } from "./billingActions";
+import {
+  changePlanAction,
+  openPortalAction,
+  redeemOfferCodeAction,
+  startCheckoutAction,
+} from "./billingActions";
 
 export const metadata: Metadata = { title: "Workspace" };
 
@@ -46,6 +53,12 @@ export const metadata: Metadata = { title: "Workspace" };
  *
  * The teacher count reads against the workspace's plan's cap (#661: "3 of 5 teachers"), or 10 for
  * a workspace with no plan or a legacy one, and a database without the billing migration.
+ *
+ * Plans (#662): an Individual workspace, or a Team at its cap (teachers plus pending invitations),
+ * shows what to do instead of the invitation form (`inviteLimit`, from `workspace_access()`'s plan
+ * and cap). For the person who started the workspace, during a trial or a subscription, the
+ * Billing section names the cadence and offers the upgrades; the subscription's price is read from
+ * its stored row through the service role (`currentSubscriptionChoice`).
  */
 export default async function WorkspacePage({ searchParams }: PageProps<"/author/workspace">) {
   const { supabase, orgId, userId } = await requireAuthor(WORKSPACE_PATH);
@@ -66,6 +79,7 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
   const pending = (invites ?? []).filter((invite) => !isInviteExpired(invite.expiresAt, now));
   const teachers = (members?.length ?? 0) + pending.length;
   const defaultPlan = teachers > PLAN_TEACHER_CAPS.individual ? "team" : "individual";
+  const limit = access ? inviteLimit(access, teachers) : undefined;
 
   return (
     <ReadingWidth>
@@ -118,7 +132,7 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
             <h2 id="invite-heading" className={`mb-4 ${SECTION_HEADING_CLASSES}`}>
               Invite a colleague
             </h2>
-            <InviteColleagueForm action={inviteColleague} />
+            <InviteColleagueForm action={inviteColleague} limit={limit} />
           </section>
 
           <section aria-labelledby="pending-heading">
@@ -162,6 +176,9 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
             defaultPlan={defaultPlan}
             checkoutAction={startCheckoutAction}
             portalAction={openPortalAction}
+            codeAction={redeemOfferCodeAction}
+            current={billing.current}
+            planChangeAction={changePlanAction}
           />
         </div>
       ) : null}
@@ -172,9 +189,15 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
 async function billingProps(
   access: WorkspaceAccess,
   caller: { userId: string; orgId: string },
-): Promise<{ configured: boolean; trialAvailable: boolean }> {
+): Promise<{ configured: boolean; trialAvailable: boolean; current: CheckoutChoice | null }> {
   const deps = billingReadDeps();
   const configured = deps.config !== null;
-  const asks = configured && access.canManage && access.state.kind === "none";
-  return { configured, trialAvailable: asks ? await trialOnOffer(caller, deps) : false };
+  const manages = configured && access.canManage;
+  const asks = manages && access.state.kind === "none";
+  const subscribed = manages && (access.state.kind === "trial" || access.state.kind === "active");
+  const [trialAvailable, current] = await Promise.all([
+    asks ? trialOnOffer(caller, deps) : false,
+    subscribed ? currentSubscriptionChoice(caller.orgId, deps) : null,
+  ]);
+  return { configured, trialAvailable, current };
 }

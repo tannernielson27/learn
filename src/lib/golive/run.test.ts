@@ -11,6 +11,9 @@ import {
 } from "./sources.ts";
 import { REQUIRED_ENV } from "./envVars.ts";
 import { exitCode, formatReport } from "./report.ts";
+import { CATALOG_PRICES } from "../../../scripts/stripe-catalog-lib.mjs";
+import { HANDLED_EVENTS } from "../billing/webhookEvents.ts";
+import type { StripeCatalogClient } from "./stripeCatalog.ts";
 
 const REF = "abcdefghijklmnopqrst";
 const OPTIONS: GoLiveOptions = {
@@ -21,6 +24,7 @@ const OPTIONS: GoLiveOptions = {
   healthToken: "t".repeat(64),
   repoMigrations: ["20260913000000", "20260914000000"],
   authConfig: null,
+  stripeKey: null,
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -77,6 +81,9 @@ const deps = (overrides: Partial<GoLiveDeps> = {}): GoLiveDeps => ({
   fetch: readyFetch(),
   gh: readyGh(),
   now: () => NOW,
+  stripe: () => {
+    throw new Error("no Stripe client without a key");
+  },
   ...overrides,
 });
 
@@ -95,6 +102,7 @@ describe("runGoLiveCheck", () => {
       demo: "pass",
       captcha: "pass",
       stripe: "manual",
+      "stripe-catalog": "manual",
       cron: "pass",
       "rate-limit-sweep": "pass",
       backup: "pass",
@@ -358,5 +366,76 @@ describe("runGoLiveCheck with a Management API token (#307)", () => {
     expect(status["auth-password"]).toBe("fail");
     expect(status["auth-anonymous"]).toBe("fail");
     expect(formatReport(results)).not.toContain(withToken.authConfig.token);
+  });
+});
+
+describe("runGoLiveCheck with STRIPE_SECRET_KEY (#669)", () => {
+  const LIVE_KEY = "rk_live_" + "k".repeat(24);
+  const PROD = { ...OPTIONS, siteUrl: "https://www.learnursing.app" };
+
+  function liveCatalog(): StripeCatalogClient {
+    const prices = CATALOG_PRICES.map((want, n) => ({
+      id: `price_${n}`,
+      lookup_key: want.lookupKey,
+      active: true,
+      unit_amount: want.unitAmount,
+      currency: want.currency,
+      recurring: want.interval ? { interval: want.interval, interval_count: 1 } : null,
+    }));
+    const endpoint = {
+      id: "we_1",
+      url: "https://www.learnursing.app/api/stripe/webhook",
+      status: "enabled",
+      enabled_events: [...HANDLED_EVENTS],
+    };
+    return {
+      prices: { list: vi.fn(async () => ({ data: prices, has_more: false })) },
+      webhookEndpoints: { list: vi.fn(async () => ({ data: [endpoint], has_more: false })) },
+    };
+  }
+
+  it("checks the live catalog beside the stripe line instead of listing it as manual", async () => {
+    const stripe = vi.fn(liveCatalog);
+    const results = await runGoLiveCheck({ ...PROD, stripeKey: LIVE_KEY }, deps({ stripe }));
+    const ids = results.map((result) => result.id);
+    expect(ids.indexOf("stripe-catalog")).toBe(ids.indexOf("stripe") + 1);
+    expect(statusById(results)["stripe-catalog"]).toBe("pass");
+    expect(stripe).toHaveBeenCalledWith(LIVE_KEY);
+    expect(formatReport(results)).not.toContain(LIVE_KEY);
+  });
+
+  it("is manual without a key, and never builds a client", async () => {
+    const stripe = vi.fn(liveCatalog);
+    const results = await runGoLiveCheck(PROD, deps({ stripe }));
+    const line = results.find((result) => result.id === "stripe-catalog");
+    expect(line?.status).toBe("manual");
+    expect(stripe).not.toHaveBeenCalled();
+  });
+
+  it("refuses a test key against production without calling Stripe", async () => {
+    const stripe = vi.fn(liveCatalog);
+    const testKey = "sk_test_" + "t".repeat(24);
+    const results = await runGoLiveCheck({ ...PROD, stripeKey: testKey }, deps({ stripe }));
+    const line = results.find((result) => result.id === "stripe-catalog");
+    expect(line?.status).toBe("fail");
+    expect(line?.detail).toContain("test key");
+    expect(stripe).not.toHaveBeenCalled();
+    expect(formatReport(results)).not.toContain(testKey);
+  });
+
+  it("fails, masking any key, when Stripe refuses the read", async () => {
+    const stripe = () => ({
+      prices: {
+        list: async () => {
+          throw new Error(`Invalid API Key provided: ${LIVE_KEY}`);
+        },
+      },
+      webhookEndpoints: { list: async () => ({ data: [], has_more: false }) },
+    });
+    const results = await runGoLiveCheck({ ...PROD, stripeKey: LIVE_KEY }, deps({ stripe }));
+    const line = results.find((result) => result.id === "stripe-catalog");
+    expect(line?.status).toBe("fail");
+    expect(line?.detail).toContain("[redacted]");
+    expect(formatReport(results)).not.toContain(LIVE_KEY);
   });
 });

@@ -1,8 +1,13 @@
 import type Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BillingActionState } from "@/components/workspace/BillingSection";
-import { BILLING_REFUSAL_MESSAGES, overCapMessage } from "@/lib/billing/billingCopy";
+import {
+  BILLING_REFUSAL_MESSAGES,
+  overCapMessage,
+  PLAN_CHANGE_MESSAGES,
+} from "@/lib/billing/billingCopy";
 import { CUSTOMER, customer, fakeStore, subscription } from "@/lib/billing/testing/fakes";
+import type { MemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
 
 /**
  * The Billing section's Server Functions and the Checkout return page, with the real author check,
@@ -17,14 +22,16 @@ vi.mock("next/navigation", () => ({
     throw new Error(`redirect:${to}`);
   },
 }));
-vi.mock("next/headers", () => ({
-  headers: async () => new Headers({ host: "learn.example", "x-forwarded-proto": "https" }),
-}));
+const revalidatePath = vi.fn();
+vi.mock("next/cache", () => ({ revalidatePath: (path: string) => revalidatePath(path) }));
+let requestHeaders = new Headers({ host: "learn.example", "x-forwarded-proto": "https" });
+vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 
 const USER = "00000000-0000-4000-8000-0000000000a1";
 const COLLEAGUE = "00000000-0000-4000-8000-0000000000b2";
 const ORG = "0b9f3c1e-7a52-4d0c-9a51-2f6c1d8e4b10";
 const OTHER_ORG = "5d7e2a90-1c3b-4f8e-b6a2-9e0d4c7f1a23";
+const CODE_ID = "6f1c1b34-2d0e-4c8a-9d55-0b6c2b0f8e11";
 
 type Reply = { data?: unknown; error?: { code?: string } | null };
 
@@ -64,7 +71,22 @@ const userClient = {
   ),
 };
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => userClient }));
-vi.mock("@/lib/supabase/service", () => ({ createSupabaseServiceClient: () => ({}) }));
+/** The service-role client: only `check_offer_code` and `grant_semester` are asked of it here. */
+let codeReply: Reply;
+const serviceRpc = vi.fn<(name: string, args?: Record<string, unknown>) => Promise<Reply>>(
+  async (name) => (name === "check_offer_code" ? codeReply : { data: "granted", error: null }),
+);
+vi.mock("@/lib/supabase/service", () => ({
+  createSupabaseServiceClient: () => ({ rpc: serviceRpc }),
+}));
+vi.mock("@/lib/rateLimit/postgresStore", async () => {
+  const { createMemoryRateLimitStore } = await import("@/lib/rateLimit/testing/memoryStore");
+  const store = createMemoryRateLimitStore();
+  return { sharedRateLimitStore: () => store };
+});
+const rateLimitStore = (
+  await import("@/lib/rateLimit/postgresStore")
+).sharedRateLimitStore() as MemoryRateLimitStore;
 
 let db = fakeStore();
 vi.mock("@/lib/billing/billingStore", () => ({ supabaseBillingStore: () => db.store }));
@@ -74,14 +96,27 @@ const stripeState = {
   customer: customer({ metadata: { org_id: ORG, profile_id: USER } }) as Stripe.Customer,
   subscriptions: [] as Stripe.Subscription[],
   sessionOrg: ORG as string | null,
+  session: {} as Record<string, unknown>,
 };
 const stripe = {
   customers: {
     retrieve: vi.fn(async () => stripeState.customer),
     create: vi.fn(async () => stripeState.customer),
   },
-  subscriptions: { list: vi.fn(async () => ({ data: stripeState.subscriptions })) },
-  prices: { list: vi.fn(async () => ({ data: [{ id: "price_Test01" }] })) },
+  subscriptions: {
+    list: vi.fn(async () => ({ data: stripeState.subscriptions })),
+    retrieve: vi.fn(async () => stripeState.subscriptions[0]),
+    update: vi.fn(async (_id: string, params: Stripe.SubscriptionUpdateParams) => {
+      const lookupKey = String(params.items?.[0]?.price).replace(/^price_/, "");
+      stripeState.subscriptions = [subscription({ status: "active", trial_end: null, lookupKey })];
+      return stripeState.subscriptions[0];
+    }),
+  },
+  prices: {
+    list: vi.fn(async (params?: Stripe.PriceListParams) => ({
+      data: [{ id: params?.lookup_keys ? `price_${params.lookup_keys[0]}` : "price_Test01" }],
+    })),
+  },
   checkout: {
     sessions: {
       create: vi.fn(async () => ({ url: "https://checkout.stripe.test/c/pay/cs_test_1" })),
@@ -92,6 +127,7 @@ const stripe = {
         client_reference_id: stripeState.sessionOrg,
         customer: CUSTOMER,
         status: "complete",
+        ...stripeState.session,
       })),
     },
   },
@@ -106,7 +142,8 @@ vi.mock("@/lib/billing/stripe", async (original) => ({
 
 const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-const { openPortalAction, startCheckoutAction } = await import("./billingActions");
+const { changePlanAction, openPortalAction, redeemOfferCodeAction, startCheckoutAction } =
+  await import("./billingActions");
 const { default: BillingReturnPage } = await import("./billing/return/page");
 
 const IDLE: BillingActionState = { status: "idle" };
@@ -138,6 +175,9 @@ beforeEach(() => {
   db = fakeStore();
   stripeState.subscriptions = [];
   stripeState.sessionOrg = ORG;
+  stripeState.session = {};
+  requestHeaders = new Headers({ host: "learn.example", "x-forwarded-proto": "https" });
+  codeReply = { data: [{ code_id: CODE_ID, offer: "individual_semester" }], error: null };
 });
 
 describe("startCheckoutAction", () => {
@@ -248,6 +288,77 @@ describe("startCheckoutAction", () => {
   });
 });
 
+describe("changePlanAction (#662)", () => {
+  const switchTo = (entries: Record<string, string>) => changePlanAction(IDLE, choice(entries));
+  const onIndividualMonthly = () => {
+    stripeState.subscriptions = [
+      subscription({ status: "active", trial_end: null, lookupKey: "learn_individual_monthly_v1" }),
+    ];
+    db = fakeStore([
+      {
+        org_id: ORG,
+        stripe_customer_id: CUSTOMER,
+        stripe_subscription_id: "sub_Test01",
+        status: "active",
+        price_lookup_key: "learn_individual_monthly_v1",
+        current_period_end: null,
+        trial_end: null,
+        cancel_at_period_end: false,
+        billing_email: null,
+        livemode: false,
+      },
+    ]);
+  };
+
+  it("switches the founder's Individual monthly to Team annual, and redraws the page", async () => {
+    onIndividualMonthly();
+    expect(await switchTo({ plan: "team", cadence: "year" })).toEqual({
+      status: "done",
+      message: "Your plan is now the Team plan, paid yearly.",
+    });
+    expect(stripe.subscriptions.update).toHaveBeenCalledWith("sub_Test01", {
+      items: [{ id: "si_Test01", price: "price_learn_team_annual_v1" }],
+      proration_behavior: "always_invoice",
+      payment_behavior: "pending_if_incomplete",
+    });
+    expect(db.rows.get(ORG)?.price_lookup_key).toBe("learn_team_annual_v1");
+    expect(revalidatePath).toHaveBeenCalledWith("/author/workspace");
+  });
+
+  it("refuses a smaller plan with the support address, and calls no Stripe write", async () => {
+    onIndividualMonthly();
+    db.rows.get(ORG)!.price_lookup_key = "learn_monthly_v1";
+    expect(await switchTo({ plan: "individual", cadence: "month" })).toEqual({
+      status: "error",
+      error: PLAN_CHANGE_MESSAGES.smaller_plan,
+    });
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses a colleague on the server", async () => {
+    onIndividualMonthly();
+    claims = { sub: COLLEAGUE, email: "mary@school.edu" };
+    expect(await switchTo({ plan: "team", cadence: "month" })).toEqual({
+      status: "error",
+      error: BILLING_REFUSAL_MESSAGES.not_founder,
+    });
+    expect(stripe.subscriptions.retrieve).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+  });
+
+  it.each([[{ plan: "team", cadence: "semester" }], [{ plan: "program", cadence: "year" }], [{}]])(
+    "refuses %j before anything is read",
+    async (entries) => {
+      expect(await switchTo(entries as Record<string, string>)).toEqual({
+        status: "error",
+        error: BILLING_REFUSAL_MESSAGES.invalid_choice,
+      });
+      expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("openPortalAction", () => {
   it("opens the portal for the person who started the workspace", async () => {
     await expect(checkout()).rejects.toThrow(/redirect:/);
@@ -284,5 +395,111 @@ describe("the Checkout return page", () => {
     await expect(returnTo()).rejects.toThrow(/^redirect:\/author\/workspace$/);
     expect(db.writes).toEqual([]);
     expect(JSON.stringify(warn.mock.calls)).not.toContain(CUSTOMER);
+  });
+});
+
+describe("redeemOfferCodeAction (#663)", () => {
+  const submitCode = (code: string | null = "SEM-7K3M-9QRT-2VWX") =>
+    redeemOfferCodeAction(IDLE, code === null ? new FormData() : choice({ code }));
+  const REFUSED = { status: "error", error: BILLING_REFUSAL_MESSAGES.code_refused };
+
+  it("checks the code for the verified account, then opens a one-time Checkout", async () => {
+    await expect(submitCode(" sem-7k3m-9qrt-2vwx ")).rejects.toThrow(
+      "redirect:https://checkout.stripe.test/c/pay/cs_test_1",
+    );
+    expect(serviceRpc).toHaveBeenCalledWith("check_offer_code", {
+      p_user: USER,
+      p_code: "sem-7k3m-9qrt-2vwx",
+    });
+    // The signed-in client never asks about a code.
+    expect(userClient.rpc).not.toHaveBeenCalledWith("check_offer_code", expect.anything());
+    expect(stripe.prices.list).toHaveBeenCalledWith({
+      lookup_keys: ["learn_individual_semester_v1"],
+      active: true,
+      limit: 1,
+    });
+    const params = stripe.checkout.sessions.create.mock.calls[0] as unknown as [
+      Stripe.Checkout.SessionCreateParams,
+    ];
+    expect(params[0]).toMatchObject({
+      mode: "payment",
+      client_reference_id: ORG,
+      metadata: { org_id: ORG, offer_code_id: CODE_ID },
+      success_url:
+        "https://learn.example/author/workspace/billing/return?session_id={CHECKOUT_SESSION_ID}",
+      cancel_url: "https://learn.example/author/workspace",
+    });
+    expect(params[0]).not.toHaveProperty("subscription_data");
+  });
+
+  it("gives one sentence for every refusal: refused, blank, too long, a subscription", async () => {
+    codeReply = { data: null, error: { code: "PT403" } };
+    expect(await submitCode()).toEqual(REFUSED);
+    codeReply = { data: [{ code_id: CODE_ID, offer: "team_semester" }], error: null };
+    expect(await submitCode(null)).toEqual(REFUSED);
+    expect(await submitCode("   ")).toEqual(REFUSED);
+    expect(await submitCode("x".repeat(65))).toEqual(REFUSED);
+    stripeState.subscriptions = [subscription({ status: "active" })];
+    expect(await submitCode()).toEqual(REFUSED);
+    expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("counts each press on the caller's network, and stops at ten in fifteen minutes", async () => {
+    requestHeaders = new Headers({
+      host: "learn.example",
+      "x-forwarded-proto": "https",
+      "x-vercel-id": "iad1::test",
+      "x-vercel-forwarded-for": "203.0.113.7",
+    });
+    codeReply = { data: null, error: { code: "PT403" } };
+    for (let i = 0; i < 10; i += 1) expect(await submitCode()).toEqual(REFUSED);
+    expect(await submitCode()).toEqual({
+      status: "error",
+      error: BILLING_REFUSAL_MESSAGES.rate_limited,
+    });
+    expect(serviceRpc).toHaveBeenCalledTimes(10);
+    expect(rateLimitStore.hits()).toEqual(
+      Array.from({ length: 11 }, () => ({ bucket: "offer_code_redeem", key: "203.0.113.7" })),
+    );
+  });
+
+  it("says the database could not answer, and logs no code", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    codeReply = { data: null, error: { code: "08006" } };
+    expect(await submitCode()).toEqual({ status: "error", error: BILLING_REFUSAL_MESSAGES.failed });
+    expect(JSON.stringify(error.mock.calls)).not.toContain("7K3M");
+    error.mockRestore();
+  });
+
+  it("says billing is not available without Stripe set up, checking no code", async () => {
+    vi.unstubAllEnvs();
+    expect(await submitCode()).toEqual({
+      status: "error",
+      error: BILLING_REFUSAL_MESSAGES.not_configured,
+    });
+    expect(serviceRpc).not.toHaveBeenCalled();
+  });
+
+  it("sends a signed-out visitor to sign in", async () => {
+    claims = null;
+    await expect(submitCode()).rejects.toThrow(/^redirect:\/sign-in/);
+  });
+});
+
+describe("the Checkout return page, for a semester pass (#663)", () => {
+  it("grants the pass at once through the service role, and thanks them", async () => {
+    stripeState.session = {
+      mode: "payment",
+      payment_status: "paid",
+      metadata: { org_id: ORG, offer_code_id: CODE_ID },
+    };
+    await expect(returnTo("cs_test_sem1")).rejects.toThrow(
+      "redirect:/author/workspace?billing=started",
+    );
+    expect(serviceRpc).toHaveBeenCalledWith("grant_semester", {
+      p_org: ORG,
+      p_code_id: CODE_ID,
+      p_checkout_session_id: "cs_test_sem1",
+    });
   });
 });

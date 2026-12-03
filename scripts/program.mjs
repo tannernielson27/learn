@@ -8,13 +8,18 @@
 //   node --env-file=.env.local scripts/program.mjs extend <founder-email> --ends YYYY-MM-DD
 //   node --env-file=.env.local scripts/program.mjs list
 //   node --env-file=.env.local scripts/program.mjs revoke <founder-email>
+//   node --env-file=.env.local scripts/program.mjs invoice <founder-email> --band S|M|L|XL
+//       [--amount <cents>, XL only] [--discount founding,multi_year_2,...] [--po PO-123]
+//       [--term-start YYYY-MM-DD] [--send]
 //
 // or the same through `pnpm program ...`.
 //
 // Reads NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SECRET_KEY, as the app's server does, and talks to
 // whichever project they name: it prints that project first. Only `contract
 // --replace-subscription` reads STRIPE_SECRET_KEY, and only when the workspace has a live
-// subscription; its mode must match the subscription's. docs/05 §7.15 has the steps.
+// subscription; its mode must match the subscription's. `invoice` (#666) always reads it: it drafts
+// a Program invoice in that Stripe account, and finalizes and sends it only with --send. docs/05
+// §7.15 and "Selling a Program" have the steps.
 import { createClient } from "@supabase/supabase-js";
 import Stripe from "stripe";
 import { parseArgs, USAGE } from "./program/args.mjs";
@@ -27,6 +32,7 @@ import {
   revokeProgram,
   stripeKeyMode,
 } from "./program/commands.mjs";
+import { createProgramInvoice, formatCents } from "./program/invoice.mjs";
 
 // The same version as src/lib/billing/stripe.ts.
 const STRIPE_API_VERSION = "2026-09-30.endive";
@@ -118,6 +124,48 @@ if (args.command === "trial") {
     fail(`Not extended: ${REFUSALS[extended.status] ?? extended.status}`);
   }
   console.log(`Extended ${args.email}'s contract. It now ends ${lastDay(extended.expiresAt)}.`);
+} else if (args.command === "invoice") {
+  const key = process.env.STRIPE_SECRET_KEY?.trim();
+  const stripeMode = stripeKeyMode(key);
+  if (!key) fail("An invoice needs STRIPE_SECRET_KEY. Nothing was made.");
+  if (!stripeMode) fail("STRIPE_SECRET_KEY is not a secret or restricted key. Nothing was made.");
+  console.log(`Stripe: ${stripeMode} mode`);
+  const stripe = new Stripe(key, { apiVersion: STRIPE_API_VERSION, maxNetworkRetries: 2 });
+  const result = await createProgramInvoice(client, { stripe, stripeMode }, args);
+  if (result.status === "refused") fail(`Not invoiced: ${result.error}`);
+  if (result.status === "stripe_mode_mismatch") {
+    fail(
+      `"${result.workspace}" has a Stripe customer in the other mode than STRIPE_SECRET_KEY. Nothing was made.`,
+    );
+  }
+  if (result.status === "customer_deleted") {
+    fail(
+      `"${result.workspace}"'s Stripe customer was deleted. Settle it in the dashboard first. Nothing was made.`,
+    );
+  }
+  if (result.status === "no_price") {
+    fail(
+      `No active ${result.lookupKey} at the list price: run pnpm stripe:catalog first. Nothing was made.`,
+    );
+  }
+  if (result.status !== "drafted" && result.status !== "sent") {
+    fail(`Not invoiced: ${REFUSALS[result.status] ?? result.status}`);
+  }
+  console.log(
+    `${result.customer === "created" ? "Created" : "Reused"} Stripe customer ${result.customerId} for "${result.workspace}".`,
+  );
+  console.log(
+    `Invoice ${result.invoiceId}: list ${formatCents(result.list)}, net ${formatCents(result.net)}.`,
+  );
+  if (result.status === "sent") {
+    console.log(`Finalized and sent to the school. Hosted page: ${result.hostedUrl ?? "(none)"}`);
+  } else {
+    console.log("A draft: nothing was sent. Review it in the dashboard, then finalize and send it");
+    console.log("there, or delete it and run the same command with --send (a second run makes a");
+    console.log("second invoice). The hosted page exists once it is sent.");
+  }
+  console.log(`Dashboard: ${result.dashboardUrl}`);
+  console.log("Access is not granted: run `program contract` when the school signs.");
 } else if (args.command === "list") {
   console.log(formatGrants(await listGrants(client)));
 } else {
