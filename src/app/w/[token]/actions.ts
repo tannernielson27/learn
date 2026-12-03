@@ -22,7 +22,7 @@ import {
   type JoinWorkspaceState,
   workspaceInvitePath,
 } from "@/lib/workspace/invite";
-import { type ConfirmedMove, logMembershipChange, moveConfirmed } from "@/lib/workspace/membership";
+import { type ConfirmedMove, moveConfirmed } from "@/lib/workspace/membership";
 
 const ACCOUNT_FAILED = "Your account could not be created just now. Try again in a moment.";
 
@@ -109,9 +109,7 @@ async function acceptAsThisAccount(
     },
   );
   if (outcome.result !== "accepted") return inviteAnswerFor(outcome.result);
-  // The workspace left, by id. The one joined is on the invitation row `accepted_by` now names.
-  if (move)
-    logMembershipChange("teacher_moved", { actor: user.id, target: user.id, org: move.leaving });
+  // A move is in the audit log already: accept_org_invite's changes wrote it (#688).
   // Outside any try, because redirect() works by throwing.
   redirect(outcome.next);
 }

@@ -31,7 +31,7 @@ import {
 import { parseInviteAddress } from "@/lib/workspace/inviteAddress";
 import { sendWorkspaceInviteEmail } from "@/lib/workspace/inviteEmail";
 import { takeWorkspaceInviteEmail } from "@/lib/workspace/inviteEmailLimit";
-import { logMembershipChange, REMOVE_REFUSED, removeColleague } from "@/lib/workspace/membership";
+import { REMOVE_REFUSED, removeColleague } from "@/lib/workspace/membership";
 import { WORKSPACE_PATH } from "@/lib/workspace/workspace";
 
 /**
@@ -172,14 +172,12 @@ export async function resendInvite(inviteId: string): Promise<ConfirmOutcome> {
  * function answers `not_found` and says no more.
  */
 export async function removeMember(memberId: string): Promise<ConfirmOutcome> {
-  const { supabase, orgId, userId } = await verifiedAuthor();
+  const { supabase } = await verifiedAuthor();
   if (!isUuid(memberId)) return { ok: false, message: REMOVE_REFUSED.not_found };
   const outcome = await removeColleague(memberId, {
     remove: (id) => removeOrgMember(supabase, id),
   });
-  if (outcome.ok) {
-    logMembershipChange("member_removed", { actor: userId, target: memberId, org: orgId });
-  }
+  // A removal is in the audit log already: remove_org_member's profile change wrote it (#688).
   revalidatePath(WORKSPACE_PATH);
   return outcome;
 }

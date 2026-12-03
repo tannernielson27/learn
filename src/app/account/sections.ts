@@ -5,6 +5,7 @@ import { EMAIL_PREFERENCES_SECTION_ID } from "@/lib/emailPreferences/copy";
 import { ProfileSection } from "@/components/account/sections/ProfileSection";
 import { SignInSecuritySection } from "@/components/account/sections/SignInSecuritySection";
 import { WorkspaceSection } from "@/components/account/sections/WorkspaceSection";
+import { YourDataSection } from "@/components/account/sections/YourDataSection";
 
 /**
  * The account page's sections, in the order they are drawn (#702). The page, its side navigation
@@ -27,7 +28,8 @@ export const ACCOUNT_SECTIONS: readonly AccountSectionEntry[] = [
     audience: "all",
     component: EmailPreferencesSection,
   },
-  // Your data (export, delete) goes here, for "all".
+  // Your data: download (#706); delete your account (#708) joins it as a second sub-block.
+  { id: "your-data", title: "Your data", audience: "all", component: YourDataSection },
   { id: "workspace", title: "Workspace", audience: "teacher", component: WorkspaceSection },
   // Your classes (#709) goes here, for "student".
 ];

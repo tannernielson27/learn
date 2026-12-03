@@ -16,6 +16,11 @@ describe("the email preview samples", () => {
       "welcome-student",
       "welcome-teacher",
       "workspace-invite",
+      "owner-invite-shared",
+      "owner-invite-own",
+      "owner-sign-in-link",
+      "owner-password-reset",
+      "owner-digest",
       "reminder-opened",
       "reminder-closing-soon",
     ]);
@@ -62,6 +67,16 @@ describe("the email preview samples", () => {
     expect(teacher.text).toContain("next=%2Fauthor&");
     expect(student.bodyHtml).toContain("Confirm my email address");
     expect(teacher.bodyHtml).toContain("create a class");
+  });
+
+  it("shows the owner's invitation for both destinations, landing on the library", () => {
+    const shared = preview("owner-invite-shared");
+    const own = preview("owner-invite-own");
+    expect(shared.subject).toBe("You have been added to LeaRN");
+    expect(shared.text).toContain("teacher in the shared LeaRN workspace");
+    expect(own.text).toContain("workspace of your own");
+    expect(own.text).toContain("next=%2Fauthor&");
+    expect(own.bodyHtml).toContain("Sign in and choose a password");
   });
 
   it("shows the workspace invitation, with its sample name escaped and out of the subject", () => {

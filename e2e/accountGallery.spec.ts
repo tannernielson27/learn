@@ -5,14 +5,26 @@ import { expect, test } from "@playwright/test";
 // database), so it runs against every preview. Screens go to test-results/screenshots at 375, 768
 // and 1280: the sections stacked on a phone, the side navigation beside them from 1024px.
 const ACCOUNTS = [
-  ["owner", ["Profile", "Sign-in and security", "Email", "Email preferences", "Workspace"], true],
+  [
+    "owner",
+    ["Profile", "Sign-in and security", "Email", "Email preferences", "Your data", "Workspace"],
+    true,
+  ],
   [
     "teacher",
-    ["Profile", "Sign-in and security", "Email", "Email preferences", "Workspace"],
+    ["Profile", "Sign-in and security", "Email", "Email preferences", "Your data", "Workspace"],
     false,
   ],
-  ["student", ["Profile", "Sign-in and security", "Email", "Email preferences"], false],
-  ["demo", ["Profile", "Sign-in and security", "Email", "Email preferences", "Workspace"], false],
+  [
+    "student",
+    ["Profile", "Sign-in and security", "Email", "Email preferences", "Your data"],
+    false,
+  ],
+  [
+    "demo",
+    ["Profile", "Sign-in and security", "Email", "Email preferences", "Your data", "Workspace"],
+    false,
+  ],
 ] as const;
 
 for (const [account, sections, billing] of ACCOUNTS) {
