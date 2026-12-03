@@ -10,6 +10,8 @@ import { SignInForm, type SignInFormProps } from "./SignInForm";
 export interface SignInPanelProps {
   passwordAction: PasswordSignInFormProps["action"];
   linkAction: SignInFormProps["action"];
+  /** "Forgot your password?" (#686): the app's reset email, landing on choosing a password. */
+  resetAction: SignInFormProps["action"];
   codeAction: EmailCodeFormProps["action"];
   /** Already made safe by the page. */
   next: string;
@@ -17,7 +19,7 @@ export interface SignInPanelProps {
   linkError?: boolean;
 }
 
-/** `forgot` is the emailed link with one difference: it lands on choosing a new password. */
+/** `forgot` is the emailed reset: a link and code that land on choosing a new password. */
 type Mode = "password" | "link" | "forgot";
 
 // Each a 44px standalone link's look on a button: it changes the form, it goes nowhere.
@@ -31,6 +33,7 @@ const SWITCH = `${textLinkClasses()} rounded-sm text-left`;
 export function SignInPanel({
   passwordAction,
   linkAction,
+  resetAction,
   codeAction,
   next,
   linkError = false,
@@ -75,7 +78,7 @@ export function SignInPanel({
       <SignInForm
         // A new form for each mode: a link already sent for one must not show under the other.
         key={mode}
-        action={linkAction}
+        action={mode === "forgot" ? resetAction : linkAction}
         next={mode === "forgot" ? choosePasswordPath(next) : next}
         linkError={linkError && !switched}
         codeAction={codeAction}
