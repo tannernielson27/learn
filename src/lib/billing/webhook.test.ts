@@ -10,7 +10,6 @@ const SECRET = "whsec_unit_test_only";
 const CONFIG: StripeConfig = {
   secretKey: "sk_test_fake",
   webhookSecret: SECRET,
-  priceLookupKey: "learn_monthly_v1",
   livemode: false,
 };
 
