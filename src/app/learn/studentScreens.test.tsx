@@ -113,7 +113,15 @@ vi.mock("@/app/c/[token]/actions", () => ({
 }));
 vi.mock("@/app/account/actions", () => ({ saveDisplayName: action() }));
 
-const supabase = { auth: { getClaims: async () => ({ data: { claims: { sub: USER } } }) } };
+const supabase = {
+  auth: {
+    getClaims: async () => ({ data: { claims: { sub: USER } } }),
+    // #704: the account page's Email section reads the account's pending change and identities.
+    getUser: async () => ({ data: { user: { id: USER, identities: [{ provider: "email" }] } } }),
+  },
+  // #702: the Workspace section asks what access the workspace has.
+  rpc: async () => ({ data: null, error: null }),
+};
 const signedIn = () => ({
   supabase,
   userId: USER,

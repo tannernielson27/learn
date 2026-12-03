@@ -15,6 +15,12 @@ const MESSAGES = [
   { id: "workspace-invite", name: "Workspace invitation", button: "Accept the invitation" },
   { id: "reminder-opened", name: "Assignment is open", button: "Open the assignment" },
   { id: "reminder-closing-soon", name: "Assignment closes soon", button: "Finish the assignment" },
+  {
+    id: "email-change-current",
+    name: "Email change, current address",
+    button: "Confirm the change",
+  },
+  { id: "email-change-new", name: "Email change, new address", button: "Confirm this address" },
 ] as const;
 
 test("the email preview renders every message, readable at this width", async ({
@@ -35,6 +41,13 @@ test("the email preview renders every message, readable at this width", async ({
     // The same link as visible text, for a client that drops the button.
     await expect(email.getByText("Or copy this link into your browser:")).toBeVisible();
   }
+
+  // #704: the notice to the old address has nothing to open, only what happened and who to write to.
+  const changed = page.locator('[data-email="email-changed"]');
+  await expect(changed.getByRole("heading", { level: 1 })).toHaveText(
+    "Your sign-in email was changed",
+  );
+  await expect(changed).toContainText("support@learnursing.app");
 
   // The plain-text part of a reminder says the same thing, link included.
   const text = page.locator('[data-email-text="reminder-opened"]');

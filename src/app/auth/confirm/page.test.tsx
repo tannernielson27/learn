@@ -57,4 +57,15 @@ describe("/auth/confirm (#305)", () => {
     );
     expect(verifyOtp).not.toHaveBeenCalled();
   });
+
+  it("names an address change's link as one, and posts its type (#704)", async () => {
+    await renderPage({ token_hash: "abc", type: "email_change", next: "/account" });
+
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Confirm your new sign-in email" }),
+    ).toBeVisible();
+    const form = screen.getByRole("button", { name: "Continue to LeaRN" }).closest("form");
+    expect(new FormData(form!).get("type")).toBe("email_change");
+    expect(verifyOtp).not.toHaveBeenCalled();
+  });
 });

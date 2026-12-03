@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { confirmLink, readConfirmLink } from "./confirm";
+import {
+  confirmLink,
+  EMAIL_CHANGE_RESULT_PATHS,
+  readConfirmLink,
+  spendEmailChangeLink,
+} from "./confirm";
 
 const ok = vi.fn(async () => ({ error: null }));
 
@@ -10,13 +15,14 @@ describe("readConfirmLink", () => {
     expect(readConfirmLink({ token_hash: "abc", type: "email", next: "/learn" })).toEqual({
       ok: true,
       tokenHash: "abc",
+      type: "email",
       next: "/learn",
     });
   });
 
   it("never keeps an unsafe next, even with a valid link", () => {
     const read = readConfirmLink({ token_hash: "abc", type: "email", next: "//evil.example" });
-    expect(read).toEqual({ ok: true, tokenHash: "abc", next: "/author" });
+    expect(read).toEqual({ ok: true, tokenHash: "abc", type: "email", next: "/author" });
   });
 
   it.each([
@@ -75,5 +81,50 @@ describe("confirmLink", () => {
         ok,
       ),
     ).toBe(FAILED);
+  });
+});
+
+describe("an email change link (#704)", () => {
+  const LINK = { token_hash: "abc", type: "email_change", next: "/account" };
+  const session = { access_token: "a", refresh_token: "r" };
+  const user = { id: "user-1", email: "new@school.edu", app_metadata: {} };
+
+  it("is read as its own type", () => {
+    expect(readConfirmLink(LINK)).toEqual({
+      ok: true,
+      tokenHash: "abc",
+      type: "email_change",
+      next: "/account",
+    });
+  });
+
+  it("verifies as an email change and, with no session back, is the first of two", async () => {
+    const verify = vi.fn(async () => ({ data: { session: null, user: null }, error: null }));
+    expect(await spendEmailChangeLink(LINK, verify)).toEqual({
+      outcome: "one",
+      target: EMAIL_CHANGE_RESULT_PATHS.one,
+    });
+    expect(verify).toHaveBeenCalledWith({ token_hash: "abc", type: "email_change" });
+  });
+
+  it("with a session back, is the last, and hands over the account", async () => {
+    const verify = vi.fn(async () => ({ data: { session, user }, error: null }));
+    expect(await spendEmailChangeLink(LINK, verify)).toEqual({
+      outcome: "done",
+      target: EMAIL_CHANGE_RESULT_PATHS.done,
+      user,
+    });
+  });
+
+  it("goes back to the account page saying so when it fails, throws, or is not one", async () => {
+    const failed = { outcome: "failed", target: EMAIL_CHANGE_RESULT_PATHS.failed };
+    expect(
+      await spendEmailChangeLink(LINK, async () => ({ data: null, error: new Error("expired") })),
+    ).toEqual(failed);
+    expect(await spendEmailChangeLink(LINK, () => Promise.reject(new Error("down")))).toEqual(
+      failed,
+    );
+    expect(await spendEmailChangeLink({ ...LINK, type: "email" }, vi.fn())).toEqual(failed);
+    expect(EMAIL_CHANGE_RESULT_PATHS.done).toBe("/account?email_change=done#email");
   });
 });

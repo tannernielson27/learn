@@ -27,13 +27,21 @@ export default async function ConfirmPage({ searchParams }: PageProps<"/auth/con
   const link = readConfirmLink(await searchParams);
   if (!link.ok) redirect(link.failed);
 
+  // #704: one of the two links of a sign-in email change. The button still spends it.
+  const change = link.type === "email_change";
   return (
     <AuthFrame>
-      <h1 className={AUTH_HEADING}>Finish signing in</h1>
-      <p className={AUTH_SUBLINE}>Continue to sign in on this device.</p>
+      <h1 className={AUTH_HEADING}>
+        {change ? "Confirm your new sign-in email" : "Finish signing in"}
+      </h1>
+      <p className={AUTH_SUBLINE}>
+        {change
+          ? "Continue to confirm the change to your sign-in email."
+          : "Continue to sign in on this device."}
+      </p>
       <form action={confirmSignIn}>
         <input type="hidden" name="token_hash" value={link.tokenHash} />
-        <input type="hidden" name="type" value="email" />
+        <input type="hidden" name="type" value={link.type} />
         <input type="hidden" name="next" value={link.next} />
         <ContinueButton />
       </form>

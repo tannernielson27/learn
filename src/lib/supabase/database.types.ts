@@ -2006,6 +2006,7 @@ export type Database = {
           session_timer_seconds: number;
         }[];
       };
+      cancel_my_email_change: { Args: never; Returns: boolean };
       check_offer_code: {
         Args: { p_code: string; p_user: string };
         Returns: {

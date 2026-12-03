@@ -258,6 +258,9 @@ content_path = "./supabase/templates/recovery.html"
 enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
+# "Secure email change". #704 depends on it: the account page's change is confirmed from both
+# addresses, and `generateLink` refuses an `email_change_current` link without it. This sets the
+# local stack only; docs/05 §7.7 step 8 turns it on in each hosted project.
 double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
 enable_confirmations = false

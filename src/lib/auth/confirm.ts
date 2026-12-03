@@ -5,6 +5,9 @@ export interface VerifyOtpParams {
   type: "email";
 }
 
+/** What a link verifies as: a sign-in token, or one of an address change's two (#704). */
+export type ConfirmLinkType = "email" | "email_change";
+
 /** The slice of `supabase.auth.verifyOtp` this step needs; injected so it can be tested. */
 export type VerifyOtp = (params: VerifyOtpParams) => Promise<{ error: unknown }>;
 
@@ -16,7 +19,8 @@ export interface ConfirmFields {
 }
 
 export type ReadConfirmLink =
-  { ok: true; tokenHash: string; next: string } | { ok: false; failed: string };
+  | { ok: true; tokenHash: string; type: ConfirmLinkType; next: string }
+  | { ok: false; failed: string };
 
 const MAX_TOKEN_HASH_LENGTH = 512;
 
@@ -37,10 +41,15 @@ function failedPath(next: string): string {
 export function readConfirmLink(fields: ConfirmFields): ReadConfirmLink {
   const next = safeNextPath(single(fields.next));
   const tokenHash = single(fields.token_hash);
-  if (!tokenHash || tokenHash.length > MAX_TOKEN_HASH_LENGTH || single(fields.type) !== "email") {
+  const type = single(fields.type);
+  if (
+    !tokenHash ||
+    tokenHash.length > MAX_TOKEN_HASH_LENGTH ||
+    (type !== "email" && type !== "email_change")
+  ) {
     return { ok: false, failed: failedPath(next) };
   }
-  return { ok: true, tokenHash, next };
+  return { ok: true, tokenHash, type, next };
 }
 
 /**
@@ -59,6 +68,8 @@ export async function spendConfirmLink(
 ): Promise<{ ok: boolean; target: string }> {
   const link = readConfirmLink(fields);
   if (!link.ok) return { ok: false, target: link.failed };
+  // A sign-in is never an address change's link, and the other way round.
+  if (link.type !== "email") return { ok: false, target: failedPath(link.next) };
 
   try {
     const { error } = await verifyOtp({ token_hash: link.tokenHash, type: "email" });
@@ -67,4 +78,48 @@ export async function spendConfirmLink(
     return { ok: false, target: failedPath(link.next) };
   }
   return { ok: true, target: link.next };
+}
+
+/**
+ * Where an address change's link lands (#704): the account page's Email section, saying which
+ * of the two links this was, or that it did not work. Read by `EmailChangeResult`.
+ */
+export const EMAIL_CHANGE_RESULT_PATHS = {
+  one: "/account?email_change=one#email",
+  done: "/account?email_change=done#email",
+  failed: "/account?email_change=failed#email",
+} as const;
+
+/** The slice of `supabase.auth.verifyOtp` an address change's link needs. */
+export type VerifyEmailChange = (params: { token_hash: string; type: "email_change" }) => Promise<{
+  data: { session?: unknown; user?: unknown } | null;
+  error: unknown;
+}>;
+
+export type EmailChangeLinkResult =
+  | { outcome: "one" | "failed"; target: string }
+  | { outcome: "done"; target: string; user: unknown };
+
+/**
+ * Uses one of an address change's two links. GoTrue's secure email change answers the first link
+ * opened with a message and no session, and the second with a session for the changed account:
+ * that is how `one` and `done` are told apart. Any failure is `failed`, never GoTrue's message.
+ */
+export async function spendEmailChangeLink(
+  fields: ConfirmFields,
+  verifyOtp: VerifyEmailChange,
+): Promise<EmailChangeLinkResult> {
+  const failed = { outcome: "failed", target: EMAIL_CHANGE_RESULT_PATHS.failed } as const;
+  const link = readConfirmLink(fields);
+  if (!link.ok || link.type !== "email_change") return failed;
+  try {
+    const { data, error } = await verifyOtp({ token_hash: link.tokenHash, type: "email_change" });
+    if (error) return failed;
+    if (data?.session) {
+      return { outcome: "done", target: EMAIL_CHANGE_RESULT_PATHS.done, user: data.user };
+    }
+    return { outcome: "one", target: EMAIL_CHANGE_RESULT_PATHS.one };
+  } catch {
+    return failed;
+  }
 }

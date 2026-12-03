@@ -7,6 +7,14 @@ import { assignmentLink, renderReminderEmail, reminderLayout } from "@/lib/remin
 import type { ReminderContent } from "@/lib/reminders/reminderEmail";
 import { renderEmailBody } from "./layout";
 import { classInviteEmail, renderClassInviteEmail } from "./templates/classInvite";
+import {
+  emailChangeCurrentEmail,
+  emailChangedEmail,
+  emailChangeNewEmail,
+  renderEmailChangeCurrentEmail,
+  renderEmailChangedEmail,
+  renderEmailChangeNewEmail,
+} from "./templates/emailChange";
 import { magicLinkEmail, renderSignInEmail, SAMPLE_SIGN_IN_CODE } from "./templates/magicLink";
 import { renderResetPasswordEmail, resetPasswordEmail } from "./templates/passwordReset";
 import { renderWelcomeEmail, welcomeEmail, type WelcomeRole } from "./templates/welcome";
@@ -25,7 +33,10 @@ export interface EmailPreview {
     | "welcome-teacher"
     | "workspace-invite"
     | "reminder-opened"
-    | "reminder-closing-soon";
+    | "reminder-closing-soon"
+    | "email-change-current"
+    | "email-change-new"
+    | "email-changed";
   name: string;
   subject: string;
   /** The layout table, escaped, for rendering inside the preview page. */
@@ -37,6 +48,8 @@ export interface EmailPreview {
 const ORIGIN = "https://learn.example";
 const SAMPLE_SIGN_IN_LINK = `${ORIGIN}/auth/confirm?next=%2Fauthor&token_hash=sample-token-hash&type=email`;
 const SAMPLE_RESET_LINK = `${ORIGIN}/auth/confirm?next=%2Faccount%2Fpassword%3Fnext%3D%252Fauthor&token_hash=sample-token-hash&type=email`;
+const SAMPLE_EMAIL_CHANGE_LINK = `${ORIGIN}/auth/confirm?next=%2Faccount&token_hash=sample-token-hash&type=email_change`;
+const SAMPLE_NEW_ADDRESS = "new.address@learn.example";
 const SAMPLE_INVITE_LINK = `${ORIGIN}/auth/confirm?next=%2Flearn&token_hash=sample-token-hash&type=email`;
 
 const SAMPLE_REMINDER = {
@@ -127,4 +140,27 @@ export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   workspaceInvitePreview(),
   reminderPreview("reminder-opened", "Assignment is open", "opened"),
   reminderPreview("reminder-closing-soon", "Assignment closes soon", "closing_soon"),
+  {
+    id: "email-change-current",
+    name: "Email change, current address",
+    subject: renderEmailChangeCurrentEmail(SAMPLE_EMAIL_CHANGE_LINK, SAMPLE_NEW_ADDRESS).subject,
+    bodyHtml: renderEmailBody(
+      emailChangeCurrentEmail(SAMPLE_EMAIL_CHANGE_LINK, SAMPLE_NEW_ADDRESS),
+    ),
+    text: renderEmailChangeCurrentEmail(SAMPLE_EMAIL_CHANGE_LINK, SAMPLE_NEW_ADDRESS).text,
+  },
+  {
+    id: "email-change-new",
+    name: "Email change, new address",
+    subject: renderEmailChangeNewEmail(SAMPLE_EMAIL_CHANGE_LINK).subject,
+    bodyHtml: renderEmailBody(emailChangeNewEmail(SAMPLE_EMAIL_CHANGE_LINK)),
+    text: renderEmailChangeNewEmail(SAMPLE_EMAIL_CHANGE_LINK).text,
+  },
+  {
+    id: "email-changed",
+    name: "Email changed, old address",
+    subject: renderEmailChangedEmail(SAMPLE_NEW_ADDRESS).subject,
+    bodyHtml: renderEmailBody(emailChangedEmail(SAMPLE_NEW_ADDRESS)),
+    text: renderEmailChangedEmail(SAMPLE_NEW_ADDRESS).text,
+  },
 ];

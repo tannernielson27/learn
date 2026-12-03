@@ -28,12 +28,13 @@ select ok(
   'neither anon, authenticated nor service_role can read or write either table directly'
 );
 
+-- The first eleven kinds, in order; later migrations add more after them (#704's three).
 select is(
-  (select array_agg(e.enumlabel::text order by e.enumsortorder)
+  (select (array_agg(e.enumlabel::text order by e.enumsortorder))[1:11]
      from pg_enum e where e.enumtypid = 'private.email_kind'::regtype),
   array['sign_in', 'sign_in_code', 'reset', 'class_invite', 'welcome', 'workspace_invite',
         'reminder', 'access_granted', 'access_revoked', 'owner_invite', 'digest'],
-  'private.email_kind has the eleven kinds'
+  'private.email_kind starts with the eleven kinds of #684'
 );
 
 select is(

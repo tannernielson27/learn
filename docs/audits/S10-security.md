@@ -819,6 +819,33 @@ The sign-in link and code, the password reset and the class invite are sent by t
   (forged Host, no account, suppressed, log down, nothing with an address in the console). The
   Mailpit e2e specs run in CI only.
 
+## Changing the sign-in email (#704)
+
+The account page's Email section changes the sign-in address, confirmed from both addresses
+(ADR 0022 §3). Migration `20261208000700_email_change_kinds` (row 91, not applied).
+
+| Where                                                     | Who                 | Enforcing line                                                                                                                                                                                                                                                                                                                                                                 | Verdict |
+| --------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `requestEmailChange` (`src/app/account/email/actions.ts`) | signed in, not demo | the account and its current address are the verified session's (`readViewer`); the form names only the new address. Counted per caller, per caller and account, and per account before the password is checked (`emailChangeLimit.ts`, fails closed); the password is checked by a client that keeps no session and signs its own session out (`checkCurrentPassword`)         | OK      |
+| The two links                                             | -                   | `generateLink` (`email_change_current`, `email_change_new`) as the service role, sent by the app mailer and logged by kind; built on `canonicalSiteOrigin` with `type=email_change`, so `/auth/confirm` spends them only through its POST button and `confirmSignIn` never mixes them with a sign-in. An address that has an account is refused in the same words as an outage | OK      |
+| `cancel_my_email_change()`                                | authenticated       | security definer, acts on `auth.uid()` only: blanks the pending change and deletes the two email-change rows in `auth.one_time_tokens`; anon and service_role have no execute                                                                                                                                                                                                  | OK      |
+| The old address (`app_metadata.learn_email_change_from`)  | service role writes | written only by the admin API at the start, read from the account GoTrue returns after the second link, removed after the notice or on Cancel; `app_metadata` is not writable by the person                                                                                                                                                                                    | OK      |
+
+- **GoTrue's own `PUT /user` (LOW, accepted).** Any browser holding a session can still start a
+  change with `supabase.auth.updateUser({ email })`, with no password and GoTrue's templates.
+  With secure email change on (docs/05 §7.7 step 8) it still needs a link from the old inbox, so a
+  stolen session alone cannot move the account. Off, it would need only the new inbox: step 8 is
+  required, not optional.
+- **The notice can be missed (LOW, accepted).** It is sent once, after the second link, from the
+  request that opened it; a mailer outage there is logged and the old address is kept in
+  `app_metadata`, but nothing retries it.
+- **Never an address in a log line.** Every failure logs a step, a status and a code
+  (`[email-change] ...`); `emailChange.test.ts` checks the console for addresses.
+- **Tested:** `emailChange.test.ts`, `emailChangeLimit.test.ts`, the account email and confirm
+  action suites, and `supabase/tests/database/email_change.test.sql` (run against stub
+  `auth.users` and `auth.one_time_tokens` on a throwaway Postgres 16 with a pgTAP stand-in; its
+  first real run is CI's `db` job).
+
 ## Still open
 
 - **#178**: drop the open select policy on `live.session_public_state`. It is blocked on the owner

@@ -73,6 +73,10 @@ export const RATE_LIMIT_BUCKETS = [
   // (`src/lib/ai/draftLimit.ts`).
   "ai_draft_rationale",
   "ai_draft_variant",
+  // #704: password tries before a sign-in email change (`src/lib/auth/emailChangeLimit.ts`).
+  "email_change",
+  "email_change_pair",
+  "email_change_account",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];
