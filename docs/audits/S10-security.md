@@ -94,7 +94,9 @@ Each table's RLS is on (the guard enforces it). "Student" means a signed-in acco
 | public.items.ai_drafted (#622)              | none                                       | **none**                                                                                                                                                    | own org: read, update; on item_versions read and append; Duplicate copies them                                                                             | Author-only columns beside `content`/`answer_key`/`rationale`, not inside them: learn.v1 and student projections unchanged; "authors manage items", "authors read versions", "authors append versions" `authoring_schema.sql:230,235,239`; no function returns `items` rows or `i.*`; check `private.ai_drafted_ok` (at most 200 paths `^[A-Za-z][A-Za-z0-9_.-]{0,199}$`, no nulls); Duplicate still security invoker `20261201000100_ai_drafted_marks.sql`                                                                                                                    | OK (pgTAP `ai_drafted_marks.test.sql`)                                                                                                                        |
 | public.items variant columns (#623)         | none                                       | **none**                                                                                                                                                    | own org: read, write; `variant_of` same org only, set at insert; Duplicate copies both                                                                     | Author-only columns `answer_key_confirmed`, `variant_of` beside the item, not in it: learn.v1 and student projections unchanged; composite FK `(variant_of, org_id)` to own org's items, `on delete set null (variant_of)`; trigger `items_guard_variant_marks` refuses status `published` with an unconfirmed key for every role and a changed source; live and assignments take published only (`private.quiz_run_set`) `20261202000100_ai_variants.sql`                                                                                                                     | OK (pgTAP `ai_variants.test.sql`)                                                                                                                             |
 | public.access_grants plans (#659)           | none                                       | none                                                                                                                                                        | own org: read `plan`, `teacher_cap` (column grant, like `kind`); never `source_ref`, `reason`, `granted_by`                                                | Kinds `semester`, `program_trial`, `program`; `plan`, `teacher_cap` (1-500) checked against the kind; `source_ref` unique where set. `private.billing_prices`: RLS on, no grant to anon, authenticated or service_role. Definer `private.org_plan(uuid)` (`search_path = ''`), owner only, read by `create_org_invite`, `accept_org_invite` (service role) and `workspace_access()` (own workspace) `20261203000100_plans.sql`                                                                                                                                                 | OK (pgTAP `plans.test.sql`)                                                                                                                                   |
+| private.offer_codes (#663)                  | none                                       | none                                                                                                                                                        | none                                                                                                                                                       | RLS on; all privileges revoked from anon, authenticated, service_role; only the SHA-256 of a code is stored (`code_hash`). Definer functions (`search_path = ''`), service role only: `issue_offer_code`, `list_offer_codes` (never the digest), `revoke_offer_code`, `check_offer_code` (one PT403 for every refusal; the account `getUser()` verified, after the per-network limit), `grant_semester` (idempotent on `source_ref`) `20261204000100_offer_codes.sql`                                                                                                          | OK (pgTAP `offer_codes.test.sql`)                                                                                                                             |
 | public.access_grants Program (#664)         | none                                       | none                                                                                                                                                        | own org: read `plan`, `teacher_cap`, `expires_at` (unchanged); never `starts_on`, `source_ref`, `reason`, `granted_by`                                     | Definers `grant_program_trial`, `grant_program`, `extend_program`, `revoke_program`, `list_program_grants`, `program_workspace` (`search_path = ''`): service_role only (`scripts/program.mjs`). A founder address names only the workspace that founder started and teaches in. One trial per workspace by history; revoke never deletes; `source_ref` unique except `program` (campuses share one) `20261204000200_program_grants.sql`                                                                                                                                       | OK (pgTAP `program_grants.test.sql`)                                                                                                                          |
+| private.access_reminders_sent (#665)        | none                                       | none                                                                                                                                                        | none                                                                                                                                                       | RLS on; all privileges revoked from anon, authenticated, service_role; no address stored. Definers (`search_path = ''`), service role only: `due_access_reminders` (founder address for the cron route, never logged; contract ref on owner rows only), `record_access_reminder` (after Resend accepts). Cron entry points owner-only `20261205000100_access_reminders.sql`                                                                                                                                                                                                    | OK (pgTAP `access_reminders.test.sql`)                                                                                                                        |
 
 ## Security definer functions
 
@@ -755,7 +757,7 @@ PR and noted below).
 
 ## Email log (#684)
 
-`20261206000100_email_log.sql`. A row for every app email (kind, address, account, actor, Resend
+`20261207000100_email_log.sql`. A row for every app email (kind, address, account, actor, Resend
 id, status) and the do-not-send list. No new route and no new screen: the app writes it through
 `sendLoggedEmail` (`src/lib/email/send.ts`), which the welcome email, the workspace invitation and
 the assignment reminders now send through.
@@ -791,7 +793,7 @@ the assignment reminders now send through.
 
 ## Owner People page and Add a person (#687)
 
-`20261206000200_platform_owners.sql`, `/owner/people` and `/owner/sign-in-again`. The first page
+`20261207000200_platform_owners.sql`, `/owner/people` and `/owner/sign-in-again`. The first page
 with reach over every account (ADR 0021 §1), so it is gated three times: the table only the SQL
 editor writes, a server check on every layout, page and Server Function, and a recent sign-in for
 every change.
@@ -837,7 +839,7 @@ every change.
 
 ## Per-person actions, the audit log and the owner digest (#688)
 
-`20261206000300_audit_events.sql`, the row actions and History on `/owner/people`, and
+`20261207000300_audit_events.sql`, the row actions and History on `/owner/people`, and
 `POST /api/cron/owner-digest`. Every change an owner makes to a person is gated as Add a person is
 (owner, recent sign-in, rate limit) and leaves an audit row the database will not let anyone
 change.
@@ -890,7 +892,7 @@ change.
 
 ## Free access from the People page (#689)
 
-`20261206000400_owner_grants.sql` and `freeAccessAction` on `/owner/people`. Giving, extending and
+`20261207000400_owner_grants.sql` and `freeAccessAction` on `/owner/people`. Giving, extending and
 revoking free access is gated as every owner action is (owner, recent sign-in, rate limit),
 behind a confirm step, and audited by the database in the same transaction as the change. No
 function grants `exempt`.

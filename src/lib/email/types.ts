@@ -10,6 +10,11 @@ export interface EmailMessage {
    * `reminder:<assignmentId>:<userId>:<kind>`.
    */
   readonly idempotencyKey: string;
+  /**
+   * Where a reply goes, when not to the sender (#665: the access reminders' replies reach
+   * support@learnursing.app, never the noreply sender).
+   */
+  readonly replyTo?: string;
 }
 
 export interface SentEmail {

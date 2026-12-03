@@ -1,9 +1,16 @@
 import Stripe from "stripe";
 import { describe, expect, it, vi } from "vitest";
+import type { SemesterGrant } from "./semester";
 import type { StripeConfig } from "./stripeConfig";
 import { syncWorkspaceBilling } from "./sync";
 import { CUSTOMER, ORG, customer, fakeStore, fakeStripe, subscription } from "./testing/fakes";
-import { HANDLED_EVENTS, customerOfEvent, handleStripeWebhook, type WebhookDeps } from "./webhook";
+import {
+  HANDLED_EVENTS,
+  customerOfEvent,
+  handleStripeWebhook,
+  invoiceSubscriptionOf,
+  type WebhookDeps,
+} from "./webhook";
 
 // Not a real secret: the tests sign their own events with it.
 const SECRET = "whsec_unit_test_only";
@@ -56,17 +63,41 @@ function harness(overrides: Partial<WebhookDeps> = {}) {
     syncWorkspaceBilling(customerId, { stripe: stripe.reader, store: db.store }),
   );
   const log = vi.fn();
+  // grant_semester as the database keeps it: one grant per Checkout Session.
+  const grants = new Map<string, SemesterGrant>();
+  const grantSemester = vi.fn(async (grant: SemesterGrant) => {
+    if (grants.has(grant.sessionId)) return "already_granted" as const;
+    grants.set(grant.sessionId, grant);
+    return "granted" as const;
+  });
   const deps: WebhookDeps = {
     config: CONFIG,
     constructEvent: (payload, header, secret) =>
       Stripe.webhooks.constructEvent(payload, header, secret),
     sync,
     claim,
+    grantSemester,
     log,
     ...overrides,
   };
-  return { state, stripe, db, claim, claimed, sync, log, deps };
+  return { state, stripe, db, claim, claimed, sync, grants, grantSemester, log, deps };
 }
+
+/** Where API 2026-09-30 says which subscription an invoice bills (`invoice.parent`). */
+const SUBSCRIPTION_PARENT = {
+  type: "subscription_details",
+  subscription_details: { subscription: "sub_Test01", metadata: {} },
+  quote_details: null,
+};
+
+/** An invoice the owner sends a school (#666): no subscription, nothing for the sync. */
+const PROGRAM_INVOICE = {
+  id: "in_program_1",
+  object: "invoice",
+  customer: CUSTOMER,
+  collection_method: "send_invoice",
+  parent: null,
+};
 
 const subscriptionEvent = (type: string, id?: string) =>
   event(type, { id: "sub_Test01", object: "subscription", customer: CUSTOMER }, id);
@@ -149,7 +180,12 @@ describe("handleStripeWebhook: what it does", () => {
       type === "checkout.session.completed"
         ? { id: "cs_test_1", object: "checkout.session", customer: CUSTOMER }
         : type.startsWith("invoice.")
-          ? { id: "in_test_1", object: "invoice", customer: { id: CUSTOMER, object: "customer" } }
+          ? {
+              id: "in_test_1",
+              object: "invoice",
+              customer: { id: CUSTOMER, object: "customer" },
+              parent: SUBSCRIPTION_PARENT,
+            }
           : { id: "sub_Test01", object: "subscription", customer: CUSTOMER };
     const { deps, sync, claim, db } = harness();
     const body = event(type, object);
@@ -159,6 +195,55 @@ describe("handleStripeWebhook: what it does", () => {
     expect(claim).toHaveBeenCalledWith({ id: body.id, type, livemode: false });
     expect(sync.mock.invocationCallOrder[0]).toBeLessThan(claim.mock.invocationCallOrder[0]);
     expect(db.rows.get(ORG)?.status).toBe("trialing");
+  });
+
+  it.each(HANDLED_EVENTS.filter((type) => type.startsWith("invoice.")))(
+    "logs and ignores %s for an invoice without a subscription: 200, no sync, no claim",
+    async (type) => {
+      const { deps, sync, claim, db, log } = harness();
+      const body = event(type, PROGRAM_INVOICE);
+      const response = await handleStripeWebhook(signed(body), deps);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ received: true });
+      expect(sync).not.toHaveBeenCalled();
+      expect(claim).not.toHaveBeenCalled();
+      expect(db.writes).toHaveLength(0);
+      expect(log).toHaveBeenCalledWith("info", "invoice without a subscription ignored", {
+        event: body.id,
+        type,
+        livemode: false,
+        customer: CUSTOMER,
+      });
+    },
+  );
+
+  it("ignores a subscription-less invoice even when the sync would fail", async () => {
+    const sync = vi.fn(async () => {
+      throw new Error("must not be called");
+    });
+    const claim = vi.fn(async () => {
+      throw new Error("must not be called");
+    });
+    const { deps } = harness({ sync, claim });
+    for (const parent of [null, undefined, { type: "quote_details", quote_details: {} }]) {
+      const response = await handleStripeWebhook(
+        signed(event("invoice.paid", { ...PROGRAM_INVOICE, parent })),
+        deps,
+      );
+      expect(response.status).toBe(200);
+    }
+    expect(sync).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
+  });
+
+  it("still syncs an invoice that names its subscription the older way", async () => {
+    const { deps, sync } = harness();
+    const response = await handleStripeWebhook(
+      signed(event("invoice.paid", { ...PROGRAM_INVOICE, subscription: "sub_Test01" })),
+      deps,
+    );
+    expect(response.status).toBe(200);
+    expect(sync).toHaveBeenCalledWith(CUSTOMER);
   });
 
   it("claims an event that names no customer and syncs nothing", async () => {
@@ -207,13 +292,16 @@ describe("handleStripeWebhook: what it does", () => {
     expect(db.rows.get(ORG)?.status).toBe("trialing");
 
     state.subscriptions = [subscription({ status: "active", trial_end: null })];
-    await handleStripeWebhook(signed(event("invoice.paid", { customer: CUSTOMER })), deps);
+    await handleStripeWebhook(
+      signed(event("invoice.paid", { customer: CUSTOMER, parent: SUBSCRIPTION_PARENT })),
+      deps,
+    );
     expect(db.rows.get(ORG)).toMatchObject({ status: "active", trial_end: null });
 
     state.subscriptions = [subscription({ status: "past_due", trial_end: null })];
     // A stale trial_will_end arrives after the payment failure: it still reads past_due.
     await handleStripeWebhook(
-      signed(event("invoice.payment_failed", { customer: CUSTOMER })),
+      signed(event("invoice.payment_failed", { customer: CUSTOMER, parent: SUBSCRIPTION_PARENT })),
       deps,
     );
     await handleStripeWebhook(
@@ -221,6 +309,31 @@ describe("handleStripeWebhook: what it does", () => {
       deps,
     );
     expect(db.rows.get(ORG)?.status).toBe("past_due");
+  });
+
+  it("syncs a new price from customer.subscription.updated, so the plan follows (#662)", async () => {
+    const { deps, db, state } = harness();
+    state.subscriptions = [
+      subscription({ status: "active", trial_end: null, lookupKey: "learn_individual_monthly_v1" }),
+    ];
+    await handleStripeWebhook(signed(subscriptionEvent("customer.subscription.created")), deps);
+    expect(db.rows.get(ORG)?.price_lookup_key).toBe("learn_individual_monthly_v1");
+
+    // Switched to Team annual in the app (or by the owner in Stripe): the price is swapped.
+    state.subscriptions = [
+      subscription({ status: "active", trial_end: null, lookupKey: "learn_team_annual_v1" }),
+    ];
+    const response = await handleStripeWebhook(
+      signed(subscriptionEvent("customer.subscription.updated")),
+      deps,
+    );
+    expect(response.status).toBe(200);
+    // private.org_plan reads this key through private.billing_prices: Team, 5 teachers.
+    expect(db.rows.get(ORG)).toMatchObject({
+      status: "active",
+      price_lookup_key: "learn_team_annual_v1",
+    });
+    expect(db.writes).toHaveLength(2);
   });
 
   it("answers 500 and leaves the event unclaimed when the sync fails, so the retry runs", async () => {
@@ -280,6 +393,128 @@ describe("handleStripeWebhook: what it does", () => {
     );
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.text()).toBe('{"received":true}');
+  });
+});
+
+describe("handleStripeWebhook: a semester pass (#663)", () => {
+  const CODE_ID = "6f1c1b34-2d0e-4c8a-9d55-0b6c2b0f8e11";
+  const paidSession = (overrides: Record<string, unknown> = {}) => ({
+    id: "cs_test_semester1",
+    object: "checkout.session",
+    mode: "payment",
+    payment_status: "paid",
+    status: "complete",
+    customer: CUSTOMER,
+    client_reference_id: ORG,
+    metadata: { org_id: ORG, offer_code_id: CODE_ID },
+    ...overrides,
+  });
+
+  it("grants the pass for a paid Checkout made for a code, then claims the event", async () => {
+    const { deps, grantSemester, grants, claim } = harness();
+    const response = await handleStripeWebhook(
+      signed(event("checkout.session.completed", paidSession(), "evt_sem_1")),
+      deps,
+    );
+    expect(response.status).toBe(200);
+    expect(grantSemester).toHaveBeenCalledTimes(1);
+    expect([...grants.values()]).toEqual([
+      { orgId: ORG, codeId: CODE_ID, sessionId: "cs_test_semester1" },
+    ]);
+    expect(claim).toHaveBeenCalledWith({
+      id: "evt_sem_1",
+      type: "checkout.session.completed",
+      livemode: false,
+    });
+    expect(grantSemester.mock.invocationCallOrder[0]!).toBeLessThan(
+      claim.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("grants once: a redelivery, or the same session in another event, is a no-op", async () => {
+    const { deps, grantSemester, grants, claimed } = harness();
+    const body = event("checkout.session.completed", paidSession(), "evt_sem_2");
+    expect((await handleStripeWebhook(signed(body), deps)).status).toBe(200);
+    expect((await handleStripeWebhook(signed(body), deps)).status).toBe(200);
+    expect(
+      (
+        await handleStripeWebhook(
+          signed(event("checkout.session.completed", paidSession(), "evt_sem_3")),
+          deps,
+        )
+      ).status,
+    ).toBe(200);
+    expect(grants.size).toBe(1);
+    expect(await grantSemester.mock.results[1]!.value).toBe("already_granted");
+    expect(await grantSemester.mock.results[2]!.value).toBe("already_granted");
+    expect([...claimed]).toEqual(["evt_sem_2", "evt_sem_3"]);
+  });
+
+  it("grants nothing for a subscription Checkout, an unpaid one, or one without a code", async () => {
+    for (const object of [
+      paidSession({ mode: "subscription", subscription: "sub_Test01" }),
+      paidSession({ payment_status: "unpaid" }),
+      paidSession({ metadata: { org_id: ORG } }),
+    ]) {
+      const { deps, grantSemester, sync, claim } = harness();
+      const response = await handleStripeWebhook(
+        signed(event("checkout.session.completed", object)),
+        deps,
+      );
+      expect(response.status).toBe(200);
+      expect(grantSemester).not.toHaveBeenCalled();
+      // The subscription path is as before: the customer is synced and the event claimed.
+      expect(sync).toHaveBeenCalledWith(CUSTOMER);
+      expect(claim).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("reads no code from any other event type", async () => {
+    const { deps, grantSemester } = harness();
+    await handleStripeWebhook(signed(event("invoice.paid", paidSession())), deps);
+    expect(grantSemester).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 and leaves the event unclaimed when the grant fails, so the retry grants", async () => {
+    const failing = vi.fn(async () => {
+      throw new Error("grant_semester failed (08006)");
+    });
+    const { deps, claim, log } = harness({ grantSemester: failing });
+    const body = event("checkout.session.completed", paidSession(), "evt_sem_4");
+    const response = await handleStripeWebhook(signed(body), deps);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "grant_failed" });
+    expect(claim).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith("error", "semester grant failed", {
+      event: "evt_sem_4",
+      type: "checkout.session.completed",
+      livemode: false,
+      org: ORG,
+      error: "Error: grant_semester failed (08006)",
+    });
+  });
+});
+
+describe("invoiceSubscriptionOf", () => {
+  it("reads the subscription from parent.subscription_details, or the older field", () => {
+    expect(invoiceSubscriptionOf({ parent: SUBSCRIPTION_PARENT })).toBe("sub_Test01");
+    expect(
+      invoiceSubscriptionOf({
+        parent: {
+          type: "subscription_details",
+          subscription_details: { subscription: { id: "sub_Exp", object: "subscription" } },
+        },
+      }),
+    ).toBe("sub_Exp");
+    expect(invoiceSubscriptionOf({ subscription: "sub_Old" })).toBe("sub_Old");
+    expect(invoiceSubscriptionOf({ parent: null })).toBeNull();
+    expect(invoiceSubscriptionOf({})).toBeNull();
+    expect(
+      invoiceSubscriptionOf({
+        parent: { type: "subscription_details", subscription_details: null },
+      }),
+    ).toBeNull();
+    expect(invoiceSubscriptionOf({ subscription: "" })).toBeNull();
   });
 });
 

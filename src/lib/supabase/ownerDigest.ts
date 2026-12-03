@@ -3,7 +3,7 @@ import type { DigestRow, DigestRecipient } from "@/lib/ownerDigest/digest";
 import type { Database } from "./database.types";
 
 /**
- * The daily owner digest's two database calls (#688, migration 20261206000300_audit_events).
+ * The daily owner digest's two database calls (#688, migration 20261207000300_audit_events).
  * Service role only. Errors name the function and the Postgres code and nothing else.
  */
 

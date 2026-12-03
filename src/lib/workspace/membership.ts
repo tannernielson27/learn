@@ -133,6 +133,6 @@ export const MOVE_NOT_CONFIRMED =
   "Joining would move this account out of the workspace it teaches in now. Reload the page, read what that means and tick the box to confirm.";
 
 // A removal or a move is recorded by the database, in the same transaction, in the audit log
-// (`private.audit_events`, migration 20261206000300_audit_events, #688): the profile trigger
+// (`private.audit_events`, migration 20261207000300_audit_events, #688): the profile trigger
 // writes `workspace_member_removed` or `workspace_moved`, and an accepted invitation writes
 // `workspace_invite_accepted`. The app writes no line of its own.

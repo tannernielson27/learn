@@ -3,7 +3,7 @@ import type { FreeGrant } from "@/lib/owner/freeAccessState";
 import type { Database } from "./database.types";
 
 /**
- * Free access from the People page (#689, migration 20261206000400_owner_grants). Service role
+ * Free access from the People page (#689, migration 20261207000400_owner_grants). Service role
  * only: each function is granted to `service_role` and nobody else, checks the owner id it is
  * given against `private.platform_owners` again, and writes its own audit row. The Program calls
  * go through #664's grant_program_trial, grant_program, extend_program and revoke_program.

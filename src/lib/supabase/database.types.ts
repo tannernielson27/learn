@@ -2006,6 +2006,13 @@ export type Database = {
           session_timer_seconds: number;
         }[];
       };
+      check_offer_code: {
+        Args: { p_code: string; p_user: string };
+        Returns: {
+          code_id: string;
+          offer: string;
+        }[];
+      };
       claim_assignment_reminders: {
         Args: { lease_seconds?: number; max_rows?: number };
         Returns: {
@@ -2153,6 +2160,18 @@ export type Database = {
         Args: { p_device_id: string };
         Returns: boolean;
       };
+      due_access_reminders: {
+        Args: never;
+        Returns: {
+          contract_ref: string;
+          ends_at: string;
+          founder_email: string;
+          grant_id: string;
+          grant_kind: string;
+          reminder: string;
+          workspace_name: string;
+        }[];
+      };
       duplicate_case_study: {
         Args: { source_case_study: string };
         Returns: string;
@@ -2228,6 +2247,14 @@ export type Database = {
           status: string;
         }[];
       };
+      grant_semester: {
+        Args: {
+          p_checkout_session_id: string;
+          p_code_id: string;
+          p_org: string;
+        };
+        Returns: string;
+      };
       hit_rate_limit: {
         Args: {
           bucket_name: string;
@@ -2266,6 +2293,20 @@ export type Database = {
         Returns: {
           expires_at: string;
           pass_id: string;
+          status: string;
+        }[];
+      };
+      issue_offer_code: {
+        Args: {
+          p_code_hash: string;
+          p_created_by: string;
+          p_email: string;
+          p_note: string;
+          p_offer: string;
+        };
+        Returns: {
+          code_id: string;
+          expires_at: string;
           status: string;
         }[];
       };
@@ -2325,6 +2366,26 @@ export type Database = {
           redeemed_org: string;
           revoked_at: string;
           state: string;
+          workspace_name: string;
+        }[];
+      };
+      list_offer_codes: {
+        Args: never;
+        Returns: {
+          checkout_session_id: string;
+          created_at: string;
+          created_by: string;
+          email: string;
+          expires_at: string;
+          grant_active: boolean;
+          id: string;
+          note: string;
+          offer: string;
+          revoked_at: string;
+          state: string;
+          used_at: string;
+          used_by: string;
+          used_org: string;
           workspace_name: string;
         }[];
       };
@@ -2826,6 +2887,15 @@ export type Database = {
           used_at: string;
         }[];
       };
+      record_access_reminder: {
+        Args: {
+          p_ends_at: string;
+          p_grant_id: string;
+          p_message_id?: string;
+          p_reminder: string;
+        };
+        Returns: boolean;
+      };
       record_attempt_submission: {
         Args: {
           automatic?: boolean;
@@ -2990,6 +3060,12 @@ export type Database = {
         Returns: {
           grants_revoked: number;
           passes_revoked: number;
+        }[];
+      };
+      revoke_offer_code: {
+        Args: { p_code_hash: string; p_id: string };
+        Returns: {
+          revoked: number;
         }[];
       };
       revoke_org_invite: { Args: { p_invite: string }; Returns: string };

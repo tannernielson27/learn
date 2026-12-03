@@ -675,7 +675,7 @@ Three plans replace S15's one price: Individual (1 teacher), Team (up to 5) and 
 | [#660](https://github.com/tannernielson27/learn/issues/660) | feat(billing): six Stripe prices and a lookup-key map                   | none  | open                                              |
 | [#661](https://github.com/tannernielson27/learn/issues/661) | feat(billing): plan picker and cap checks at Checkout                   | none  | open                                              |
 | [#662](https://github.com/tannernielson27/learn/issues/662) | feat(billing): upgrade Individual to Team and monthly to annual         | none  | open                                              |
-| [#663](https://github.com/tannernielson27/learn/issues/663) | feat(billing): semester pass through a single-use code                  | db    | open; migration `20261204000100_offer_codes`      |
+| [#663](https://github.com/tannernielson27/learn/issues/663) | feat(billing): semester pass through a single-use code                  | db    | open; migration `20261204000300_offer_codes`      |
 | [#664](https://github.com/tannernielson27/learn/issues/664) | feat(billing): Program trials and contracts                             | db    | open; migration `20261204000200_program_grants`   |
 | [#665](https://github.com/tannernielson27/learn/issues/665) | feat(billing): reminders before a pass, trial or contract ends          | db    | open; migration `20261205000100_access_reminders` |
 | [#666](https://github.com/tannernielson27/learn/issues/666) | feat(billing): Program invoices and the selling runbook                 | none  | open                                              |

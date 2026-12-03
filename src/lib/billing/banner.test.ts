@@ -59,12 +59,23 @@ describe("billingBanner: nothing to say", () => {
     expect(billingBanner(founder({ kind: "free", grant }), base)).toBeNull();
   });
 
-  it.each(["semester", "program_trial", "program"] as const)(
-    "is null on a %s grant, as on free access for now",
-    (kind) => {
-      const state = { kind, endsAt: "2026-11-04T17:00:00Z", teacherCap: 5 };
+  it("is null on a Program contract, whatever its end: the owner renews it by email (#665)", () => {
+    for (const endsAt of ["2026-11-04T17:00:00Z", null]) {
+      const state = { kind: "program", endsAt, teacherCap: 40 } as const;
       expect(billingBanner(founder(state), base)).toBeNull();
       expect(billingBanner(colleague(state), base)).toBeNull();
+    }
+  });
+
+  it.each(["semester", "program_trial"] as const)(
+    "is null on a %s grant with more than 7 days left, no end, or one already past",
+    (kind) => {
+      // 11 November in Denver is 8 days away.
+      for (const endsAt of ["2026-11-11T17:00:00Z", null, "2026-11-03T16:59:00Z", "soon"]) {
+        const state = { kind, endsAt, teacherCap: 5 };
+        expect(billingBanner(founder(state), base)).toBeNull();
+        expect(billingBanner(colleague(state), base)).toBeNull();
+      }
     },
   );
 
@@ -268,6 +279,79 @@ describe("billingBanner: free access has ended", () => {
 
   it("is null while the workspace still has access some other way", () => {
     expect(billingBanner(founder({ kind: "none", status: null }, true), ended)).toBeNull();
+  });
+});
+
+describe("billingBanner: a semester pass or a Program trial ends soon (#665)", () => {
+  const pass = (endsAt: string) => ({ kind: "semester", endsAt, teacherCap: 5 }) as const;
+  const programTrial = (endsAt: string) =>
+    ({ kind: "program_trial", endsAt, teacherCap: 15 }) as const;
+
+  it("counts down the last 7 days for the founder, with the way to subscribe", () => {
+    expect(billingBanner(founder(pass("2026-11-06T17:00:00Z")), base)).toEqual({
+      kind: "semester_ending",
+      message: "Your semester pass ends in 3 days.",
+      link: BILLING_BANNER_LINK.subscribe,
+      note: null,
+    });
+    expect(billingBanner(founder(pass("2026-11-10T17:00:00Z")), base)?.message).toBe(
+      "Your semester pass ends in 7 days.",
+    );
+    expect(billingBanner(founder(pass("2026-11-04T17:00:00Z")), base)?.message).toBe(
+      "Your semester pass ends tomorrow.",
+    );
+    // 23:30 tonight in Denver.
+    expect(billingBanner(founder(pass("2026-11-04T06:30:00Z")), base)?.message).toBe(
+      "Your semester pass ends today.",
+    );
+  });
+
+  it("offers a Program trial's founder a way to write to us", () => {
+    expect(billingBanner(founder(programTrial("2026-11-06T17:00:00Z")), base)).toEqual({
+      kind: "program_trial_ending",
+      message: "Your Program trial ends in 3 days.",
+      link: { href: "mailto:support@learnursing.app", label: "Contact us" },
+      note: null,
+    });
+    expect(BILLING_BANNER_LINK.contact).toEqual({
+      href: "mailto:support@learnursing.app",
+      label: "Contact us",
+    });
+  });
+
+  it("tells another teacher the same, without the action", () => {
+    expect(billingBanner(colleague(pass("2026-11-06T17:00:00Z")), base)).toEqual({
+      kind: "semester_ending",
+      message: "Your semester pass ends in 3 days.",
+      link: null,
+      note: null,
+    });
+    expect(billingBanner(colleague(programTrial("2026-11-04T17:00:00Z")), base)).toEqual({
+      kind: "program_trial_ending",
+      message: "Your Program trial ends tomorrow.",
+      link: null,
+      note: null,
+    });
+  });
+
+  it("is said whether or not Stripe is set up here: neither was bought through it", () => {
+    const off = { ...base, configured: false, enforced: false };
+    expect(billingBanner(founder(programTrial("2026-11-06T17:00:00Z")), off)?.kind).toBe(
+      "program_trial_ending",
+    );
+    expect(billingBanner(colleague(pass("2026-11-06T17:00:00Z")), off)?.kind).toBe(
+      "semester_ending",
+    );
+  });
+
+  it("never names a price, a plan or who started the workspace", () => {
+    const words = JSON.stringify([
+      billingBanner(founder(pass("2026-11-06T17:00:00Z")), base),
+      billingBanner(colleague(programTrial("2026-11-06T17:00:00Z")), base),
+    ]);
+    expect(words).not.toMatch(
+      /\$|\b(org|organi[sz]ation|founder|member|seat|paywall|beta|plan|upgrade|code)\b/i,
+    );
   });
 });
 

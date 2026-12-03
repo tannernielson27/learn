@@ -60,6 +60,7 @@ describe("open paths", () => {
       "/api/health",
       "/api/stripe/webhook",
       "/api/cron/assignment-reminders",
+      "/api/cron/access-reminders",
       "/robots.txt",
     ]) {
       expect(isOpenPath(path)).toBe(true);

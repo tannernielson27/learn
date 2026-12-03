@@ -22,6 +22,8 @@ describe("banner fixtures", () => {
         "access_ended",
         "not_subscribed",
         "subscription_ended",
+        "semester_ending",
+        "program_trial_ending",
       ]),
     );
     expect(banners.some((b) => b.link === null)).toBe(true);
