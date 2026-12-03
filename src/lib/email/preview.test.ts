@@ -8,12 +8,22 @@ function preview(id: (typeof EMAIL_PREVIEWS)[number]["id"]) {
 }
 
 describe("the email preview samples", () => {
-  it("covers every message LeaRN sends: the magic link, welcomes, invitation and reminders", () => {
+  it("covers every message LeaRN sends: sign-in, reset, class invite, welcomes, invitation and reminders", () => {
     expect(EMAIL_PREVIEWS.map((p) => p.id)).toEqual([
       "magic-link",
+      "password-reset",
+      "class-invite",
       "welcome-student",
       "welcome-teacher",
       "workspace-invite",
+      "owner-invite-shared",
+      "owner-invite-own",
+      "owner-sign-in-link",
+      "owner-password-reset",
+      "owner-digest",
+      "free-access-given",
+      "program-given",
+      "free-access-ended",
       "reminder-opened",
       "reminder-closing-soon",
     ]);
@@ -32,8 +42,16 @@ describe("the email preview samples", () => {
     expect(opened.bodyHtml).toContain("For NURS 301 Adult Health.");
   });
 
-  it("gives each app-sent message its plain-text part, and says the magic link has none", () => {
-    expect(preview("magic-link").text).toBeNull();
+  it("gives every message its plain-text part, the auth emails' with the link and the code (#686)", () => {
+    for (const id of ["magic-link", "password-reset", "class-invite"] as const) {
+      const auth = preview(id);
+      expect(auth.text).toContain("https://learn.example/auth/confirm?next=");
+      expect(auth.text).toContain("token_hash=sample-token-hash&type=email");
+      expect(auth.text).toContain("482913");
+      expect(auth.bodyHtml).toContain("482913");
+    }
+    expect(preview("password-reset").text).toContain("next=%2Faccount%2Fpassword");
+    expect(preview("class-invite").subject).toBe("Join your class on LeaRN");
     const opened = preview("reminder-opened");
     const closing = preview("reminder-closing-soon");
     expect(opened.text).toContain("Heart failure & fluid balance is open in LeaRN.");
@@ -54,6 +72,16 @@ describe("the email preview samples", () => {
     expect(teacher.bodyHtml).toContain("create a class");
   });
 
+  it("shows the owner's invitation for both destinations, landing on the library", () => {
+    const shared = preview("owner-invite-shared");
+    const own = preview("owner-invite-own");
+    expect(shared.subject).toBe("You have been added to LeaRN");
+    expect(shared.text).toContain("teacher in the shared LeaRN workspace");
+    expect(own.text).toContain("workspace of your own");
+    expect(own.text).toContain("next=%2Fauthor&");
+    expect(own.bodyHtml).toContain("Sign in and choose a password");
+  });
+
   it("shows the workspace invitation, with its sample name escaped and out of the subject", () => {
     const invite = preview("workspace-invite");
     expect(invite.name).toBe("Workspace invitation");
@@ -63,5 +91,19 @@ describe("the email preview samples", () => {
     expect(invite.text).toContain(`"Adult Health & "Pharm" team"`);
     expect(invite.text).toContain("ada.lovelace@learn.example invited you");
     expect(invite.text).toContain("https://learn.example/w/sample-invite-token-0123456789ab");
+  });
+
+  it("shows free access given, a Program given and free access ended, with no price (#689)", () => {
+    const given = preview("free-access-given");
+    expect(given.subject).toBe("Your LeaRN workspace has free access");
+    expect(given.text).toContain("Your free access lasts through 31 May 2027.");
+    expect(given.text).toContain("https://learn.example/sign-in?next=%2Fauthor%2Fworkspace");
+    expect(preview("program-given").text).toContain("for up to 40 teachers");
+    expect(preview("free-access-ended").subject).toBe(
+      "Your LeaRN workspace's free access has ended",
+    );
+    for (const id of ["free-access-given", "program-given", "free-access-ended"] as const) {
+      expect(preview(id).text).not.toMatch(/\$|beta|grandfather/i);
+    }
   });
 });

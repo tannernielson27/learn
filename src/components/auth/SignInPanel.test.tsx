@@ -13,17 +13,22 @@ function setup(
     status: "sent",
     email: String(data.get("email")),
   }));
+  const resetAction = vi.fn<SignInPanelProps["resetAction"]>(async (_state, data) => ({
+    status: "sent",
+    email: String(data.get("email")),
+  }));
   const codeAction = vi.fn<SignInPanelProps["codeAction"]>(async () => ({ status: "idle" }));
   render(
     <SignInPanel
       passwordAction={passwordAction}
       linkAction={linkAction}
+      resetAction={resetAction}
       codeAction={codeAction}
       next={props.next ?? "/author"}
       linkError={props.linkError}
     />,
   );
-  return { passwordAction, linkAction, user: userEvent.setup() };
+  return { passwordAction, linkAction, resetAction, user: userEvent.setup() };
 }
 
 describe("SignInPanel", () => {
@@ -103,13 +108,14 @@ describe("SignInPanel", () => {
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
   });
 
-  it("sends a forgotten password through the link to choosing a new one, then on to next", async () => {
-    const { linkAction, user } = setup({ next: "/learn" });
+  it("sends a forgotten password through the reset email to choosing a new one, then on to next (#686)", async () => {
+    const { linkAction, resetAction, user } = setup({ next: "/learn" });
     await user.click(screen.getByRole("button", { name: "Forgot your password?" }));
     expect(screen.getByText("We’ll email you a link to reset it.")).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Email address" }), "a@school.edu");
     await user.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
-    expect(linkAction.mock.calls[0]![1].get("next")).toBe("/account/password?next=%2Flearn");
+    expect(resetAction.mock.calls[0]![1].get("next")).toBe("/account/password?next=%2Flearn");
+    expect(linkAction).not.toHaveBeenCalled();
   });
 
   it("starts at the link form after a failed link, with the reason (#267)", async () => {

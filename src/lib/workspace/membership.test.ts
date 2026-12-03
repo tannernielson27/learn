@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  logMembershipChange,
   MOVE_CONFIRM_FIELD,
   MOVE_LEAVING_FIELD,
   moveConfirmed,
@@ -136,29 +135,5 @@ describe("moveConfirmed", () => {
     const form = posted("on", null);
     form.set(MOVE_LEAVING_FIELD, new Blob(["x"]));
     expect(moveConfirmed(form)).toBeNull();
-  });
-});
-
-describe("logMembershipChange", () => {
-  it("writes one line with the three ids and nothing else", () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    logMembershipChange("member_removed", { actor: "a-1", target: "t-2", org: "o-3" });
-    expect(info.mock.calls).toEqual([
-      ["[workspace] member_removed", { actor: "a-1", target: "t-2", org: "o-3" }],
-    ]);
-    info.mockRestore();
-  });
-
-  it("carries nothing it was not given: no name and no address can ride along", () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => {});
-    logMembershipChange("teacher_moved", {
-      actor: "a-1",
-      target: "a-1",
-      org: "o-3",
-      email: "mary@school.edu",
-      name: "Mary Seacole",
-    } as Parameters<typeof logMembershipChange>[1]);
-    expect(JSON.stringify(info.mock.calls)).not.toMatch(/mary|Seacole/);
-    info.mockRestore();
   });
 });

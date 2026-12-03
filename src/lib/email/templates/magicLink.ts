@@ -1,15 +1,23 @@
 /**
- * The sign-in email, which Supabase Auth sends itself (it also carries class-invite sign-ins).
- * Supabase cannot import this module, so it is rendered to `supabase/templates/magic_link.html`,
- * which `supabase/config.toml` points the local stack at and docs/05 §7.7 step 3 pastes into each
- * hosted project. `magicLink.test.ts` fails when the committed file and this module disagree.
+ * The sign-in email. Since #686 the app sends it itself (`sendSignInEmail` in src/lib/auth), with
+ * both parts, through the app mailer: `renderSignInEmail`.
  *
- * Supabase sends this one as HTML only; the app has no say over its plain-text part.
+ * The same layout is also rendered to `supabase/templates/magic_link.html` with Supabase's
+ * placeholders. The app no longer asks Supabase Auth to send any email; that file stays for one
+ * release as the fallback the hosted projects still hold (ADR 0021, docs/05 §7.7), then goes.
+ * `magicLink.test.ts` fails when the committed file and this module disagree.
  */
-import { renderEmailDocument, trustedHtml, type EmailLayout, type EmailText } from "../layout";
+import {
+  renderEmail,
+  renderEmailDocument,
+  trustedHtml,
+  type EmailLayout,
+  type EmailText,
+  type RenderedEmail,
+} from "../layout";
 
 /**
- * Supabase fills these in when it sends. The link sends a `token_hash` to `/auth/confirm` (the
+ * The fallback template's placeholders: Supabase fills these in when it sends. The link sends a `token_hash` to `/auth/confirm` (the
  * redirect the app asks for), so it works on a phone the link was not requested from. Keep it
  * exactly as it is: e2e/mailbox.ts finds the link by its `/auth/confirm` path.
  */
@@ -49,4 +57,12 @@ export function magicLinkEmail(
 /** The contents of `supabase/templates/magic_link.html`. */
 export function renderMagicLinkTemplate(): string {
   return renderEmailDocument(magicLinkEmail(HREF, HREF_TEXT, CODE));
+}
+
+/**
+ * The sign-in email the app sends (#686): the `/auth/confirm` link and the one-time code from the
+ * same `generateLink` call. Throws if `link` is not an http(s) address.
+ */
+export function renderSignInEmail(link: string, code: string): RenderedEmail {
+  return renderEmail(magicLinkEmail(link, link, code));
 }

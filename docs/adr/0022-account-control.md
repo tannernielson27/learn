@@ -38,7 +38,7 @@ Facts in the code that shape the decision:
 
 ### 2. Profile (owner, final)
 
-- **A teacher's profile adds:** school or program, program type (ADN, BSN, PN or other), a rough student count, and time zone (#703, `20261208000100_profile_details`).
+- **A teacher's profile adds:** school or program, program type (ADN, BSN, PN or other), a rough student count, and time zone (#703, `20261208000100_account_profile`).
 - **Asked once, after a teacher signs up, and skippable.** Skipping asks nothing again; the same fields are on the Profile section.
 - **No job title and no photo.**
 - **Added: a student's profile is a name and a time zone.** Nothing else is asked of a student.
@@ -57,7 +57,7 @@ Facts in the code that shape the decision:
 
 ### 4. Signed-in devices (owner, final)
 
-- **A person sees their own signed-in devices**: browser and system, rough place where known, when it signed in and when it was last used, with "This device" marked (#705, `20261208000200_own_sessions`).
+- **A person sees their own signed-in devices**: browser and system, rough place where known, when it signed in and when it was last used, with "This device" marked (#705, `20261208000200_account_devices`).
 - **Sign out one device, or all other devices.**
 - **Added: the list comes from one `security definer` function** that reads `auth.sessions` for `auth.uid()` only and returns no token. Signing out one device deletes that session's row through a second function that checks it is the caller's.
 - **Added: the full IP address is never shown or stored again.** The page shows what the session row already has, reduced to a city or a region where it can be.
@@ -122,18 +122,18 @@ Facts in the code that shape the decision:
 
 | Issue | Part                                                                                                    |
 | ----- | ------------------------------------------------------------------------------------------------------- |
-| #701  | This ADR and the reserved rows in docs/05 §7.2.                                                         |
+| #701  | This ADR. Each feature PR adds its own docs/05 §7.2 row: 85 to 89 and 91.                               |
 | #702  | `/account` as a settings page with sections; side nav on a desktop, stacked at 375px.                   |
-| #703  | Profile: school or program, program type, student count, time zone (`20261208000100_profile_details`).  |
-| #704  | Changing the sign-in address, confirmed from both addresses.                                            |
-| #705  | Signed-in devices: list, sign out one or all others (`20261208000200_own_sessions`).                    |
+| #703  | Profile: school or program, program type, student count, time zone (`20261208000100_account_profile`).  |
+| #704  | Changing the sign-in address, confirmed from both addresses (`20261208000700_email_change_kinds`).      |
+| #705  | Signed-in devices: list, sign out one or all others (`20261208000200_account_devices`).                 |
 | #706  | Download your data.                                                                                     |
 | #707  | Email preferences and one-click unsubscribe (`20261208000300_email_preferences`).                       |
 | #708  | Delete your account, 14 days, daily job, hand-over, Privacy Policy (`20261208000400_account_deletion`). |
-| #709  | Your classes and Leave class.                                                                           |
+| #709  | Your classes and Leave class (`20261208000500_leave_class`).                                            |
 | #710  | Continue with Google.                                                                                   |
 
-Added: the four migration names after the timestamps are placeholders; each PR may rename its file but keeps the reserved timestamp and row in docs/05 §7.2.
+The migration names above are the ones each PR shipped; each keeps its timestamp and its own row in docs/05 §7.2.
 
 ## Consequences
 
