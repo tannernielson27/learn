@@ -2222,16 +2222,6 @@ export type Database = {
         Args: { p_device_id: string };
         Returns: boolean;
       };
-      due_account_deletion_mail: {
-        Args: never;
-        Returns: {
-          delete_after: string;
-          email: string;
-          id: string;
-          kind: string;
-          profile_id: string;
-        }[];
-      };
       due_access_reminders: {
         Args: never;
         Returns: {
@@ -2242,6 +2232,16 @@ export type Database = {
           grant_kind: string;
           reminder: string;
           workspace_name: string;
+        }[];
+      };
+      due_account_deletion_mail: {
+        Args: never;
+        Returns: {
+          delete_after: string;
+          email: string;
+          id: string;
+          kind: string;
+          profile_id: string;
         }[];
       };
       duplicate_case_study: {
@@ -2962,10 +2962,6 @@ export type Database = {
           used_at: string;
         }[];
       };
-      record_account_deletion_mail: {
-        Args: { p_id: string; p_log_id?: string };
-        Returns: boolean;
-      };
       record_access_reminder: {
         Args: {
           p_ends_at: string;
@@ -2973,6 +2969,10 @@ export type Database = {
           p_message_id?: string;
           p_reminder: string;
         };
+        Returns: boolean;
+      };
+      record_account_deletion_mail: {
+        Args: { p_id: string; p_log_id?: string };
         Returns: boolean;
       };
       record_attempt_submission: {
