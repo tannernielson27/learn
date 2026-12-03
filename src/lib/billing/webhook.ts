@@ -9,7 +9,10 @@
  *    never a parsed and re-serialised body), with `STRIPE_WEBHOOK_SECRET` and the library's
  *    default 5-minute tolerance. Anything wrong: 400 `{"error":"invalid_signature"}`, the same
  *    body whatever was wrong, and the reason is not logged with the payload.
- * 3. An event type the app does not handle: 200, nothing read or written.
+ * 3. An event type the app does not handle: 200, nothing read or written. An `invoice.*` event for
+ *    an invoice without a subscription (a Program invoice the owner sent, #666): logged and 200,
+ *    nothing synced or claimed. Nothing grants access from a payment; the owner runs
+ *    `program contract` when the school signs.
  * 4. Sync the event's customer (`syncWorkspaceBilling`), which re-fetches from Stripe and writes
  *    the row only when it differs.
  * 5. Only then claim the event id (`claim_stripe_event`). A duplicate answers 200 as well.
@@ -78,6 +81,26 @@ export function customerOfEvent(event: Stripe.Event): string | null {
   return asCustomerId(object.customer);
 }
 
+/**
+ * The subscription an invoice bills, or null for one that bills none (an invoice the owner made by
+ * hand). API 2026-09-30 names it in `parent.subscription_details`; the top-level `subscription`
+ * of older API versions is read too, so a payload in another shape is never mistaken for one
+ * without a subscription.
+ */
+export function invoiceSubscriptionOf(invoice: {
+  parent?: unknown;
+  subscription?: unknown;
+}): string | null {
+  const parent = invoice.parent as
+    { subscription_details?: { subscription?: unknown } | null } | null | undefined;
+  const id = (value: unknown): string | null => {
+    const raw =
+      value && typeof value === "object" && "id" in value ? (value as { id: unknown }).id : value;
+    return typeof raw === "string" && raw.length > 0 ? raw : null;
+  };
+  return id(parent?.subscription_details?.subscription) ?? id(invoice.subscription);
+}
+
 export async function handleStripeWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
   const { config } = deps;
   if (!config) return reply({ error: "billing_not_configured" }, 503);
@@ -97,6 +120,14 @@ export async function handleStripeWebhook(request: Request, deps: WebhookDeps): 
   if (!isHandledEvent(event.type)) return reply({ received: true }, 200);
 
   const customer = customerOfEvent(event);
+  if (
+    event.type.startsWith("invoice.") &&
+    !invoiceSubscriptionOf(event.data.object as { parent?: unknown; subscription?: unknown })
+  ) {
+    deps.log("info", "invoice without a subscription ignored", { ...about, customer });
+    return reply({ received: true }, 200);
+  }
+
   if (customer) {
     let outcome: SyncOutcome;
     try {
