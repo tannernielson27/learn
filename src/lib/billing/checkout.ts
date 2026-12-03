@@ -21,7 +21,7 @@ import type Stripe from "stripe";
 import { WORKSPACE_PATH } from "@/lib/workspace/workspace";
 import { BILLING_TRIAL_DAYS, type BillingRefusal } from "./billingCopy";
 import type { BillingAllowance } from "./sessionLimit";
-import type { StripeConfig } from "./stripeConfig";
+import { PRICE_LOOKUP_KEYS, type StripeConfig } from "./stripeConfig";
 import {
   asCustomerId,
   syncWorkspaceBilling,
@@ -36,6 +36,12 @@ export const BILLING_RETURN_PATH = "/author/workspace/billing/return";
 export const BILLING_CONFIRMED_QUERY = "billing=started";
 
 /** Statuses that already have the workspace on a subscription: send them to the portal. */
+/**
+ * The one price Checkout opens until the plan picker (#661) chooses among PRICE_LOOKUP_KEYS:
+ * LeaRN Team, $39.99 monthly, as since #518.
+ */
+const CHECKOUT_PRICE_LOOKUP_KEY = PRICE_LOOKUP_KEYS.team.month;
+
 const LIVE_STATUSES: readonly SubscriptionStatus[] = ["trialing", "active", "past_due"];
 
 /** The part of the Stripe client this module uses, on top of the sync's two reads. */
@@ -180,7 +186,6 @@ export async function startCheckout(
 ): Promise<BillingOutcome> {
   const refused = await admit(caller, deps);
   if (refused) return refuse(refused);
-  const config = deps.config as StripeConfig;
 
   let step = "reading the workspace's billing";
   try {
@@ -225,14 +230,14 @@ export async function startCheckout(
 
     step = "finding the price";
     const prices = await stripe.prices.list({
-      lookup_keys: [config.priceLookupKey],
+      lookup_keys: [CHECKOUT_PRICE_LOOKUP_KEY],
       active: true,
       limit: 1,
     });
     const price = prices.data[0];
     if (!price) {
       deps.log("checkout refused: no active price has the lookup key", {
-        lookupKey: config.priceLookupKey,
+        lookupKey: CHECKOUT_PRICE_LOOKUP_KEY,
       });
       return refuse("failed");
     }

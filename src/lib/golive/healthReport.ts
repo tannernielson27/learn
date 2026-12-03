@@ -17,7 +17,7 @@
  * per instance every few seconds. The secret, 32+ random characters, is the boundary for the detail.
  */
 import { billingEnforced } from "@/lib/billing/enforcement";
-import { readStripeConfig } from "@/lib/billing/stripeConfig";
+import { PRICE_LOOKUP_KEYS, readStripeConfig } from "@/lib/billing/stripeConfig";
 import { httpsOrigin } from "@/lib/http/siteOrigin";
 import { bearerMatches, MIN_SECRET_LENGTH } from "@/lib/reminders/cronRoute";
 import {
@@ -67,11 +67,11 @@ const SIGN_UP_REFUSED: readonly SignUpCaptcha[] = ["missing", "misconfigured"];
 /**
  * Booleans and one state only. CRON_SECRET counts only when the cron route would accept it (32+
  * characters). Billing's variables and its `stripe` setup are reported but never count towards
- * `ready` (#518): billing ships switched off.
+ * `ready` (#518): billing ships switched off. `stripePrices` is the lookup-key map from code (#660).
  */
 export function summarizeEnv(
   env: EnvSnapshot,
-): Pick<DetailedHealth, "env" | "demoAccount" | "billingEnv" | "stripe"> {
+): Pick<DetailedHealth, "env" | "demoAccount" | "billingEnv" | "stripe" | "stripePrices"> {
   const entries = REQUIRED_ENV.map(({ name }): [RequiredEnvName, boolean] => [
     name,
     usable(name, env[name], env.VERCEL_ENV),
@@ -86,6 +86,7 @@ export function summarizeEnv(
     demoAccount: DEMO_ENV.some((name) => present(env[name])),
     billingEnv: Object.fromEntries(billing) as Record<BillingEnvName, boolean>,
     stripe: readStripeConfig(env).setup,
+    stripePrices: PRICE_LOOKUP_KEYS,
   };
 }
 

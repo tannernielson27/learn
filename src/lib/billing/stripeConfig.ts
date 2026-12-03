@@ -29,13 +29,41 @@ export const STRIPE_SETUP_STATES = [
 
 export type StripeSetup = (typeof STRIPE_SETUP_STATES)[number];
 
-/** The price every Checkout uses unless `STRIPE_PRICE_LOOKUP_KEY` names another (ADR 0016). */
-export const DEFAULT_PRICE_LOOKUP_KEY = "learn_monthly_v1";
+/** Who a price is for (ADR 0020): one teacher, or a workspace of up to 10. */
+export const PLANS = ["individual", "team"] as const;
+export type Plan = (typeof PLANS)[number];
+
+/** How often it bills: monthly, yearly, or once for a 5-month semester pass (ADR 0020). */
+export const CADENCES = ["month", "year", "semester"] as const;
+export type Cadence = (typeof CADENCES)[number];
+
+/**
+ * The Stripe lookup key of each price (#660, ADR 0020). `pnpm stripe:catalog` makes exactly these
+ * (scripts/stripe-catalog-lib.mjs, whose test pins the two lists together). A key names fixed
+ * terms: a new amount or cadence is a new key, never an edit. Code, not an environment variable,
+ * so sandbox and live ask for the same prices. `team.month` is the $39.99 price #518 made.
+ */
+export const PRICE_LOOKUP_KEYS: Readonly<Record<Plan, Readonly<Record<Cadence, string>>>> =
+  Object.freeze({
+    individual: Object.freeze({
+      month: "learn_individual_monthly_v1",
+      year: "learn_individual_annual_v1",
+      semester: "learn_individual_semester_v1",
+    }),
+    team: Object.freeze({
+      month: "learn_monthly_v1",
+      year: "learn_team_annual_v1",
+      semester: "learn_team_semester_v1",
+    }),
+  });
+
+export function priceLookupKey(plan: Plan, cadence: Cadence): string {
+  return PRICE_LOOKUP_KEYS[plan][cadence];
+}
 
 export interface StripeConfig {
   secretKey: string;
   webhookSecret: string;
-  priceLookupKey: string;
   /** True for a live key. Every row the webhook writes carries Stripe's own livemode as well. */
   livemode: boolean;
 }
@@ -51,8 +79,6 @@ export type StripeEnv = Readonly<Record<string, string | undefined>>;
 const TEST_KEY = /^(sk|rk)_test_[A-Za-z0-9_]+$/;
 const LIVE_KEY = /^(sk|rk)_live_[A-Za-z0-9_]+$/;
 const WEBHOOK_SECRET = /^whsec_[A-Za-z0-9_+/=]+$/;
-/** A lookup key as the catalog script makes them: lower case, digits and underscores. */
-const LOOKUP_KEY = /^[a-z0-9_]{1,200}$/;
 
 export type KeyMode = "test" | "live" | "invalid";
 
@@ -70,7 +96,6 @@ function trimmed(value: string | undefined): string {
 export function readStripeConfig(env: StripeEnv): StripeReading {
   const secretKey = trimmed(env.STRIPE_SECRET_KEY);
   const webhookSecret = trimmed(env.STRIPE_WEBHOOK_SECRET);
-  const lookup = trimmed(env.STRIPE_PRICE_LOOKUP_KEY) || DEFAULT_PRICE_LOOKUP_KEY;
   const exposed =
     trimmed(env.NEXT_PUBLIC_STRIPE_SECRET_KEY) !== "" ||
     trimmed(env.NEXT_PUBLIC_STRIPE_WEBHOOK_SECRET) !== "";
@@ -82,7 +107,6 @@ export function readStripeConfig(env: StripeEnv): StripeReading {
   const mode = secretKey ? stripeKeyMode(secretKey) : null;
   if (mode === "invalid") return refuse("misconfigured");
   if (webhookSecret && !WEBHOOK_SECRET.test(webhookSecret)) return refuse("misconfigured");
-  if (!LOOKUP_KEY.test(lookup)) return refuse("misconfigured");
   // Before `incomplete`: a live key outside production is the louder problem.
   if (mode === "live" && env.VERCEL_ENV !== "production") return refuse("live_refused");
   if (!secretKey || !webhookSecret) return refuse("incomplete");
@@ -90,6 +114,6 @@ export function readStripeConfig(env: StripeEnv): StripeReading {
   const livemode = mode === "live";
   return {
     setup: livemode ? "live" : "test",
-    config: { secretKey, webhookSecret, priceLookupKey: lookup, livemode },
+    config: { secretKey, webhookSecret, livemode },
   };
 }
