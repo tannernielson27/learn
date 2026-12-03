@@ -233,8 +233,14 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 82  | `20261207000200_platform_owners`                | platform owners for the owner-only People page; Add a person (#687, ADR 0021)            | **not applied**            |
 | 83  | `20261207000300_audit_events`                   | append-only audit trail of owner, workspace, role and grant changes (#688, ADR 0021)     | **not applied**            |
 | 84  | `20261207000400_owner_grants`                   | free access given and revoked from the People page (#689, ADR 0021)                      | **not applied**            |
+| 85  | `20261208000100_profile_details`                | a teacher's school or program, program type, student count; time zone (#703, ADR 0022)   | **not applied**            |
+| 86  | `20261208000200_own_sessions`                   | a person lists and signs out their own signed-in devices (#705, ADR 0022)                | **not applied**            |
+| 87  | `20261208000300_email_preferences`              | optional email switched off per kind; one-click unsubscribe (#707, ADR 0022)             | **not applied**            |
+| 88  | `20261208000400_account_deletion`               | self-service delete: 14 days, daily job finishes, hand-over (#708, ADR 0022)             | **not applied**            |
 
 Rows 81–84 are reserved for S18 (ADR 0021): main took 20261206000100 and row 80 for #692, so the S18 migrations moved to 20261207.
+
+Rows 85–88 are reserved for S19 (ADR 0022). Each PR may rename its file after the timestamp but keeps the timestamp and the row.
 
 Checked 2026-09-24 with `pnpm exec supabase migration list --linked`: rows 1–38 are applied to `vauokqoyvewtzubqajgh`, local and remote histories match (rows 4–21 were pushed on 2026-09-22 and 23, row 22 straight after #214 merged, row 23 straight after #220, row 24 straight after #222, row 25 straight after #224, row 26 straight after #226, row 27 straight after #228, row 28 straight after #230, row 29 straight after #245, row 30 after #247 and row 31 after #251 and row 32 after #254 and row 33 after #255 and row 34 after #257 and row 35 after #258 and row 36 after #261, all on 2026-09-24; the owner pushed row 37 (#284) on 2026-09-26, about a day after its merge, because the permission classifier refused the orchestrator's push, and row 38 straight after #286 the same day). Checked 2026-09-26. Re-run that command before trusting this column; a new row is **not applied** until someone pushes it.
 
