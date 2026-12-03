@@ -182,8 +182,9 @@ select is(
 );
 
 -- The removed teacher is signed in on two devices, and has an invitation waiting.
-insert into auth.sessions (user_id)
-values ('00000000-0000-0000-0000-0000006880b2'), ('00000000-0000-0000-0000-0000006880b2');
+insert into auth.sessions (id, user_id)
+values (gen_random_uuid(), '00000000-0000-0000-0000-0000006880b2'),
+       (gen_random_uuid(), '00000000-0000-0000-0000-0000006880b2');
 insert into public.org_invites (org_id, email, token_hash, invited_by)
 select p.org_id, 'removed-688@example.test', repeat('a', 64),
        '00000000-0000-0000-0000-0000006880a2'
