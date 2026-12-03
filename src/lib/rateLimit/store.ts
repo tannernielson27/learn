@@ -76,6 +76,8 @@ export const RATE_LIMIT_BUCKETS = [
   // #687: Add a person and Send again on the owner's People page, per owner, failing closed
   // (`src/lib/owner/addLimit.ts`).
   "owner_add_person",
+  // #706: "Download your data", one file per account in ten minutes (`src/lib/account/exportLimit.ts`).
+  "account_export",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];

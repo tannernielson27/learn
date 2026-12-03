@@ -112,6 +112,11 @@ vi.mock("@/app/c/[token]/actions", () => ({
   signUpWithPassword: action(),
 }));
 vi.mock("@/app/account/actions", () => ({ saveDisplayName: action() }));
+// #702: the account page's Workspace section asks `workspace_access()` whether the teacher
+// manages billing; here, they do, so the Billing link is in the words checked too.
+vi.mock("@/lib/billing/requestAccess", () => ({
+  readWorkspaceAccessOnce: async () => ({ canManage: true }),
+}));
 
 const supabase = { auth: { getClaims: async () => ({ data: { claims: { sub: USER } } }) } };
 const signedIn = () => ({
