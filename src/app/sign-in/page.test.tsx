@@ -1,5 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./actions", () => ({
   requestSignInLink: vi.fn(async () => ({ status: "idle" })),
@@ -9,6 +9,7 @@ vi.mock("./actions", () => ({
   verifySignInCode: vi.fn(async () => ({ status: "idle" })),
 }));
 vi.mock("@/lib/auth/demoAccount", () => ({ readDemoAccount: () => null }));
+vi.mock("@/app/auth/google/actions", () => ({ continueWithGoogle: vi.fn(async () => {}) }));
 
 import SignInPage from "./page";
 
@@ -57,5 +58,37 @@ describe("sign-in page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Sign in" })).toHaveClass(
       "display-section",
     );
+  });
+
+  describe("Continue with Google (#710)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("is not offered while the flag is off", async () => {
+      vi.stubEnv("NEXT_PUBLIC_GOOGLE_SIGN_IN", "");
+      await renderPage({});
+      expect(screen.queryByRole("button", { name: "Continue with Google" })).toBeNull();
+    });
+
+    it("is offered above the email form when the flag is on, carrying next", async () => {
+      vi.stubEnv("NEXT_PUBLIC_GOOGLE_SIGN_IN", "1");
+      await renderPage({ next: "/c/token123" });
+      const button = screen.getByRole("button", { name: "Continue with Google" });
+      const form = button.closest("form");
+      expect(form?.querySelector<HTMLInputElement>('input[name="next"]')?.value).toBe(
+        "/c/token123",
+      );
+    });
+
+    it("says a Google trip did not finish", async () => {
+      await renderPage({ error: "google" });
+      expect(screen.getByRole("alert")).toHaveTextContent("Signing in with Google did not finish");
+    });
+
+    it("says when no account uses that Google address", async () => {
+      await renderPage({ error: "google-no-account" });
+      expect(screen.getByRole("alert")).toHaveTextContent("No LeaRN account uses that Google");
+    });
   });
 });
