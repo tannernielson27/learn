@@ -111,7 +111,12 @@ vi.mock("@/app/c/[token]/actions", () => ({
   requestInviteLink: action(),
   signUpWithPassword: action(),
 }));
-vi.mock("@/app/account/actions", () => ({ saveDisplayName: action() }));
+vi.mock("@/app/account/actions", () => ({
+  saveDisplayName: action(),
+  leaveClassAction: action(),
+}));
+// The account page's Workspace section asks whether this teacher manages billing (#702).
+vi.mock("@/lib/billing/requestAccess", () => ({ readWorkspaceAccessOnce: async () => null }));
 
 const supabase = { auth: { getClaims: async () => ({ data: { claims: { sub: USER } } }) } };
 const signedIn = () => ({

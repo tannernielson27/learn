@@ -21,13 +21,21 @@ const eq = vi.fn<(column: string, value: string) => { select: typeof select }>((
 const update = vi.fn<(values: Record<string, unknown>) => { eq: typeof eq }>(() => ({ eq }));
 const from = vi.fn<(table: string) => { update: typeof update }>(() => ({ update }));
 
+// #709: leaving goes through `leave_class`, which deletes auth.uid()'s own row only.
+type RpcReply = { data: unknown; error: { code?: string } | null };
+const rpcReply = vi.hoisted(() => ({ current: null as unknown as RpcReply }));
+const rpc = vi.fn<(fn: string, args: Record<string, unknown>) => Promise<RpcReply>>(
+  async () => rpcReply.current,
+);
+
 const viewer = vi.hoisted(() => ({ current: { status: "signed_out" } as Record<string, unknown> }));
 vi.mock("@/lib/classes/viewer", () => ({ readViewer: async () => viewer.current }));
 
 const demo = vi.hoisted(() => ({ current: null as { email: string; password: string } | null }));
 vi.mock("@/lib/auth/demoAccount", () => ({ readDemoAccount: () => demo.current }));
 
-import { saveDisplayName } from "./actions";
+import { leaveClassAction, saveDisplayName } from "./actions";
+import { LEAVE_CLASS_DEMO, LEAVE_CLASS_FAILED } from "@/lib/classes/yourClasses";
 
 const ME = "00000000-0000-4000-8000-0000000000a1";
 const SOMEONE_ELSE = "00000000-0000-4000-8000-0000000000b2";
@@ -40,14 +48,14 @@ function form(displayName: string, extra: Record<string, string> = {}): FormData
   return data;
 }
 
-function signedIn(email = "nurse@school.edu") {
+function signedIn(email = "nurse@school.edu", role: string | null = "student") {
   viewer.current = {
     status: "signed_in",
     userId: ME,
     email,
-    role: "student",
+    role,
     displayName: null,
-    supabase: { from },
+    supabase: { from, rpc },
   };
 }
 
@@ -58,6 +66,7 @@ beforeEach(() => {
   viewer.current = { status: "signed_out" };
   demo.current = null;
   reply.current = { data: [{ id: ME }], error: null };
+  rpcReply.current = { data: "left", error: null };
 });
 
 describe("saveDisplayName", () => {
@@ -123,5 +132,61 @@ describe("saveDisplayName", () => {
     expect(refresh).not.toHaveBeenCalled();
     expect(logged).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(logged.mock.calls)).not.toContain("Ana Reyes");
+  });
+});
+
+describe("leaveClassAction (#709)", () => {
+  const CLASS = "00000000-0000-4000-8000-0000000000c1";
+
+  it("leaves the class as the caller and refreshes the page", async () => {
+    signedIn();
+    expect(await leaveClassAction(CLASS)).toEqual({ ok: true });
+    expect(rpc).toHaveBeenCalledWith("leave_class", { p_class_id: CLASS });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends only the class: whose membership goes is the database's auth.uid()", async () => {
+    signedIn();
+    await leaveClassAction(CLASS);
+    expect(JSON.stringify(rpc.mock.calls)).not.toContain(ME);
+  });
+
+  it("counts a class the caller is no longer in as left", async () => {
+    signedIn();
+    rpcReply.current = { data: "not_member", error: null };
+    expect(await leaveClassAction(CLASS)).toEqual({ ok: true });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the database cannot answer, and logs no class name", async () => {
+    signedIn();
+    rpcReply.current = { data: null, error: { code: "PGRST202" } };
+    expect(await leaveClassAction(CLASS)).toEqual({ ok: false, message: LEAVE_CLASS_FAILED });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a signed-out call to sign in, and leaves nothing", async () => {
+    await expect(leaveClassAction(CLASS)).rejects.toThrow("redirect:/sign-in?next=%2Faccount");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("never takes the shared demo account out of a class", async () => {
+    demo.current = { email: "demo@learn.test", password: "learn-demo-local" };
+    signedIn("Demo@learn.test");
+    expect(await leaveClassAction(CLASS)).toEqual({ ok: false, message: LEAVE_CLASS_DEMO });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["instructor", "admin", null])("asks nothing of the database for a %s", async (role) => {
+    signedIn("teacher@school.edu", role);
+    expect(await leaveClassAction(CLASS)).toEqual({ ok: false, message: LEAVE_CLASS_FAILED });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("refuses a class id that is not one without asking the database", async () => {
+    signedIn();
+    expect(await leaveClassAction("NUR 310")).toEqual({ ok: false, message: LEAVE_CLASS_FAILED });
+    expect(rpc).not.toHaveBeenCalled();
   });
 });

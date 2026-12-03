@@ -364,6 +364,11 @@ export default function InstructorGuide() {
             for everyone, replace the link under <Ui>Settings</Ui>: the class code and QR code
             change too.
           </p>
+          <p>
+            A student can also leave a class from their account. They drop off the roster, their
+            past answers stay in your reports with the students you removed, and they can rejoin
+            with the class code.
+          </p>
         </Topic>
       </Section>
 

@@ -23,7 +23,12 @@ vi.mock("./sign-in/actions", () => ({
   verifySignInCode: vi.fn(async () => ({ status: "idle" })),
 }));
 vi.mock("./sign-up/actions", () => ({ createAccount: vi.fn(async () => ({ status: "idle" })) }));
-vi.mock("./account/actions", () => ({ saveDisplayName: vi.fn(async () => ({ status: "idle" })) }));
+vi.mock("./account/actions", () => ({
+  saveDisplayName: vi.fn(async () => ({ status: "idle" })),
+  leaveClassAction: vi.fn(async () => ({ ok: true })),
+}));
+// A student's account page lists their classes (#709).
+vi.mock("@/lib/supabase/classInvites", () => ({ myClasses: async () => [] }));
 vi.mock("@/lib/auth/demoAccount", () => ({ readDemoAccount: () => null }));
 
 import { AuthFrame } from "@/components/auth/AuthFrame";

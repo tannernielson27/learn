@@ -3,6 +3,7 @@ import { EmailSection } from "@/components/account/sections/EmailSection";
 import { ProfileSection } from "@/components/account/sections/ProfileSection";
 import { SignInSecuritySection } from "@/components/account/sections/SignInSecuritySection";
 import { WorkspaceSection } from "@/components/account/sections/WorkspaceSection";
+import { YourClassesSection } from "@/components/account/sections/YourClassesSection";
 
 /**
  * The account page's sections, in the order they are drawn (#702). The page, its side navigation
@@ -21,5 +22,5 @@ export const ACCOUNT_SECTIONS: readonly AccountSectionEntry[] = [
   { id: "email", title: "Email", audience: "all", component: EmailSection },
   // Your data (export, delete) goes here, for "all".
   { id: "workspace", title: "Workspace", audience: "teacher", component: WorkspaceSection },
-  // Your classes (#709) goes here, for "student".
+  { id: "your-classes", title: "Your classes", audience: "student", component: YourClassesSection },
 ];
