@@ -154,3 +154,100 @@ describe("parseArgs: extend, list, revoke", () => {
     expect(parseArgs(["delete", "pat@school.edu"])).toEqual({ error: 'Unknown command "delete".' });
   });
 });
+
+describe("parseArgs: invoice", () => {
+  it("reads a band, discounts, a PO, a term start and --send", () => {
+    expect(
+      parseArgs([
+        "invoice",
+        "Pat@School.edu",
+        "--band",
+        "m",
+        "--discount",
+        "Founding, multi_year_2",
+        "--po",
+        "PO-123",
+        "--term-start",
+        "2027-01-01",
+        "--send",
+      ]),
+    ).toEqual({
+      command: "invoice",
+      email: "pat@school.edu",
+      band: "M",
+      amount: null,
+      discounts: ["founding", "multi_year_2"],
+      po: "PO-123",
+      termStart: "2027-01-01",
+      send: true,
+    });
+  });
+
+  it("drafts by default, with no discount, PO or term", () => {
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "S"])).toEqual({
+      command: "invoice",
+      email: "pat@school.edu",
+      band: "S",
+      amount: null,
+      discounts: [],
+      po: null,
+      termStart: null,
+      send: false,
+    });
+  });
+
+  it("reads XL with --amount in cents", () => {
+    expect(parseArgs(["invoice", "pat@school.edu", "--band=XL", "--amount=950000"])).toMatchObject({
+      band: "XL",
+      amount: 950000,
+    });
+  });
+
+  it("refuses what the playbook refuses, with the guard's sentence", () => {
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "XL"])).toEqual({
+      error: "XL is quoted: give its yearly price in cents with --amount.",
+    });
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "XL", "--amount", "12.50"])).toEqual({
+      error: "--amount is a whole number of US cents, such as 950000 for $9,500.",
+    });
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "S", "--amount", "100"])).toEqual({
+      error: "--amount is only for XL. S, M and L have list prices.",
+    });
+    expect(
+      parseArgs(["invoice", "pat@school.edu", "--band", "M", "--discount", "small_program"]),
+    ).toEqual({ error: "small_program is for band S only (6 to 10 teachers)." });
+    const guarded = parseArgs([
+      "invoice",
+      "pat@school.edu",
+      "--band",
+      "L",
+      "--discount",
+      "founding,multi_year_3",
+    ]);
+    expect(guarded.error).toContain("Refused by the discount guard");
+    expect(parseArgs(["invoice", "pat@school.edu"])).toEqual({
+      error: "Give a band: --band S, M, L or XL.",
+    });
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "S", "--discount", ""])).toEqual({
+      error: "--discount needs a value.",
+    });
+  });
+
+  it("refuses a bad term start, a long PO, a value on --send and a cap", () => {
+    expect(
+      parseArgs(["invoice", "pat@school.edu", "--band", "S", "--term-start", "2027-02-30"]),
+    ).toEqual({ error: '"2027-02-30" is not a date. Write it YYYY-MM-DD.' });
+    expect(
+      parseArgs(["invoice", "pat@school.edu", "--band", "S", "--po", "x".repeat(141)]),
+    ).toEqual({ error: "The PO number is over 140 characters." });
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "S", "--send=yes"])).toEqual({
+      error: "--send takes no value.",
+    });
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "S", "--cap", "3"])).toEqual({
+      error: "invoice does not take --cap.",
+    });
+    expect(parseArgs(["trial", "pat@school.edu", "--band", "S", "--send"])).toEqual({
+      error: "trial does not take --send.",
+    });
+  });
+});
