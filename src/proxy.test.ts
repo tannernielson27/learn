@@ -156,6 +156,34 @@ describe("the proxy matcher still covers the gallery", () => {
     );
   });
 
+  // #710: an account Google has just made has not accepted the Terms. Until it has, every page
+  // the proxy runs on sends it to the completion step; only /auth/* (the callback and the step
+  // itself) is let through.
+  it("holds a Google account that has not accepted the Terms on the completion step", async () => {
+    updateSession.mockResolvedValue({
+      response: NextResponse.next(),
+      signedIn: true,
+      pendingSignUp: true,
+      homeFor: async (target: string) => target,
+    });
+    for (const pathname of ["/", "/author", "/learn", "/welcome", "/account", "/c/tok", "/w/tok"]) {
+      expect((await proxy(request(pathname))).headers.get("location"), pathname).toBe(
+        "https://learn.test/auth/finish",
+      );
+    }
+    for (const pathname of ["/auth/finish", "/auth/callback"]) {
+      expect((await proxy(request(pathname))).headers.get("location"), pathname).toBeNull();
+    }
+    // Once accepted, nothing is held.
+    updateSession.mockResolvedValue({
+      response: NextResponse.next(),
+      signedIn: true,
+      pendingSignUp: false,
+      homeFor: async (target: string) => target,
+    });
+    expect((await proxy(request("/welcome"))).headers.get("location")).toBeNull();
+  });
+
   it("refreshes the session on the landing page, which reads it to pick a link (#264)", () => {
     expect(matcher).toContain("/");
   });

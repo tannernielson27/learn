@@ -7,9 +7,14 @@ import { ACCOUNT_PATH } from "@/lib/auth/accountPaths";
 import { readDemoAccount } from "@/lib/auth/demoAccount";
 import { parseAccountName } from "@/lib/auth/displayName";
 import { readViewer } from "@/lib/classes/viewer";
+import { parseProfileForm } from "@/lib/account/profile";
+import { writeOwnProfile } from "@/lib/account/profileData";
+import { isTeacherRole, type ProfileFormState } from "@/lib/account/profileOptions";
 
 const DEMO_NAME_FIXED = "The demo account is shared, so its name cannot be changed.";
 const NAME_NOT_SAVED = "Your name could not be saved just now. Try again.";
+const DEMO_PROFILE_FIXED = "The demo account is shared, so its profile cannot be changed.";
+const PROFILE_NOT_SAVED = "Your profile could not be saved just now. Try again.";
 
 /**
  * Saves the signed-in person's name (#358). The row is the session's own, through their own
@@ -47,4 +52,32 @@ export async function saveDisplayName(
   // The header reads the name on every page; this page reads it again too.
   refresh();
   return { status: "saved", name: name.name };
+}
+
+/**
+ * Saves the signed-in person's profile fields (#703): a teacher's school, program type and
+ * student count, and everyone's time zone. Like the name, the row is the session's own: RLS and
+ * the column grant are the boundary. The role decides which fields are read at all, so a
+ * student's save never names the school columns, whatever the form carries.
+ */
+export async function saveProfile(
+  _previous: ProfileFormState,
+  formData: FormData,
+): Promise<ProfileFormState> {
+  const viewer = await readViewer();
+  if (viewer.status === "signed_out") {
+    redirect(`/sign-in?next=${encodeURIComponent(ACCOUNT_PATH)}`);
+  }
+  if (readDemoAccount()?.email === viewer.email.toLowerCase()) {
+    return { status: "error", error: DEMO_PROFILE_FIXED, field: null };
+  }
+
+  const parsed = parseProfileForm(formData, { teacher: isTeacherRole(viewer.role) });
+  if (!parsed.ok) return { status: "error", error: parsed.error, field: parsed.field };
+
+  if (!(await writeOwnProfile(viewer.supabase, viewer.userId, parsed.update))) {
+    return { status: "error", error: PROFILE_NOT_SAVED, field: null };
+  }
+  refresh();
+  return { status: "saved" };
 }
