@@ -2156,6 +2156,18 @@ export type Database = {
         Args: { p_device_id: string };
         Returns: boolean;
       };
+      due_access_reminders: {
+        Args: never;
+        Returns: {
+          contract_ref: string;
+          ends_at: string;
+          founder_email: string;
+          grant_id: string;
+          grant_kind: string;
+          reminder: string;
+          workspace_name: string;
+        }[];
+      };
       duplicate_case_study: {
         Args: { source_case_study: string };
         Returns: string;
@@ -2698,6 +2710,15 @@ export type Database = {
           use_kind: string;
           used_at: string;
         }[];
+      };
+      record_access_reminder: {
+        Args: {
+          p_ends_at: string;
+          p_grant_id: string;
+          p_message_id?: string;
+          p_reminder: string;
+        };
+        Returns: boolean;
       };
       record_attempt_submission: {
         Args: {

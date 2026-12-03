@@ -227,6 +227,7 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 76  | `20261203000100_plans`                          | plans and teacher caps; invites read the cap (#659)                                      | **not applied**            |
 | 77  | `20261204000300_offer_codes`                    | single-use semester codes; a paid one-time Checkout grants 5 months (#663)               | **not applied**            |
 | 78  | `20261204000200_program_grants`                 | owner-issued Program trials and contracts by founder address; service role only (#664)   | **not applied**            |
+| 79  | `20261205000100_access_reminders`               | reminders before a pass, Program trial or contract ends; daily pg_cron job (#665, §7.8)  | **not applied**            |
 
 Checked 2026-09-24 with `pnpm exec supabase migration list --linked`: rows 1–38 are applied to `vauokqoyvewtzubqajgh`, local and remote histories match (rows 4–21 were pushed on 2026-09-22 and 23, row 22 straight after #214 merged, row 23 straight after #220, row 24 straight after #222, row 25 straight after #224, row 26 straight after #226, row 27 straight after #228, row 28 straight after #230, row 29 straight after #245, row 30 after #247 and row 31 after #251 and row 32 after #254 and row 33 after #255 and row 34 after #257 and row 35 after #258 and row 36 after #261, all on 2026-09-24; the owner pushed row 37 (#284) on 2026-09-26, about a day after its merge, because the permission classifier refused the orchestrator's push, and row 38 straight after #286 the same day). Checked 2026-09-26. Re-run that command before trusting this column; a new row is **not applied** until someone pushes it.
 
@@ -502,6 +503,22 @@ Until the §7.3 split there is one project and one job, pointed at the productio
 **A class's time zone.** The due time in each email, on the student home and on the assignment pages is in the class's time zone, which is `America/Denver` for a new class. An instructor changes it in the app: Classes → the class → **Time zone** (#242). The database refuses a name Postgres does not know, whoever writes it.
 
 **What was sent.** `select o.kind, o.status, o.tries, o.last_error, o.sent_at from private.email_outbox o order by o.created_at desc limit 20;` lists recent reminders with their state. The table holds no addresses and the route logs none; `last_error` is only an error kind such as `rate_limited`. A reminder is given up after five failed tries (`status = 'failed'`).
+
+**Access reminders (#665, ADR 0020).** A third job, `learn-access-reminders`, calls `POST /api/cron/access-reminders` once a day at **15:05 UTC (08:05 MST, 09:05 MDT)** through pg_net with the same `learn_cron_secret`. Each run asks `public.due_access_reminders()` what is owed, sends each email through Resend from `EMAIL_FROM` and records it with `public.record_access_reminder()` only once Resend accepted it; one failed send is logged by grant id and error kind and tried again the next day, and never stops the others. What is owed, in Mountain calendar days to the grant's last day: a semester pass or a Program trial, 7 days and 1 day before, to the person who started the workspace ("subscribe on the billing page"; replies go to support@learnursing.app); a Program contract, 30 days before to them ("reply to renew") and 60 and 30 days before to **support@learnursing.app** ("Program for <workspace> ends <date>: send the renewal invoice", with the founder's address and the contract reference). Nothing about enforcement changes: after the end date the workspace is in the existing lapsed state, which matters only once enforcement is on. Needs row 79 applied, §7.7 (Resend) and steps 1–3 above.
+
+1. **[ ] Push row 79** (`20261205000100_access_reminders`). Where pg_cron is already on, the migration schedules the job itself (`select private.schedule_access_reminders();` does the same later, and answers `scheduled`, `updated` or `no_pg_cron`; running it again never makes a second job). Until step 2 each run answers `not_configured` and sends nothing.
+2. **[ ] Store the route's URL in Vault**, in the production project only (`learn_cron_secret` is already there; do not create it again):
+
+   ```sql
+   select vault.create_secret('https://www.learnursing.app/api/cron/access-reminders', 'learn_access_reminders_url');
+   select private.schedule_access_reminders();
+   ```
+
+   The URL must be `https://`, on the same host as `learn_reminders_url`. Never on staging: keep `learn_access_reminders_url` out of the `learn` project's Vault, so staging never emails a school.
+
+3. **[ ] Check it.** `select private.call_access_reminders_route();` answers `queued` (otherwise `no_pg_net`, `no_vault` or `not_configured`, as in step 5). A few seconds later `select status_code, content from net._http_response order by created desc limit 1;` shows `200` and counts only: `{"due":0,"sent":0,"failed":0,"skipped":0,"unrecorded":0,"deferred":0}`. `401`: the secrets differ; `503`: `CRON_SECRET` is missing; `429`: more than 6 runs in an hour. `select jobname, schedule, active from cron.job where jobname = 'learn-access-reminders';` shows `5 15 * * *`, active.
+
+**What went out:** `select s.reminder, s.ends_at, s.sent_at, g.kind, g.org_id from private.access_reminders_sent s join public.access_grants g on g.id = s.grant_id order by s.sent_at desc limit 20;`. A reminder goes once per grant and end; extending a contract (`pnpm program extend`) makes its reminders due again for the new end. **Turning them off:** `select cron.unschedule('learn-access-reminders');`; what is owed stays owed and goes out when the job comes back, if it is still in its window.
 
 ### 7.9 Error reporting through Sentry (#235)
 

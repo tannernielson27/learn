@@ -7,8 +7,8 @@ import type { BillingBanner as BillingBannerData, BillingBannerKind } from "@/li
 /**
  * A failed payment, ended free access, no subscription yet and an ended subscription stop work (or
  * will, once billing is enforced): they take the alert's look, the strong rule down the leading
- * edge and the alert mark, as `Notice role="alert"` does (#563). An ending trial or subscription is
- * a heads-up and stays calm.
+ * edge and the alert mark, as `Notice role="alert"` does (#563). An ending trial, subscription,
+ * semester pass or Program trial is a heads-up and stays calm.
  */
 export const BANNER_ALERT_KINDS: ReadonlySet<BillingBannerKind> = new Set([
   "payment_failed",
@@ -47,7 +47,12 @@ export function BillingBanner({ banner }: { banner: BillingBannerData | null }) 
             <span className="font-semibold">{banner.message}</span>
             {banner.note ? <span className="text-ink-2"> {banner.note}</span> : null}
           </p>
-          {banner.link ? (
+          {banner.link?.href.startsWith("mailto:") ? (
+            // An email to us opens the mail app and leaves nothing unsaved behind (#665).
+            <a href={banner.link.href} className={textLinkClasses({ size: "sm" })}>
+              {banner.link.label}
+            </a>
+          ) : banner.link ? (
             <GuardedLink href={banner.link.href} className={textLinkClasses({ size: "sm" })}>
               {banner.link.label}
             </GuardedLink>

@@ -3,12 +3,13 @@
  * none. Pure: no React, no Next, no Supabase, no Stripe, and `now` is passed in so the windows are
  * the same in a test as on a server.
  *
- * Six things are said, and only these: a free trial ends within 3 days, a payment did not go
- * through, a subscription that will not renew ends within 7 days, free access has ended with
- * nothing in its place, and, only while billing is enforced, a workspace that has never had a
- * subscription or whose subscription has ended is read-only. Everything else (free access, a
- * subscription that renews, a trial with time left, a deployment without Stripe) has no banner.
- * Students never reach this: only the author layout calls it.
+ * Eight things are said, and only these: a free trial ends within 3 days, a payment did not go
+ * through, a subscription that will not renew ends within 7 days, a semester pass or a Program
+ * trial ends within 7 days (#665), free access has ended with nothing in its place, and, only
+ * while billing is enforced, a workspace that has never had a subscription or whose subscription
+ * has ended is read-only. Everything else (free access, a Program contract, a subscription that
+ * renews, a trial with time left, a deployment without Stripe) has no banner. Students never
+ * reach this: only the author layout calls it.
  *
  * The windows count calendar days in Mountain time, the zone `formatBillingDate` words the date
  * in, so "ends on 6 November" appears on the same morning for every teacher. The words follow
@@ -23,6 +24,8 @@ import { formatBillingDate } from "./billingCopy";
 export const TRIAL_BANNER_DAYS = 3;
 /** A subscription that will not renew is mentioned this many days before it ends, or fewer. */
 export const ENDING_BANNER_DAYS = 7;
+/** A semester pass or a Program trial is counted down over its last this many days (#665). */
+export const GRANT_ENDING_BANNER_DAYS = 7;
 
 export type BillingBannerKind =
   | "trial_ending"
@@ -30,7 +33,9 @@ export type BillingBannerKind =
   | "subscription_ending"
   | "access_ended"
   | "not_subscribed"
-  | "subscription_ended";
+  | "subscription_ended"
+  | "semester_ending"
+  | "program_trial_ending";
 
 export interface BillingBannerLink {
   href: string;
@@ -41,7 +46,10 @@ export interface BillingBanner {
   kind: BillingBannerKind;
   /** The one sentence. */
   message: string;
-  /** The way to Billing, for the person who started the workspace only. */
+  /**
+   * The way to Billing (or, for a Program trial, an email to us), for the person who started the
+   * workspace only.
+   */
   link: BillingBannerLink | null;
   /** A second short sentence, or null. */
   note: string | null;
@@ -54,6 +62,8 @@ export const BILLING_BANNER_LINK = {
   manage: { href: BILLING_HREF, label: "Manage billing" },
   start: { href: BILLING_HREF, label: "Start a free trial or subscribe" },
   subscribe: { href: BILLING_HREF, label: "Subscribe" },
+  // A Program trial turns into Program by talking to the owner, never in the app (ADR 0020).
+  contact: { href: "mailto:support@learnursing.app", label: "Contact us" },
 } as const satisfies Record<string, BillingBannerLink>;
 
 export const BILLING_BANNER_ASK = "The person who started your workspace manages billing.";
@@ -99,6 +109,40 @@ function soon(iso: string | null, now: Date, days: number): string | null {
   return mountainDaysUntil(end, now) <= days ? formatBillingDate(iso) : null;
 }
 
+/** "today", "tomorrow" or "in 3 days": a count of Mountain calendar days from now. */
+export function daysLeftPhrase(days: number): string {
+  if (days <= 0) return "today";
+  return days === 1 ? "tomorrow" : `in ${days} days`;
+}
+
+/**
+ * A semester pass or a Program trial in its last 7 days (#665): the same sentence for every
+ * teacher, and the action for the person who started the workspace only. Neither was bought
+ * through this deployment's Stripe set-up, so it is said whether or not Stripe is configured.
+ */
+function grantEndingBanner(
+  access: WorkspaceAccess,
+  kind: "semester" | "program_trial",
+  endsAt: string | null,
+  now: Date,
+): BillingBanner | null {
+  if (!endsAt) return null;
+  const end = new Date(endsAt);
+  if (Number.isNaN(end.getTime()) || end.getTime() <= now.getTime()) return null;
+  const days = mountainDaysUntil(end, now);
+  if (days > GRANT_ENDING_BANNER_DAYS) return null;
+  const [bannerKind, what, link] =
+    kind === "semester"
+      ? (["semester_ending", "semester pass", BILLING_BANNER_LINK.subscribe] as const)
+      : (["program_trial_ending", "Program trial", BILLING_BANNER_LINK.contact] as const);
+  return {
+    kind: bannerKind,
+    message: `Your ${what} ends ${daysLeftPhrase(days)}.`,
+    link: access.canManage ? link : null,
+    note: null,
+  };
+}
+
 type MakeBanner = (
   kind: BillingBannerKind,
   message: string,
@@ -140,8 +184,12 @@ export function billingBanner(
   access: WorkspaceAccess | null,
   options: BillingBannerOptions,
 ): BillingBanner | null {
-  if (!access || !options.configured) return null;
+  if (!access) return null;
   const { state } = access;
+  if (state.kind === "semester" || state.kind === "program_trial") {
+    return grantEndingBanner(access, state.kind, state.endsAt, options.now);
+  }
+  if (!options.configured) return null;
   const banner = (
     kind: BillingBannerKind,
     message: string,
@@ -180,9 +228,7 @@ export function billingBanner(
     case "none":
       return noAccessBanner(access, state.status, options, banner);
     case "free":
-    // A semester pass or a Program grant is treated as free access until #663/#664 word it.
-    case "semester":
-    case "program_trial":
+    // A Program contract is renewed with the owner by email (#665): no banner.
     case "program":
       return null;
   }

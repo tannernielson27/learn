@@ -21,6 +21,7 @@ const messageSchema = z.object({
     .min(1)
     .max(IDEMPOTENCY_KEY_MAX)
     .regex(/^[\w:.-]+$/),
+  replyTo: z.string().trim().toLowerCase().max(254).pipe(z.email()).optional(),
 });
 
 /**
