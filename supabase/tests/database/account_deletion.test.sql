@@ -494,7 +494,7 @@ select ok(
 );
 
 select is(
-  (select array_agg(m.kind || ':' || m.email order by m.kind, m.email)
+  (select array_agg(m.kind || ':' || m.email order by m.kind, m.email collate "C")
      from private.account_deletion_mail m),
   array['deleted:Student.One@Example.test', 'deleted:sole@example.test',
         'reminder:founder@example.test'],
