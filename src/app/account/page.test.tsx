@@ -76,13 +76,19 @@ describe("account page", () => {
     await expect(AccountPage()).rejects.toThrow("redirect:/sign-in?next=%2Faccount");
   });
 
-  it("gives a teacher Profile, Sign-in and security, Email and Workspace, in that order", async () => {
+  it("gives a teacher Profile, Sign-in and security, Email, Your data and Workspace, in that order", async () => {
     signedIn("instructor");
     access.current = { canManage: false };
     await renderPage();
 
     expect(screen.getByRole("heading", { level: 1, name: "Your account" })).toBeInTheDocument();
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Workspace"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Your data",
+      "Workspace",
+    ]);
     expect(screen.getByRole("textbox", { name: "Your name" })).toHaveValue("Ana Reyes");
     expect(screen.getByRole("link", { name: "Change your password" })).toHaveAttribute(
       "href",
@@ -136,7 +142,13 @@ describe("account page", () => {
     signedIn("student");
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Your classes"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Your data",
+      "Your classes",
+    ]);
     expect(screen.queryByRole("link", { name: "Teachers and invitations" })).toBeNull();
     expect(readAccess).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Go to your classes" })).toBeInTheDocument();
@@ -146,7 +158,7 @@ describe("account page", () => {
     signedIn(null);
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email"]);
+    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Your data"]);
     expect(readClasses).not.toHaveBeenCalled();
   });
 
@@ -185,7 +197,13 @@ describe("account page", () => {
     signedIn("instructor", "Demo@learn.test");
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Workspace"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Your data",
+      "Workspace",
+    ]);
     expect(screen.queryByRole("textbox", { name: "Your name" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Change your password" })).toBeNull();
     expect(screen.getByRole("region", { name: "Profile" })).toHaveTextContent(
@@ -194,6 +212,22 @@ describe("account page", () => {
     expect(screen.getByRole("region", { name: "Sign-in and security" })).toHaveTextContent(
       "its password cannot be changed",
     );
+    const data = screen.getByRole("region", { name: "Your data" });
+    expect(data).toHaveTextContent("it has no data of its own to download");
+    expect(within(data).queryByRole("button")).toBeNull();
+  });
+
+  it("offers everyone a download of their data under Your data (#706)", async () => {
+    for (const role of ["instructor", "student", null]) {
+      signedIn(role);
+      const { unmount } = render(await AccountPage());
+      const data = screen.getByRole("region", { name: "Your data" });
+      expect(
+        within(data).getByRole("heading", { level: 3, name: "Download your data" }),
+      ).toBeInTheDocument();
+      expect(within(data).getByRole("button", { name: "Download your data" })).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("builds the side navigation from the same list as the sections, in order", async () => {
