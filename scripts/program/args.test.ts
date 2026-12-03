@@ -224,9 +224,12 @@ describe("parseArgs: invoice", () => {
       "--discount",
       "founding,multi_year_3",
     ]);
-    expect(guarded.error).toContain("Refused by the discount guard");
+    expect(guarded).toEqual({ error: expect.stringContaining("Refused by the discount guard") });
     expect(parseArgs(["invoice", "pat@school.edu"])).toEqual({
       error: "Give a band: --band S, M, L or XL.",
+    });
+    expect(parseArgs(["invoice", "pat@school.edu", "--band", "XXL"])).toEqual({
+      error: '"XXL" is not a band: S, M, L or XL.',
     });
     expect(parseArgs(["invoice", "pat@school.edu", "--band", "S", "--discount", ""])).toEqual({
       error: "--discount needs a value.",

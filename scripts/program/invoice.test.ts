@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { BAND_CAPS } from "./args.mjs";
 import {
+  BAND_TEACHERS,
   INVOICE_FOOTER,
   PROGRAM_DISCOUNTS,
   PROGRAM_LIST_PRICES,
@@ -9,6 +11,10 @@ import {
 } from "./invoice.mjs";
 
 describe("programNet: list prices (ADR 0020)", () => {
+  it("names the same teachers per band as the trial and contract commands", () => {
+    expect(BAND_TEACHERS).toEqual(BAND_CAPS);
+  });
+
   it("is the band's list price with no discount", () => {
     expect(PROGRAM_LIST_PRICES).toEqual({ S: 180000, M: 360000, L: 600000 });
     for (const band of ["S", "M", "L"] as const) {
@@ -316,7 +322,15 @@ function fakeStripe(
   return { stripe, items, customers };
 }
 
-const ARGS = {
+const ARGS: {
+  email: string;
+  band: string;
+  amount: number | null;
+  discounts: string[];
+  po: string | null;
+  termStart: string | null;
+  send: boolean;
+} = {
   email: "pat@school.edu",
   band: "M",
   amount: null,
@@ -423,6 +437,9 @@ describe("createProgramInvoice: the customer", () => {
     await expect(run(db, fakeStripe())).rejects.toThrow(
       "reading workspace_billing failed (42501): permission denied",
     );
+    await expect(
+      run(fakeDb({ billingError: { message: "timeout" } }), fakeStripe()),
+    ).rejects.toThrow("reading workspace_billing failed (no code): timeout");
   });
 });
 
@@ -598,6 +615,28 @@ describe("createProgramInvoice: the draft", () => {
     });
     expect(db.rpc).not.toHaveBeenCalled();
     expect(fake.stripe.invoices.create).not.toHaveBeenCalled();
+  });
+
+  it("says so when the invoice was finalized but the send failed", async () => {
+    const fake = fakeStripe();
+    fake.stripe.invoices.sendInvoice.mockRejectedValueOnce("network");
+    await expect(run(fakeDb(), fake, { send: true })).rejects.toThrow(
+      "network. The invoice in_draft1 is finalized but was not sent: send it from the dashboard.",
+    );
+  });
+
+  it("answers a null hosted URL when Stripe gives none", async () => {
+    const fake = fakeStripe();
+    fake.stripe.invoices.sendInvoice.mockResolvedValueOnce({ id: "in_draft1" } as never);
+    expect(await run(fakeDb(), fake, { send: true })).toMatchObject({ hostedUrl: null });
+  });
+
+  it("throws when program_workspace fails", async () => {
+    const db = fakeDb();
+    db.rpc.mockResolvedValueOnce({ data: null, error: { message: "timeout" } });
+    await expect(run(db, fakeStripe())).rejects.toThrow(
+      "program_workspace failed (no code): timeout",
+    );
   });
 
   it("names the draft left behind when a line fails, and sends nothing", async () => {

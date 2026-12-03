@@ -341,13 +341,17 @@ describe("ensureCatalog", () => {
     expect(lines.map((l) => [l.what, l.outcome, l.id])).toEqual([
       ["product", "created", "prod_1"],
       ["product", "updated", "prod_ws"],
-      ["price", "created", "price_2"],
+      ["product", "created", "prod_2"],
       ["price", "created", "price_3"],
       ["price", "created", "price_4"],
-      ["price", "found", "price_team_month"],
       ["price", "created", "price_5"],
+      ["price", "found", "price_team_month"],
       ["price", "created", "price_6"],
-      ["portal", "created", "bpc_7"],
+      ["price", "created", "price_7"],
+      ["price", "created", "price_8"],
+      ["price", "created", "price_9"],
+      ["price", "created", "price_10"],
+      ["portal", "created", "bpc_11"],
     ]);
     expect(lines[1].detail).toBe('renamed "LeaRN workspace" to "LeaRN Team"');
     expect(account.stripe.products.update).toHaveBeenCalledTimes(1);
@@ -357,7 +361,7 @@ describe("ensureCatalog", () => {
     expect(team).toEqual(["learn_monthly_v1", "learn_team_annual_v1", "learn_team_semester_v1"]);
 
     const again = await ensureCatalog(account.stripe);
-    expect(again.map((l) => l.outcome)).toEqual(Array(9).fill("found"));
+    expect(again.map((l) => l.outcome)).toEqual(Array(13).fill("found"));
     expect(account.stripe.products.update).toHaveBeenCalledTimes(1);
   });
 
@@ -398,7 +402,8 @@ describe("ensureCatalog", () => {
     });
     const lines = await ensureCatalog(account.stripe);
     expect(lines[0]).toMatchObject({ what: "product", outcome: "found", id: "prod_ind" });
-    expect(account.stripe.products.create).toHaveBeenCalledTimes(1);
+    // Team and Program.
+    expect(account.stripe.products.create).toHaveBeenCalledTimes(2);
     expect(account.stripe.prices.create.mock.calls[0][0].product).toBe("prod_ind");
   });
 
@@ -447,11 +452,15 @@ describe("ensureCatalog", () => {
       expect(lines.filter((l) => l.outcome === "skipped").map((l) => l.detail)).toEqual([
         "LeaRN Individual: not created until the mismatch is settled",
         "LeaRN Team: not updated until the mismatch is settled",
+        "LeaRN Program: not created until the mismatch is settled",
         "learn_individual_monthly_v1: not created until the mismatch is settled",
         "learn_individual_annual_v1: not created until the mismatch is settled",
         "learn_individual_semester_v1: not created until the mismatch is settled",
         "learn_team_annual_v1: not created until the mismatch is settled",
         "learn_team_semester_v1: not created until the mismatch is settled",
+        "learn_program_s_v1: not created until the mismatch is settled",
+        "learn_program_m_v1: not created until the mismatch is settled",
+        "learn_program_l_v1: not created until the mismatch is settled",
         "the portal configuration: not checked until the mismatch is settled",
       ]);
       expect(catalogExitCode(lines)).toBe(1);
