@@ -176,3 +176,42 @@ export function renderEmailDocument(layout: EmailLayout): string {
     "",
   ].join("\n");
 }
+
+function plain(value: EmailText): string {
+  return value instanceof TrustedHtml ? value.trustedHtml : String(value);
+}
+
+/**
+ * The plain-text part for the same layout (#686): heading, paragraphs, the button's label and
+ * link, the code, the notes and the footer, a blank line between each. The link is checked the
+ * same way the HTML part checks it.
+ */
+export function renderEmailText(layout: EmailLayout): string {
+  const action = layout.action;
+  if (action) hrefOf(action);
+  const blocks = [
+    plain(layout.heading),
+    ...layout.paragraphs.map(plain),
+    ...(action ? [`${action.label}: ${plain(action.href)}`] : []),
+    ...(layout.code ? [`${layout.code.label} ${plain(layout.code.value)}`] : []),
+    ...(layout.notes ?? []).map(plain),
+    layout.footer,
+  ];
+  return `${blocks.join("\n\n")}\n`;
+}
+
+/** An email the app sends itself: subject and both parts. */
+export interface RenderedEmail {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+/** Both parts of a layout. Throws if the link is not an http(s) address. */
+export function renderEmail(layout: EmailLayout): RenderedEmail {
+  return {
+    subject: layout.title,
+    html: renderEmailDocument(layout),
+    text: renderEmailText(layout),
+  };
+}
