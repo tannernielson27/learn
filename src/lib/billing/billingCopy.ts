@@ -82,6 +82,10 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
 
   switch (state.kind) {
     case "free":
+    // A semester pass or a Program grant reads as free access until #661/#664 word it.
+    case "semester":
+    case "program_trial":
+    case "program":
       // Nothing to pay and nothing to manage, for anyone: no price, no button, no "ask".
       return { lines: ["This workspace has free access. There is nothing to pay."], action: null };
     case "trial": {

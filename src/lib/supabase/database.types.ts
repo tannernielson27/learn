@@ -11,8 +11,11 @@ export type Database = {
           id: string;
           kind: string;
           org_id: string;
+          plan: string | null;
           reason: string | null;
           revoked_at: string | null;
+          source_ref: string | null;
+          teacher_cap: number | null;
         };
         Insert: {
           created_at?: string;
@@ -21,8 +24,11 @@ export type Database = {
           id?: string;
           kind: string;
           org_id: string;
+          plan?: string | null;
           reason?: string | null;
           revoked_at?: string | null;
+          source_ref?: string | null;
+          teacher_cap?: number | null;
         };
         Update: {
           created_at?: string;
@@ -31,8 +37,11 @@ export type Database = {
           id?: string;
           kind?: string;
           org_id?: string;
+          plan?: string | null;
           reason?: string | null;
           revoked_at?: string | null;
+          source_ref?: string | null;
+          teacher_cap?: number | null;
         };
         Relationships: [
           {
@@ -2804,11 +2813,14 @@ export type Database = {
         Returns: {
           cancel_at_period_end: boolean;
           current_period_end: string;
+          grant_ends_at: string;
           grant_kind: string;
           has_access: boolean;
           is_founder: boolean;
+          plan: string;
           source: string;
           status: string;
+          teacher_cap: number;
           trial_end: string;
         }[];
       };

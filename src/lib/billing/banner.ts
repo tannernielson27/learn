@@ -179,6 +179,10 @@ export function billingBanner(
     case "none":
       return noAccessBanner(access, state.status, options, banner);
     case "free":
+    // A semester pass or a Program grant is treated as free access until #661/#664 word it.
+    case "semester":
+    case "program_trial":
+    case "program":
       return null;
   }
 }

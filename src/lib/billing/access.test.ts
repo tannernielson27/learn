@@ -23,7 +23,13 @@ describe("toWorkspaceAccess", () => {
   it.each(["exempt", "grandfathered", "beta"] as const)("is free on a %s grant", (grant) => {
     expect(
       toWorkspaceAccess({ ...NONE, has_access: true, source: "grant", grant_kind: grant }),
-    ).toEqual({ hasAccess: true, canManage: true, state: { kind: "free", grant } });
+    ).toEqual({
+      hasAccess: true,
+      canManage: true,
+      plan: null,
+      teacherCap: 10,
+      state: { kind: "free", grant },
+    });
   });
 
   it("is free on a grant even with a subscription", () => {
@@ -88,6 +94,8 @@ describe("toWorkspaceAccess", () => {
     expect(toWorkspaceAccess(row)).toEqual({
       hasAccess: true,
       canManage: true,
+      plan: null,
+      teacherCap: 10,
       state: { kind: "payment_failed", periodEndsAt: END },
     });
   });
@@ -98,6 +106,8 @@ describe("toWorkspaceAccess", () => {
       expect(toWorkspaceAccess({ ...NONE, status })).toEqual({
         hasAccess: false,
         canManage: true,
+        plan: null,
+        teacherCap: 10,
         state: { kind: "none", status },
       });
     },
@@ -135,7 +145,81 @@ describe("toWorkspaceAccess", () => {
       current_period_end: END,
       cancel_at_period_end: false,
       is_founder: false,
+      plan: "team",
+      teacher_cap: 5,
+      grant_ends_at: "",
     };
     expect(toWorkspaceAccess(generated)?.state.kind).toBe("active");
+  });
+
+  it.each(["semester", "program_trial", "program"] as const)(
+    "is a %s grant, with when it ends and the teacher cap",
+    (grant) => {
+      const row = {
+        ...NONE,
+        has_access: true,
+        source: "grant",
+        grant_kind: grant,
+        plan: grant === "semester" ? "team" : "program",
+        teacher_cap: grant === "semester" ? 5 : 40,
+        grant_ends_at: END,
+      };
+      expect(toWorkspaceAccess(row)).toEqual({
+        hasAccess: true,
+        canManage: true,
+        plan: grant === "semester" ? "team" : "program",
+        teacherCap: grant === "semester" ? 5 : 40,
+        state: { kind: grant, endsAt: END, teacherCap: grant === "semester" ? 5 : 40 },
+      });
+    },
+  );
+
+  it("is a program grant with no end, and a cap of 10 when the row has none", () => {
+    expect(
+      toWorkspaceAccess({ ...NONE, has_access: true, source: "grant", grant_kind: "program" })
+        ?.state,
+    ).toEqual({ kind: "program", endsAt: null, teacherCap: 10 });
+  });
+
+  it.each([
+    ["individual", 1],
+    ["team", 5],
+    ["program", 80],
+    ["legacy", 10],
+  ] as const)("reads the %s plan and its cap", (plan, cap) => {
+    const access = toWorkspaceAccess({ ...NONE, plan, teacher_cap: cap });
+    expect(access?.plan).toBe(plan);
+    expect(access?.teacherCap).toBe(cap);
+  });
+
+  it("is no plan and 10 teachers for no plan, a plan it does not know, or an older database", () => {
+    expect(toWorkspaceAccess({ ...NONE, plan: null, teacher_cap: 10 })).toMatchObject({
+      plan: null,
+      teacherCap: 10,
+    });
+    expect(toWorkspaceAccess({ ...NONE, plan: "enterprise", teacher_cap: 7 })).toMatchObject({
+      plan: null,
+      teacherCap: 7,
+    });
+    expect(toWorkspaceAccess(NONE)).toMatchObject({ plan: null, teacherCap: 10 });
+  });
+
+  it("keeps a subscription on Team as today's state, with its plan beside it", () => {
+    const row = {
+      ...NONE,
+      has_access: true,
+      source: "subscription",
+      status: "active",
+      current_period_end: END,
+      plan: "team",
+      teacher_cap: 5,
+    };
+    expect(toWorkspaceAccess(row)).toEqual({
+      hasAccess: true,
+      canManage: true,
+      plan: "team",
+      teacherCap: 5,
+      state: { kind: "active", periodEndsAt: END, renews: true },
+    });
   });
 });

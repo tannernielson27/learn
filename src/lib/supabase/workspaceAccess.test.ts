@@ -21,6 +21,9 @@ describe("readWorkspaceAccess", () => {
             current_period_end: "2026-12-03T15:00:00Z",
             cancel_at_period_end: false,
             is_founder: true,
+            plan: "team",
+            teacher_cap: 5,
+            grant_ends_at: null,
           },
         ],
         error: null,
@@ -29,6 +32,8 @@ describe("readWorkspaceAccess", () => {
     expect(access).toEqual({
       hasAccess: true,
       canManage: true,
+      plan: "team",
+      teacherCap: 5,
       state: { kind: "active", periodEndsAt: "2026-12-03T15:00:00Z", renews: true },
     });
   });
