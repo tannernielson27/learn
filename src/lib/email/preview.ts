@@ -8,7 +8,6 @@ import type { ReminderContent } from "@/lib/reminders/reminderEmail";
 import { renderEmailBody } from "./layout";
 import type { Destination } from "@/lib/owner/addPersonState";
 import type { DigestContent } from "@/lib/ownerDigest/digest";
-import { MAGIC_LINK_SUBJECT, magicLinkEmail } from "./templates/magicLink";
 import {
   ownerAccountLinkEmail,
   renderOwnerAccountLinkEmail,
@@ -16,6 +15,9 @@ import {
 } from "./templates/ownerAccountLink";
 import { ownerDigestEmail, renderOwnerDigestEmail } from "./templates/ownerDigest";
 import { ownerInviteEmail, renderOwnerInviteEmail } from "./templates/ownerInvite";
+import { classInviteEmail, renderClassInviteEmail } from "./templates/classInvite";
+import { magicLinkEmail, renderSignInEmail, SAMPLE_SIGN_IN_CODE } from "./templates/magicLink";
+import { renderResetPasswordEmail, resetPasswordEmail } from "./templates/passwordReset";
 import { renderWelcomeEmail, welcomeEmail, type WelcomeRole } from "./templates/welcome";
 import {
   renderWorkspaceInviteEmail,
@@ -26,6 +28,8 @@ import {
 export interface EmailPreview {
   id:
     | "magic-link"
+    | "password-reset"
+    | "class-invite"
     | "welcome-student"
     | "welcome-teacher"
     | "workspace-invite"
@@ -40,12 +44,14 @@ export interface EmailPreview {
   subject: string;
   /** The layout table, escaped, for rendering inside the preview page. */
   bodyHtml: string;
-  /** The plain-text part, or null when the app does not control it. */
-  text: string | null;
+  /** The plain-text part. Every message is the app's own since #686, so each has one. */
+  text: string;
 }
 
 const ORIGIN = "https://learn.example";
-const SAMPLE_SIGN_IN_LINK = `${ORIGIN}/auth/confirm?next=%2Flearn&token_hash=sample-token-hash&type=email`;
+const SAMPLE_SIGN_IN_LINK = `${ORIGIN}/auth/confirm?next=%2Fauthor&token_hash=sample-token-hash&type=email`;
+const SAMPLE_RESET_LINK = `${ORIGIN}/auth/confirm?next=%2Faccount%2Fpassword%3Fnext%3D%252Fauthor&token_hash=sample-token-hash&type=email`;
+const SAMPLE_INVITE_LINK = `${ORIGIN}/auth/confirm?next=%2Flearn&token_hash=sample-token-hash&type=email`;
 
 const SAMPLE_REMINDER = {
   title: "Week 5: Heart failure & fluid balance",
@@ -170,9 +176,23 @@ export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   {
     id: "magic-link",
     name: "Sign-in link",
-    subject: MAGIC_LINK_SUBJECT,
+    subject: renderSignInEmail(SAMPLE_SIGN_IN_LINK, SAMPLE_SIGN_IN_CODE).subject,
     bodyHtml: renderEmailBody(magicLinkEmail(SAMPLE_SIGN_IN_LINK)),
-    text: null,
+    text: renderSignInEmail(SAMPLE_SIGN_IN_LINK, SAMPLE_SIGN_IN_CODE).text,
+  },
+  {
+    id: "password-reset",
+    name: "Password reset",
+    subject: renderResetPasswordEmail(SAMPLE_RESET_LINK, SAMPLE_SIGN_IN_CODE).subject,
+    bodyHtml: renderEmailBody(resetPasswordEmail(SAMPLE_RESET_LINK, SAMPLE_SIGN_IN_CODE)),
+    text: renderResetPasswordEmail(SAMPLE_RESET_LINK, SAMPLE_SIGN_IN_CODE).text,
+  },
+  {
+    id: "class-invite",
+    name: "Class invite",
+    subject: renderClassInviteEmail(SAMPLE_INVITE_LINK, SAMPLE_SIGN_IN_CODE).subject,
+    bodyHtml: renderEmailBody(classInviteEmail(SAMPLE_INVITE_LINK, SAMPLE_SIGN_IN_CODE)),
+    text: renderClassInviteEmail(SAMPLE_INVITE_LINK, SAMPLE_SIGN_IN_CODE).text,
   },
   welcomePreview("welcome-student", "Welcome, student", "student", "/learn"),
   welcomePreview("welcome-teacher", "Welcome, teacher", "teacher", "/author"),

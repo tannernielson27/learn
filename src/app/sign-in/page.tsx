@@ -7,6 +7,7 @@ import { SIGN_UP_PATH } from "@/lib/auth/accountPaths";
 import { readDemoAccount } from "@/lib/auth/demoAccount";
 import { safeNextPath } from "@/lib/auth/nextPath";
 import {
+  requestPasswordReset,
   requestSignInLink,
   signInAsDemo,
   signInWithEmailPassword,
@@ -39,6 +40,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
         <SignInPanel
           passwordAction={signInWithEmailPassword}
           linkAction={requestSignInLink}
+          resetAction={requestPasswordReset}
           codeAction={verifySignInCode}
           next={next}
           linkError={linkError}

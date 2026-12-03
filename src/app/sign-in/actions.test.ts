@@ -10,6 +10,8 @@ import {
 import type { MemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
 import { RateLimitUnavailableError } from "@/lib/rateLimit/store";
 import { EmailError, type EmailMessage } from "@/lib/email";
+import { MAGIC_LINK_SUBJECT } from "@/lib/email/templates/magicLink";
+import { PASSWORD_RESET_SUBJECT } from "@/lib/email/templates/passwordReset";
 import { WELCOME_SUBJECT } from "@/lib/email/templates/welcome";
 import { ceilingAlertPayload } from "@/lib/observability/ceilingAlert";
 
@@ -36,7 +38,7 @@ const SENTRY_DSN = "https://0123456789abcdef0123456789abcdef@o0.ingest.us.sentry
  *
  * The other thing pinned here is what #139 turns on: the result the caller sees must not say
  * whether an address has an account. So most of these tests assert not what one path returns but
- * that two paths return the same thing — and the counters are checked through `signInWithOtp`,
+ * that two paths return the same thing — and the counters are checked through `generateLink`,
  * which is the only place a refusal shows at all.
  */
 
@@ -53,6 +55,18 @@ vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 vi.mock("@/lib/http/siteOrigin", () => ({
   canonicalSiteOrigin: () => "https://canonical.example",
 }));
+
+// #686: the email is made and sent after the answer. Started at once here, so a test can count
+// what reached Supabase straight away, and awaited with `settle()` where it reads the outcome.
+const scheduled: Promise<unknown>[] = [];
+vi.mock("next/server", () => ({
+  after: (task: () => Promise<unknown>) => {
+    scheduled.push(task());
+  },
+}));
+async function settle(): Promise<void> {
+  await Promise.all(scheduled.splice(0));
+}
 
 const redirected = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -89,10 +103,20 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 // #360: the banner's resend makes the link with the admin API and sends it through the app mailer.
-const generateLink = vi.fn(async () => ({
-  data: { properties: { hashed_token: "hash-360" }, user: { id: "user-1" } },
+type LinkError = { status?: number; code?: string };
+const generateLink = vi.fn<
+  (params: { type: string; email: string }) => Promise<{
+    data: { properties: { hashed_token: string; email_otp: string }; user: { id: string } } | null;
+    error: LinkError | null;
+  }>
+>(async () => ({
+  data: { properties: { hashed_token: "hash-360", email_otp: "135790" }, user: { id: "user-1" } },
   error: null,
 }));
+/** #686: the sign-in and reset emails ask for a recovery token; the welcome asks for a magic link. */
+function linksMade(type = "recovery"): number {
+  return generateLink.mock.calls.filter(([params]) => params.type === type).length;
+}
 vi.mock("@/lib/supabase/service", () => ({
   createSupabaseServiceClient: () => ({ auth: { admin: { generateLink } } }),
 }));
@@ -104,9 +128,21 @@ vi.mock("@/lib/email", async (importOriginal) => ({
   getMailer: () => ({ send }),
 }));
 // #684: every send is logged through `sendLoggedEmail`; here the log is the in-memory one.
+// #686: and can be broken, to show an auth email still goes when the log is down.
+let logStoreBroken = false;
 vi.mock("@/lib/supabase/emailLog", async () => {
   const { createMemoryEmailLog } = await import("@/lib/email/memoryLog");
-  return { createEmailLogStore: () => createMemoryEmailLog() };
+  return {
+    createEmailLogStore: () =>
+      logStoreBroken
+        ? {
+            start: async () => {
+              throw new Error("log_email_send: 08006");
+            },
+            finish: async () => {},
+          }
+        : createMemoryEmailLog(),
+  };
 });
 
 // #234: the limiter counts in Postgres; here it counts in the in-memory fake, shared by every call.
@@ -120,6 +156,7 @@ const rateLimitStore = (
 ).sharedRateLimitStore() as MemoryRateLimitStore;
 
 const {
+  requestPasswordReset,
   requestSignInLink,
   resendConfirmation,
   signInAsDemo,
@@ -157,36 +194,45 @@ let inbox = "";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  scheduled.length = 0;
+  logStoreBroken = false;
   rateLimitStore.failWith(null);
   fromNewAddress();
   inbox = newRecipient();
 });
 
 describe("requestSignInLink", () => {
-  it("asks Supabase for a link when the address is under the limit", async () => {
+  it("asks Supabase for a token, after the answer, when the address is under the limit", async () => {
     const result = await requestSignInLink({ status: "idle" }, emailForm(inbox));
     expect(result).toEqual({ status: "sent", email: inbox });
-    expect(signInWithOtp).toHaveBeenCalledTimes(1);
+    expect(linksMade()).toBe(1);
   });
 
-  it("does not ask Supabase to create the account, because sign-up is not self-serve", async () => {
+  it("asks for a recovery token, which makes no account for an unknown address (#139, #686)", async () => {
     await requestSignInLink({ status: "idle" }, emailForm(inbox));
-    expect(signInWithOtp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        options: expect.objectContaining({ shouldCreateUser: false }),
-      }),
-    );
+    expect(generateLink).toHaveBeenCalledExactlyOnceWith({ type: "recovery", email: inbox });
+    expect(signInWithOtp).not.toHaveBeenCalled();
   });
 
-  it("links back on the canonical origin, not the one the request claims (#304)", async () => {
+  it("sends the app's sign-in email: the link on the canonical origin (#304) and the code", async () => {
     await requestSignInLink({ status: "idle" }, emailForm(inbox));
-    expect(signInWithOtp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        options: expect.objectContaining({
-          emailRedirectTo: "https://canonical.example/auth/confirm?next=%2Fauthor",
-        }),
-      }),
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    const message = send.mock.calls[0]![0];
+    expect(message.to).toBe(inbox);
+    expect(message.subject).toBe(MAGIC_LINK_SUBJECT);
+    expect(message.text).toContain(
+      "https://canonical.example/auth/confirm?next=%2Fauthor&token_hash=hash-360&type=email",
     );
+    expect(message.text).toContain("135790");
+  });
+
+  it("still sends when the email log cannot be written (#686)", async () => {
+    logStoreBroken = true;
+    await requestSignInLink({ status: "idle" }, emailForm(inbox));
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(inbox);
   });
 
   it("refuses past the email limit, and never reaches Supabase once it has", async () => {
@@ -196,11 +242,11 @@ describe("requestSignInLink", () => {
       const result = await requestSignInLink({ status: "idle" }, emailForm(to));
       expect(result).toEqual({ status: "sent", email: to });
     }
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_LIMITS.email.attempts);
+    expect(linksMade()).toBe(SIGN_IN_LIMITS.email.attempts);
 
     const refused = await requestSignInLink({ status: "idle" }, emailForm(newRecipient()));
     expect(refused).toEqual({ status: "error", error: SIGN_IN_RATE_LIMITED });
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_LIMITS.email.attempts);
+    expect(linksMade()).toBe(SIGN_IN_LIMITS.email.attempts);
   });
 
   it("spends nothing on an address that never gets past the form", async () => {
@@ -224,36 +270,69 @@ describe("requestSignInLink does not say which addresses have accounts", () => {
    */
   const supabaseAnswers = [
     ["a link really sent", null],
-    ["an address with no account", { status: 422, code: "otp_disabled" }],
-    ["the same, from a GoTrue that answers without a code", { status: 422, code: undefined }],
-    ["a code nobody has seen before", { status: 422, code: "otp_disabled_v2" }],
-    ["Supabase's own per-address limit", { status: 429, code: "over_email_send_rate_limit" }],
+    ["an address with no account", { status: 404, code: "user_not_found" }],
+    ["the same, from a GoTrue that answers without a code", { status: 404, code: undefined }],
+    ["a code nobody has seen before", { status: 422, code: "user_not_found_v2" }],
+    ["Supabase's own limit", { status: 429, code: "over_request_rate_limit" }],
     ["an outage", { status: 500, code: "unexpected_failure" }],
   ] as const;
 
   it.each(supabaseAnswers)("answers %s exactly as every other", async (_name, error) => {
     const to = newRecipient();
-    if (error) signInWithOtp.mockResolvedValueOnce({ error: { ...error } });
+    if (error) generateLink.mockResolvedValueOnce({ data: null, error: { ...error } });
     const result = await requestSignInLink({ status: "idle" }, emailForm(to));
     expect(result).toEqual({ status: "sent", email: to });
     // Every one of them reached Supabase, so they are alike in work done as well as in answer.
-    expect(signInWithOtp).toHaveBeenCalledTimes(1);
+    expect(linksMade()).toBe(1);
+    await settle();
+  });
+
+  it("answers before any of it happens: the token and the email follow the answer", async () => {
+    let release: () => void = () => {};
+    generateLink.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ data: null, error: { status: 404, code: "user_not_found" } });
+        }),
+    );
+    const result = await requestSignInLink({ status: "idle" }, emailForm(inbox));
+    expect(result).toEqual({ status: "sent", email: inbox });
+    release();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("holds even if GoTrue renames the no-account code, because nothing reads it", async () => {
     // `AuthError.code` is typed `ErrorCode | (string & {})`, so a rename would compile and a
-    // function that recognised the old name would quietly stop recognising it. Nothing here
-    // recognises anything, so there is nothing to go stale.
+    // function that recognised the old name would quietly stop recognising it. Nothing in the
+    // answer recognises anything, so there is nothing to go stale.
     const known = await requestSignInLink({ status: "idle" }, emailForm(inbox));
     const stranger = newRecipient();
-    signInWithOtp.mockResolvedValueOnce({ error: { status: 400, code: "renamed_one_day" } });
+    generateLink.mockResolvedValueOnce({
+      data: null,
+      error: { status: 400, code: "renamed_one_day" },
+    });
     const unknown = await requestSignInLink({ status: "idle" }, emailForm(stranger));
     expect({ ...unknown, email: "" }).toEqual({ ...known, email: "" });
   });
 
-  it("logs every Supabase failure with its status and code, and never the address", async () => {
-    signInWithOtp.mockResolvedValueOnce({ error: { status: 500, code: "unexpected_failure" } });
+  it("sends nothing to an address with no account", async () => {
+    generateLink.mockResolvedValueOnce({
+      data: null,
+      error: { status: 404, code: "user_not_found" },
+    });
     await requestSignInLink({ status: "idle" }, emailForm(inbox));
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("logs every Supabase failure with its status and code, and never the address", async () => {
+    generateLink.mockResolvedValueOnce({
+      data: null,
+      error: { status: 500, code: "unexpected_failure" },
+    });
+    await requestSignInLink({ status: "idle" }, emailForm(inbox));
+    await settle();
 
     expect(logged).toHaveBeenCalledTimes(1);
     const line = JSON.stringify(logged.mock.calls[0]);
@@ -264,6 +343,7 @@ describe("requestSignInLink does not say which addresses have accounts", () => {
 
   it("writes nothing to the log when the link really was sent", async () => {
     await requestSignInLink({ status: "idle" }, emailForm(inbox));
+    await settle();
     expect(logged).not.toHaveBeenCalled();
     expect(warned).not.toHaveBeenCalled();
   });
@@ -280,13 +360,13 @@ describe("requestSignInLink limits the caller and the address separately", () =>
     for (let call = 1; call < SIGN_IN_ADDRESS_LIMITS.perCaller.attempts; call += 1) {
       await requestSignInLink({ status: "idle" }, emailForm(inbox));
     }
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
 
     const refused = await requestSignInLink({ status: "idle" }, emailForm(inbox));
     expect(refused).toEqual(accepted);
     expect(refused).toEqual({ status: "sent", email: inbox });
     // Refused means refused: Supabase was not asked again.
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
     // And silently: nothing is logged for the ordinary case of a caller repeating itself.
     expect(warned).not.toHaveBeenCalled();
   });
@@ -297,11 +377,11 @@ describe("requestSignInLink limits the caller and the address separately", () =>
     for (let call = 0; call < SIGN_IN_ADDRESS_LIMITS.overall.attempts * 3; call += 1) {
       await requestSignInLink({ status: "idle" }, emailForm(inbox));
     }
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
 
     fromNewAddress();
     await requestSignInLink({ status: "idle" }, emailForm(inbox));
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts + 1);
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts + 1);
     expect(warned).not.toHaveBeenCalled();
   });
 
@@ -310,13 +390,13 @@ describe("requestSignInLink limits the caller and the address separately", () =>
     for (let call = 0; call < SIGN_IN_ADDRESS_LIMITS.perCaller.attempts; call += 1) {
       await requestSignInLink({ status: "idle" }, emailForm(call % 2 === 0 ? inbox : shouted));
     }
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
 
     expect(await requestSignInLink({ status: "idle" }, emailForm(shouted))).toEqual({
       status: "sent",
       email: inbox,
     });
-    expect(signInWithOtp).toHaveBeenCalledTimes(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
   });
 
   it("holds the ceiling against a flood spread over callers, and logs it without the address", async () => {
@@ -329,7 +409,7 @@ describe("requestSignInLink limits the caller and the address separately", () =>
         email: inbox,
       });
     }
-    expect(signInWithOtp).toHaveBeenCalledTimes(overall.attempts);
+    expect(linksMade()).toBe(overall.attempts);
     expect(warned).not.toHaveBeenCalled();
 
     // One more caller: the ceiling holds, and the answer is still a send.
@@ -338,7 +418,7 @@ describe("requestSignInLink limits the caller and the address separately", () =>
       status: "sent",
       email: inbox,
     });
-    expect(signInWithOtp).toHaveBeenCalledTimes(overall.attempts);
+    expect(linksMade()).toBe(overall.attempts);
 
     // Visible to an operator as a count, and to nobody as a name.
     expect(warned).toHaveBeenCalledTimes(1);
@@ -361,6 +441,83 @@ describe("requestSignInLink limits the caller and the address separately", () =>
     for (const secret of [inbox, local, domain, ip, "user-1"]) {
       expect(payload).not.toContain(secret);
     }
+  });
+});
+
+describe("requestPasswordReset (#686)", () => {
+  function resetForm(email: string, next = "/account/password?next=%2Fauthor"): FormData {
+    const form = new FormData();
+    form.set("email", email);
+    form.set("next", next);
+    return form;
+  }
+
+  it("sends the app's reset email, landing on choosing a password, on the canonical origin", async () => {
+    const result = await requestPasswordReset({ status: "idle" }, resetForm(inbox));
+    expect(result).toEqual({ status: "sent", email: inbox });
+    expect(generateLink).toHaveBeenCalledExactlyOnceWith({ type: "recovery", email: inbox });
+    await settle();
+    const message = send.mock.calls[0]![0];
+    expect(message.subject).toBe(PASSWORD_RESET_SUBJECT);
+    expect(message.text).toContain(
+      "https://canonical.example/auth/confirm?next=%2Faccount%2Fpassword%3Fnext%3D%252Fauthor&token_hash=hash-360&type=email",
+    );
+    expect(message.text).toContain("135790");
+  });
+
+  it("lands on choosing a password even when next names somewhere else", async () => {
+    await requestPasswordReset({ status: "idle" }, resetForm(inbox, "/learn"));
+    await settle();
+    expect(send.mock.calls[0]![0].text).toContain(
+      "next=%2Faccount%2Fpassword%3Fnext%3D%252Flearn&",
+    );
+  });
+
+  it("answers an address with no account exactly as one with, and sends it nothing", async () => {
+    const known = await requestPasswordReset({ status: "idle" }, resetForm(inbox));
+    await settle();
+    const stranger = newRecipient();
+    generateLink.mockResolvedValueOnce({
+      data: null,
+      error: { status: 404, code: "user_not_found" },
+    });
+    const unknown = await requestPasswordReset({ status: "idle" }, resetForm(stranger));
+    await settle();
+    expect({ ...unknown, email: "" }).toEqual({ ...known, email: "" });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("spends the same per-IP budget as the emailed link", async () => {
+    for (let call = 0; call < SIGN_IN_LIMITS.email.attempts; call += 1) {
+      const to = newRecipient();
+      const form = call % 2 === 0 ? resetForm(to) : emailForm(to);
+      const action = call % 2 === 0 ? requestPasswordReset : requestSignInLink;
+      expect(await action({ status: "idle" }, form)).toEqual({ status: "sent", email: to });
+    }
+    expect(await requestPasswordReset({ status: "idle" }, resetForm(newRecipient()))).toEqual({
+      status: "error",
+      error: SIGN_IN_RATE_LIMITED,
+    });
+    expect(linksMade()).toBe(SIGN_IN_LIMITS.email.attempts);
+  });
+
+  it("shares one address's budget with the emailed link, silently", async () => {
+    for (let call = 0; call < SIGN_IN_ADDRESS_LIMITS.perCaller.attempts; call += 1) {
+      await requestSignInLink({ status: "idle" }, emailForm(inbox));
+    }
+    expect(await requestPasswordReset({ status: "idle" }, resetForm(inbox))).toEqual({
+      status: "sent",
+      email: inbox,
+    });
+    expect(linksMade()).toBe(SIGN_IN_ADDRESS_LIMITS.perCaller.attempts);
+  });
+
+  it("refuses a bad address before anything is counted", async () => {
+    expect(await requestPasswordReset({ status: "idle" }, resetForm("nope"))).toEqual({
+      status: "error",
+      error: SIGN_IN_EMAIL_ERROR,
+    });
+    expect(linksMade()).toBe(0);
   });
 });
 
@@ -416,7 +573,7 @@ describe("when the shared rate limiter cannot answer (#234)", () => {
     rateLimitStore.failWith(new RateLimitUnavailableError("PGRST301"));
     const result = await requestSignInLink({ status: "idle" }, emailForm(inbox));
     expect(result).toEqual({ status: "error", error: SIGN_IN_UNAVAILABLE });
-    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(linksMade()).toBe(0);
   });
 
   it("refuses the demo button and never reaches Supabase", async () => {
@@ -445,7 +602,7 @@ describe("when the shared rate limiter cannot answer (#234)", () => {
     });
     const result = await requestSignInLink({ status: "idle" }, emailForm(inbox));
     expect(result).toEqual({ status: "sent", email: inbox });
-    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(linksMade()).toBe(0);
     hit.mockRestore();
   });
 });
@@ -581,7 +738,7 @@ describe("resendConfirmation (#360)", () => {
     signedInAs(inbox, true);
     expect(await resendConfirmation()).toEqual({ status: "sent" });
     expect(generateLink).toHaveBeenCalledWith({ type: "magiclink", email: inbox });
-    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(linksMade()).toBe(0);
     const message = send.mock.calls[0]![0];
     expect(message.to).toBe(inbox);
     expect(message.subject).toBe(WELCOME_SUBJECT);

@@ -26,7 +26,6 @@ import { sendWelcomeEmail } from "@/lib/auth/welcomeEmail";
 import { takeWelcomeEmail } from "@/lib/auth/welcomeLimit";
 import { clipInviteToken, invitePath, STUDENT_HOME } from "@/lib/classes/classes";
 import { readViewer } from "@/lib/classes/viewer";
-import { canonicalSiteOrigin } from "@/lib/http/siteOrigin";
 import { alertCeilingRefusal } from "@/lib/observability/ceilingAlert";
 import { joinClass, resolveClassInvite, type ResolvedInvite } from "@/lib/supabase/classInvites";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -39,16 +38,15 @@ const UNAVAILABLE = "Joining is not working just now. Try again in a moment.";
 
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 
-/** The two admin calls `sendInviteLink` makes, on the service-role client. */
-function adminCalls(service: ServiceClient): InviteLinkDeps {
+/**
+ * What `sendInviteLink` needs, on the service-role client: the admin calls that make the account
+ * and the token, both of which send nothing. The email itself is the app's (#686).
+ */
+function inviteDeps(service: ServiceClient, requestHeaders: RequestHeaders): InviteLinkDeps {
   return {
+    requestHeaders,
     createUser: (params) => service.auth.admin.createUser(params),
-    sendLink: ({ email, redirectTo }) =>
-      service.auth.signInWithOtp({
-        email,
-        // Never creates an account itself: the admin call above is the only thing that does.
-        options: { emailRedirectTo: redirectTo, shouldCreateUser: false },
-      }),
+    generateLink: (params) => service.auth.admin.generateLink(params),
   };
 }
 
@@ -77,7 +75,8 @@ async function takeInviteBudget(
 }
 
 /**
- * The invite page's email form (#205): the only path in the app that creates an account.
+ * The invite page's email form (#205): makes the account if the address has none, then the app
+ * emails the link and code to join (#686).
  *
  * The token is checked first, with the service role, which counts a wrong token against the
  * address. The request is then counted: a valid token against the class's per-caller budget, and
@@ -119,13 +118,9 @@ export async function requestInviteLink(
     return sent;
   }
 
-  const input = {
-    email: parsed.email,
-    classId: invite.classId,
-    token: clipInviteToken(token),
-    origin: canonicalSiteOrigin(requestHeaders),
-  };
-  after(() => sendInviteLink(input, adminCalls(service)));
+  const input = { email: parsed.email, classId: invite.classId, token: clipInviteToken(token) };
+  // The link is built on the canonical origin inside, never this request's Host (#304).
+  after(() => sendInviteLink(input, inviteDeps(service, requestHeaders)));
   return sent;
 }
 

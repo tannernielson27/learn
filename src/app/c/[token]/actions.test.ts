@@ -11,6 +11,7 @@ import {
 import type { MemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
 import { RateLimitUnavailableError } from "@/lib/rateLimit/store";
 import { EmailError, type EmailMessage } from "@/lib/email";
+import { CLASS_INVITE_SUBJECT } from "@/lib/email/templates/classInvite";
 import { WELCOME_SUBJECT } from "@/lib/email/templates/welcome";
 import { ceilingAlertPayload } from "@/lib/observability/ceilingAlert";
 
@@ -71,7 +72,7 @@ const createUser = vi.fn(async (): Promise<Created> => ({
 const signInWithOtp = vi.fn(async () => ({ error: null }));
 const TOKEN_HASH = "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
 const generateLink = vi.fn(async () => ({
-  data: { properties: { hashed_token: TOKEN_HASH }, user: { id: "user-360" } },
+  data: { properties: { hashed_token: TOKEN_HASH, email_otp: "246810" }, user: { id: "user-360" } },
   error: null,
 }));
 // #358: the new account's name, written by the service role on the id createUser returned.
@@ -176,13 +177,17 @@ describe("requestInviteLink", () => {
       email_confirm: true,
       app_metadata: { learn_invite: { class_id: CLASS_ID } },
     });
-    expect(signInWithOtp).toHaveBeenCalledWith({
-      email,
-      options: {
-        emailRedirectTo: "https://learn.example/auth/confirm?next=%2Flearn",
-        shouldCreateUser: false,
-      },
-    });
+    // #686: the admin API makes the token and sends nothing; the app mailer sends the email.
+    expect(generateLink).toHaveBeenCalledWith({ type: "magiclink", email });
+    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    const message = send.mock.calls[0]![0];
+    expect(message.to).toBe(email);
+    expect(message.subject).toBe(CLASS_INVITE_SUBJECT);
+    expect(message.text).toContain(
+      `https://learn.example/auth/confirm?next=%2Flearn&token_hash=${TOKEN_HASH}&type=email`,
+    );
+    expect(message.text).toContain("246810");
   });
 
   it("answers an address that already has an account exactly as a new one", async () => {
@@ -191,12 +196,8 @@ describe("requestInviteLink", () => {
     const answer = await requestInviteLink(TOKEN, { status: "idle" }, emailForm(email));
     expect(answer).toEqual({ status: "sent", email });
     await runScheduled();
-    expect(signInWithOtp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        options: expect.objectContaining({
-          emailRedirectTo: `https://learn.example/auth/confirm?next=%2Fc%2F${TOKEN}`,
-        }),
-      }),
+    expect(send.mock.calls[0]![0].text).toContain(
+      `https://learn.example/auth/confirm?next=%2Fc%2F${TOKEN}&token_hash=${TOKEN_HASH}&type=email`,
     );
   });
 
