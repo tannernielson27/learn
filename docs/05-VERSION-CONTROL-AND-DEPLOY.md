@@ -225,6 +225,12 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 74  | `20261201000200_review_from_live_sessions`      | questions missed in a student's ended class live sessions join the review list (#629)    | **not applied**            |
 | 75  | `20261202000100_ai_variants`                    | author-only variant columns on items; an unconfirmed key never publishes (#623)          | **not applied**            |
 | 76  | `20261203000100_plans`                          | plans and teacher caps; invites read the cap (#659)                                      | **not applied**            |
+| 80  | `20261206000100_email_log`                      | one row per email sent, its status, and suppressed addresses (#684, ADR 0021)            | **not applied**            |
+| 81  | `20261206000200_platform_owners`                | platform owners for the owner-only People page; Add a person (#687, ADR 0021)            | **not applied**            |
+| 82  | `20261206000300_audit_events`                   | append-only audit trail of owner, workspace, role and grant changes (#688, ADR 0021)     | **not applied**            |
+| 83  | `20261206000400_owner_grants`                   | free access given and revoked from the People page (#689, ADR 0021)                      | **not applied**            |
+
+Rows 77–79 are reserved by open pull requests for #663, #664 and #665 (`20261204000100_offer_codes`, `20261204000200_program_grants`, `20261205000100_access_reminders`, ADR 0020) and are added with them; rows 80–83 are reserved for S18 (ADR 0021).
 
 Checked 2026-09-24 with `pnpm exec supabase migration list --linked`: rows 1–38 are applied to `vauokqoyvewtzubqajgh`, local and remote histories match (rows 4–21 were pushed on 2026-09-22 and 23, row 22 straight after #214 merged, row 23 straight after #220, row 24 straight after #222, row 25 straight after #224, row 26 straight after #226, row 27 straight after #228, row 28 straight after #230, row 29 straight after #245, row 30 after #247 and row 31 after #251 and row 32 after #254 and row 33 after #255 and row 34 after #257 and row 35 after #258 and row 36 after #261, all on 2026-09-24; the owner pushed row 37 (#284) on 2026-09-26, about a day after its merge, because the permission classifier refused the orchestrator's push, and row 38 straight after #286 the same day). Checked 2026-09-26. Re-run that command before trusting this column; a new row is **not applied** until someone pushes it.
 
@@ -349,6 +355,8 @@ pnpm exec supabase db reset     # drops, recreates, applies all migrations in or
 
 ### 7.6 Adding a colleague: by invitation in the app, or by hand to the shared workspace
 
+> **ADR 0021 replaces the by-hand steps below once S18 ships**: the owner adds and removes people in the shared workspace on the owner-only People page (`/owner/people`, #687, #688), which emails them, and `make_instructor` is kept one release as a fallback. Until then, follow this section.
+
 Accounts are self-serve since Sprint 13 (ADR 0009, #361): a teacher signs up at `/sign-up` and gets a workspace (org) of their own, and a student signs up there or through a class invite and joins a class by link, QR code or class code. None of that needs the owner. The owner steps that open sign-up are in §7.12 (#359): the Turnstile widget and its two variables, and the hosted Auth settings.
 
 **What the app does now (ADR 0010).** A teacher in a workspace they made by signing up adds a colleague themselves, with no owner step:
@@ -401,6 +409,8 @@ A class invite never demotes anyone. An instructor who opens one is told they al
 Removing a student from a roster is recorded in `private.class_removals`, so the invite link they still hold will not let them back in. To let a removed student rejoin, delete their row in the SQL editor, then send them the link again: `delete from private.class_removals where profile_id = (select id from auth.users where lower(email) = lower('student@example.com'));`
 
 ### 7.7 Email through Resend from learnursing.app (#206)
+
+> **ADR 0021 replaces the GoTrue templates below once S18 ships**: every email, the sign-in link and code, password reset and class invite included, leaves from the app's Resend mailer, is logged in `private.email_log`, and a signed Resend webhook records bounces and complaints (#684 to #686). The GoTrue templates stay one release as a fallback, then are removed. Until then, follow this section.
 
 > **Status 2026-11-16:** sending moved from `info.tannernielson.com` to `learnursing.app`. Both Supabase projects send Auth mail as `LeaRN <noreply@learnursing.app>`, tested with a delivered recovery email from each. Vercel `EMAIL_FROM` is set for Production and Preview and takes effect on the next deploy. Keep the old Resend domain until a production deploy has sent app mail from the new sender, then delete it and the `learn-production` key, which only sends from the old domain.
 
