@@ -4,7 +4,7 @@ import type { AccountSectionProps } from "../accountSection";
 export function EmailSection({ viewer }: AccountSectionProps) {
   return (
     <p className="text-ink-2">
-      You sign in with <span className="break-all font-medium text-ink-1">{viewer.email}</span>.
+      You sign in with <span className="font-medium break-words text-ink-1">{viewer.email}</span>.
     </p>
   );
 }
