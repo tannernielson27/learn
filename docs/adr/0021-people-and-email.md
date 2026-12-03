@@ -89,14 +89,14 @@ Facts in the code that shape the decision:
 | Issue | Part                                                                                                                        |
 | ----- | --------------------------------------------------------------------------------------------------------------------------- |
 | #683  | This ADR and the reserved rows in docs/05 §7.2.                                                                             |
-| #684  | `private.email_log`, `private.email_suppressions` and the mailer writing to them (`20261206000100_email_log`).              |
+| #684  | `private.email_log`, `private.email_suppressions` and the mailer writing to them (`20261207000100_email_log`).              |
 | #685  | The signed Resend webhook, statuses and `private.email_suppressions`.                                                       |
 | #686  | One sender: sign-in link and code, password reset and class invite through the app mailer.                                  |
-| #687  | The owner page, `private.platform_owners` and Add a person, replacing `make_instructor` (`20261206000200_platform_owners`). |
-| #688  | Per-person actions, `private.audit_events` and the daily digest (`20261206000300_audit_events`).                            |
-| #689  | Free access on the People page, with an email (`20261206000400_owner_grants`).                                              |
+| #687  | The owner page, `private.platform_owners` and Add a person, replacing `make_instructor` (`20261207000200_platform_owners`). |
+| #688  | Per-person actions, `private.audit_events` and the daily digest (`20261207000300_audit_events`).                            |
+| #689  | Free access on the People page, with an email (`20261207000400_owner_grants`).                                              |
 
-Added: `private.email_suppressions` is made with `private.email_log` in `20261206000100_email_log` (#684), so #685 needs no migration of its own; the four rows reserved in docs/05 §7.2 are the ones known today.
+Added: `private.email_suppressions` is made with `private.email_log` in `20261207000100_email_log` (#684), so #685 needs no migration of its own; the four rows reserved in docs/05 §7.2 are the ones known today.
 
 ## Consequences
 

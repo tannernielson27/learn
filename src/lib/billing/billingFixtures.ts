@@ -15,6 +15,11 @@ export interface BillingFixture {
 
 const TRIAL_END = "2026-11-03T15:00:00Z";
 const PERIOD_END = "2026-12-03T15:00:00Z";
+// Midnight in Mountain time on 1 May is still 30 April there.
+const PASS_END = "2027-05-01T05:00:00Z";
+// A contract through 31 August 2027 ends at midnight MDT; a Program trial ends 30 days on.
+const PROGRAM_END = "2027-09-01T06:00:00Z";
+const PROGRAM_TRIAL_END = "2027-01-02T15:00:00Z";
 
 export const BILLING_FIXTURES = {
   free: {
@@ -124,6 +129,54 @@ export const BILLING_FIXTURES = {
     },
     configured: true,
     trialAvailable: false,
+  },
+  semester: {
+    label: "Semester pass",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "team",
+      teacherCap: 5,
+      state: { kind: "semester", endsAt: PASS_END, teacherCap: 5 },
+    },
+    configured: true,
+    trialAvailable: false,
+  },
+  "semester-individual": {
+    label: "Semester pass, Individual plan, a colleague's view",
+    access: {
+      hasAccess: true,
+      canManage: false,
+      plan: "individual",
+      teacherCap: 1,
+      state: { kind: "semester", endsAt: PASS_END, teacherCap: 1 },
+    },
+    configured: true,
+    trialAvailable: false,
+  },
+  program: {
+    label: "A Program contract",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "program",
+      teacherCap: 40,
+      state: { kind: "program", endsAt: PROGRAM_END, teacherCap: 40 },
+    },
+    configured: true,
+    trialAvailable: false,
+  },
+  "program-trial": {
+    label: "A Program trial",
+    access: {
+      hasAccess: true,
+      canManage: true,
+      plan: "program",
+      teacherCap: 15,
+      state: { kind: "program_trial", endsAt: PROGRAM_TRIAL_END, teacherCap: 15 },
+    },
+    configured: true,
+    trialAvailable: true,
   },
   colleague: {
     label: "A colleague's view",

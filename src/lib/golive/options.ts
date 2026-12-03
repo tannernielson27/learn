@@ -19,8 +19,11 @@ Environment (never pass secrets as flags; they end up in shell history):
                             and whether the sign-up CAPTCHA has both Turnstile keys
   SUPABASE_ACCESS_TOKEN     a personal access token, to check the hosted Auth URLs, template,
                             public sign-up, password length and anonymous sign-ins
+  STRIPE_SECRET_KEY         a Stripe key that can read Prices and Webhook Endpoints, to check
+                            the nine catalog prices and the webhook's events. Live for production,
+                            a sandbox key for anything else; .env.local is never read
 
-Read-only: it runs SELECTs and GETs, never writes, and prints no secret. Docs: docs/05 "Go-live".`;
+Read-only: it runs SELECTs, GETs and Stripe lists, never writes, and prints no secret. Docs: docs/05 "Go-live".`;
 
 const REF = /^[a-z0-9]{20}$/;
 
@@ -36,6 +39,8 @@ export interface CliOptions {
   healthToken: string | null;
   /** `SUPABASE_ACCESS_TOKEN`, for reading a hosted project's Auth config (#307). */
   managementToken: string | null;
+  /** `STRIPE_SECRET_KEY`, for reading the Stripe catalog and webhook endpoints (#669). */
+  stripeKey: string | null;
 }
 
 function siteUrl(value: string | undefined): string {
@@ -80,6 +85,7 @@ export function readOptions(
   });
   const healthToken = blank(env.GOLIVE_HEALTH_TOKEN);
   const managementToken = blank(env.SUPABASE_ACCESS_TOKEN);
+  const stripeKey = blank(env.STRIPE_SECRET_KEY);
   if (values.help) {
     return {
       help: true,
@@ -89,6 +95,7 @@ export function readOptions(
       publishableKey: null,
       healthToken,
       managementToken,
+      stripeKey,
     };
   }
   return {
@@ -99,6 +106,7 @@ export function readOptions(
     publishableKey: blank(values["publishable-key"]) ?? blank(env.GOLIVE_PUBLISHABLE_KEY),
     healthToken,
     managementToken,
+    stripeKey,
   };
 }
 

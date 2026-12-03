@@ -123,7 +123,7 @@ The parts, in milestone S17 (docs/open-issues.md):
 | #660  | Six Stripe prices and a lookup-key map; `learn_monthly_v1` kept as Team monthly.                                              |
 | #661  | The plan picker and cap checks at Checkout: Individual or Team, monthly or annual.                                            |
 | #662  | Upgrade Individual to Team and monthly to annual, with proration.                                                             |
-| #663  | Semester pass through a single-use code, and its one-time Checkout (`20261204000100_offer_codes`).                            |
+| #663  | Semester pass through a single-use code, and its one-time Checkout (`20261204000300_offer_codes`).                            |
 | #664  | Program trials and contracts, made by `scripts/program.mjs` (`20261204000200_program_grants`).                                |
 | #665  | Reminders before a pass, trial or contract ends (`20261205000100_access_reminders`).                                          |
 | #666  | Program invoices through Stripe Invoicing, net 30, and the selling runbook.                                                   |

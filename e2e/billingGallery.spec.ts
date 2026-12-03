@@ -14,6 +14,10 @@ const STATES = [
   ["payment-failed", "A payment did not go through.", "Manage billing"],
   ["start-trial", "Both start with a 7-day free trial", "Start your free trial"],
   ["subscribe", "Choose a plan to subscribe.", "Subscribe"],
+  ["semester", "Semester pass, ends 30 April.", null],
+  ["semester-individual", "Your plan: Individual plan, for 1 teacher.", null],
+  ["program", "Program, through 31 August 2027, up to 40 teachers.", null],
+  ["program-trial", "Program trial, ends 2 January 2027, up to 15 teachers.", null],
   ["colleague", "The person who started this workspace manages billing.", null],
   ["not-configured", "This workspace does not have a subscription.", null],
 ] as const;
@@ -37,8 +41,11 @@ for (const [state, text, button] of STATES) {
       await expect(section.getByRole("button")).toHaveCount(0);
     }
     await expect(section).not.toContainText(
-      /beta|grandfather|founder|member|seat|semester|10 teachers|\$39\.99 a month for up to 10/i,
+      /beta|grandfather|founder|member|seat|10 teachers|\$39\.99 a month for up to 10/i,
     );
+    // Only a workspace on a semester pass is told of one; no state names its price.
+    if (!state.startsWith("semester")) await expect(section).not.toContainText(/semester/i);
+    await expect(section).not.toContainText(/\$69|\$199/);
 
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations).toEqual([]);
@@ -102,4 +109,35 @@ test("a refused press reads as one sentence, announced, and the button comes bac
     "Not in the gallery.",
   );
   await expect(demo.getByRole("button", { name: "Start your free trial" })).toBeEnabled();
+});
+
+// Have a code? (#663): closed, quiet, no price; opened, one labelled field and one button, and
+// the answer read out as one sentence.
+test("Have a code? opens to one field and one button, and reads its answer out", async ({
+  page,
+}) => {
+  await page.goto("/gallery/billing?state=start-trial");
+  const demo = page.getByTestId("billing-demo");
+  await expect(demo).toHaveAttribute("data-hydrated", "true");
+  const section = demo.getByRole("region", { name: "Billing" });
+  const summary = section.getByText("Have a code?", { exact: true });
+  await expect(summary).toBeVisible();
+  await expect(section.getByLabel("Code", { exact: true })).toBeHidden();
+  expect((await summary.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+  await summary.click();
+  const field = section.getByLabel("Code", { exact: true });
+  await expect(field).toBeVisible();
+  await field.fill("SEM-7K3M-9QRT-2VWX");
+  const use = section.getByRole("button", { name: "Use code", exact: true });
+  expect((await use.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await use.click();
+  await expect(section.getByRole("alert")).toHaveText("Not in the gallery.");
+  await expect(section).not.toContainText(/\$69|\$199|semester/i);
+
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
 });
