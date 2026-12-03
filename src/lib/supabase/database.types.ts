@@ -15,6 +15,7 @@ export type Database = {
           reason: string | null;
           revoked_at: string | null;
           source_ref: string | null;
+          starts_on: string | null;
           teacher_cap: number | null;
         };
         Insert: {
@@ -28,6 +29,7 @@ export type Database = {
           reason?: string | null;
           revoked_at?: string | null;
           source_ref?: string | null;
+          starts_on?: string | null;
           teacher_cap?: number | null;
         };
         Update: {
@@ -41,6 +43,7 @@ export type Database = {
           reason?: string | null;
           revoked_at?: string | null;
           source_ref?: string | null;
+          starts_on?: string | null;
           teacher_cap?: number | null;
         };
         Relationships: [
@@ -2175,6 +2178,13 @@ export type Database = {
         }[];
       };
       extend_item_timer: { Args: { target: string }; Returns: undefined };
+      extend_program: {
+        Args: { p_ends: string; p_founder_email: string };
+        Returns: {
+          expires_at: string;
+          status: string;
+        }[];
+      };
       fail_assignment_reminder: {
         Args: { error_kind: string; retry_in_seconds?: number; target: string };
         Returns: string;
@@ -2182,6 +2192,37 @@ export type Database = {
       fill_review_from_assignments: {
         Args: { student: string };
         Returns: number;
+      };
+      grant_program: {
+        Args: {
+          p_band: string;
+          p_contract_ref: string;
+          p_created_by: string;
+          p_ends: string;
+          p_founder_email: string;
+          p_note: string;
+          p_starts: string;
+          p_teacher_cap: number;
+        };
+        Returns: {
+          expires_at: string;
+          grant_id: string;
+          status: string;
+        }[];
+      };
+      grant_program_trial: {
+        Args: {
+          p_band: string;
+          p_created_by: string;
+          p_founder_email: string;
+          p_note: string;
+          p_teacher_cap: number;
+        };
+        Returns: {
+          expires_at: string;
+          grant_id: string;
+          status: string;
+        }[];
       };
       hit_rate_limit: {
         Args: {
@@ -2278,6 +2319,25 @@ export type Database = {
           redeemed_org: string;
           revoked_at: string;
           state: string;
+          workspace_name: string;
+        }[];
+      };
+      list_program_grants: {
+        Args: never;
+        Returns: {
+          contract_ref: string;
+          created_at: string;
+          expires_at: string;
+          founder_email: string;
+          granted_by: string;
+          id: string;
+          kind: string;
+          note: string;
+          org_id: string;
+          revoked_at: string;
+          starts_on: string;
+          state: string;
+          teacher_cap: number;
           workspace_name: string;
         }[];
       };
@@ -2544,6 +2604,18 @@ export type Database = {
           step: number;
         }[];
       };
+      program_workspace: {
+        Args: { p_founder_email: string };
+        Returns: {
+          cancel_at_period_end: boolean;
+          livemode: boolean;
+          org_id: string;
+          subscription_counts: boolean;
+          subscription_id: string;
+          subscription_status: string;
+          workspace_name: string;
+        }[];
+      };
       question_answers: {
         Args: { target_item: string };
         Returns: {
@@ -2730,6 +2802,13 @@ export type Database = {
         }[];
       };
       revoke_org_invite: { Args: { p_invite: string }; Returns: string };
+      revoke_program: {
+        Args: { p_founder_email: string };
+        Returns: {
+          grants_revoked: number;
+          status: string;
+        }[];
+      };
       rotate_class_invite: { Args: { target_class: string }; Returns: string };
       save_attempt_response: {
         Args: { answer: Json; target_attempt: string; target_item: string };

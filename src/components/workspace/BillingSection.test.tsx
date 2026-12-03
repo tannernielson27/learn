@@ -35,6 +35,28 @@ describe("BillingSection", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("a Program contract: its last day and teachers, and no Stripe button", () => {
+    setup("program");
+    expect(section()).toHaveTextContent("Program, through 31 August 2027, up to 40 teachers.");
+    expect(section()).not.toHaveTextContent(/\$|subscri|founder|started this workspace/i);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("a Program trial: when it ends, and no Stripe button", () => {
+    setup("program-trial");
+    expect(section()).toHaveTextContent("Program trial, ends 2 January 2027, up to 15 teachers.");
+    expect(section()).not.toHaveTextContent(/\$|card|subscri/i);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("every teacher in a Program workspace reads the same line", () => {
+    setup("program", { canManage: false });
+    expect(section()).toHaveTextContent(
+      /^BillingProgram, through 31 August 2027, up to 40 teachers\.$/,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("a trial: when it ends, and Manage billing", () => {
     setup("trial");
     expect(section()).toHaveTextContent("Your free trial ends on 3 November 2026.");
