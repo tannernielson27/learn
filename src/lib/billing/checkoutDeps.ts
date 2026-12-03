@@ -5,6 +5,7 @@ import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { checkOfferCode, grantSemesterPass } from "@/lib/supabase/offerCodes";
 import { countTeachersAndPendingInvites, readFounderId } from "@/lib/supabase/workspace";
 import { supabaseBillingStore } from "./billingStore";
+import type { PlanChangeDeps } from "./changePlan";
 import type { BillingDeps, SemesterDeps } from "./checkout";
 import { takeOfferCodeAttempt } from "./offerCodeLimit";
 import { takeBillingSession } from "./sessionLimit";
@@ -68,5 +69,24 @@ export function semesterDeps(
     ...billingDeps(input),
     allowCode: () => takeOfferCodeAttempt(input.requestHeaders),
     checkCode: (userId, code) => checkOfferCode(createSupabaseServiceClient(), userId, code),
+  };
+}
+
+/**
+ * Switching plans (#662): the Billing section's founder read, rate limit (`takeBillingSession`),
+ * store and log, with the full Stripe client, which also updates the subscription.
+ */
+export function planChangeDeps(input: Parameters<typeof billingDeps>[0]): PlanChangeDeps {
+  const { config, store, log: logTo, founderId, allow } = billingDeps(input);
+  return {
+    config,
+    store,
+    log: logTo,
+    founderId,
+    allow,
+    stripe: () => {
+      if (!config) throw new Error("billing is not configured");
+      return createStripeClient(config);
+    },
   };
 }

@@ -311,6 +311,31 @@ describe("handleStripeWebhook: what it does", () => {
     expect(db.rows.get(ORG)?.status).toBe("past_due");
   });
 
+  it("syncs a new price from customer.subscription.updated, so the plan follows (#662)", async () => {
+    const { deps, db, state } = harness();
+    state.subscriptions = [
+      subscription({ status: "active", trial_end: null, lookupKey: "learn_individual_monthly_v1" }),
+    ];
+    await handleStripeWebhook(signed(subscriptionEvent("customer.subscription.created")), deps);
+    expect(db.rows.get(ORG)?.price_lookup_key).toBe("learn_individual_monthly_v1");
+
+    // Switched to Team annual in the app (or by the owner in Stripe): the price is swapped.
+    state.subscriptions = [
+      subscription({ status: "active", trial_end: null, lookupKey: "learn_team_annual_v1" }),
+    ];
+    const response = await handleStripeWebhook(
+      signed(subscriptionEvent("customer.subscription.updated")),
+      deps,
+    );
+    expect(response.status).toBe(200);
+    // private.org_plan reads this key through private.billing_prices: Team, 5 teachers.
+    expect(db.rows.get(ORG)).toMatchObject({
+      status: "active",
+      price_lookup_key: "learn_team_annual_v1",
+    });
+    expect(db.writes).toHaveLength(2);
+  });
+
   it("answers 500 and leaves the event unclaimed when the sync fails, so the retry runs", async () => {
     const { deps, claim, claimed, db, log, stripe } = harness();
     const retrieve = stripe.reader.customers.retrieve;

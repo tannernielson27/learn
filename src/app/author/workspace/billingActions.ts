@@ -1,17 +1,24 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { BillingActionState } from "@/components/workspace/BillingSection";
 import { requireAuthor } from "@/lib/authoring/session";
-import { BILLING_REFUSAL_MESSAGES, overCapMessage } from "@/lib/billing/billingCopy";
+import {
+  BILLING_REFUSAL_MESSAGES,
+  overCapMessage,
+  PLAN_CHANGE_MESSAGES,
+  planChangedMessage,
+} from "@/lib/billing/billingCopy";
+import { changePlan } from "@/lib/billing/changePlan";
 import {
   openPortal,
   startCheckout,
   startSemesterCheckout,
   type BillingOutcome,
 } from "@/lib/billing/checkout";
-import { billingDeps, semesterDeps } from "@/lib/billing/checkoutDeps";
+import { billingDeps, planChangeDeps, semesterDeps } from "@/lib/billing/checkoutDeps";
 import { parseCheckoutChoice } from "@/lib/billing/plans";
 import { parseOfferCodeInput } from "@/lib/billing/semester";
 import { WORKSPACE_PATH } from "@/lib/workspace/workspace";
@@ -80,4 +87,33 @@ export async function redeemOfferCodeAction(
   return answer(
     await startSemesterCheckout(caller, parseOfferCodeInput(formData), semesterDeps(input)),
   );
+}
+
+/**
+ * Switch plans (#662, ADR 0020): Switch to Team, Switch to annual. The form sends the plan and
+ * cadence it switches to, checked with zod exactly as Checkout's are (Individual or Team, monthly
+ * or yearly, never a semester). `changePlan` counts the press (`takeBillingSession`), reads the
+ * founder again, makes upgrades only, and swaps the subscription's price in Stripe. On success the
+ * page is drawn again with the new plan and a line that says so; nothing leaves for Stripe.
+ */
+export async function changePlanAction(
+  _previous: BillingActionState,
+  formData: FormData,
+): Promise<BillingActionState> {
+  const { caller, input } = await verifiedCaller();
+  const choice = parseCheckoutChoice(formData);
+  if (!choice) return { status: "error", error: BILLING_REFUSAL_MESSAGES.invalid_choice };
+  const outcome = await changePlan(caller, choice, planChangeDeps(input));
+  if (!outcome.ok) {
+    const reason = outcome.reason;
+    return {
+      status: "error",
+      error:
+        reason in PLAN_CHANGE_MESSAGES
+          ? PLAN_CHANGE_MESSAGES[reason as keyof typeof PLAN_CHANGE_MESSAGES]
+          : BILLING_REFUSAL_MESSAGES[reason as keyof typeof BILLING_REFUSAL_MESSAGES],
+    };
+  }
+  revalidatePath(WORKSPACE_PATH);
+  return { status: "done", message: planChangedMessage(outcome.choice) };
 }

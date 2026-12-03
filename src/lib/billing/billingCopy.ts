@@ -22,7 +22,10 @@ import {
   PLAN_TEACHER_CAPS,
   type CheckoutCadence,
 } from "./plans";
+import type { PlanChangeRefusal } from "./planChange";
+import type { CheckoutChoice } from "./plans";
 import type { Plan } from "./stripeConfig";
+import { SUPPORT_EMAIL } from "@/lib/site/links";
 
 /**
  * The public site's one price (`src/lib/site/offer.ts`) until the pricing page names the plans.
@@ -135,12 +138,18 @@ export function overCapMessage(plan: Plan, teachers: number): string {
   );
 }
 
-/** "Your plan: Team plan, for up to 5 teachers.", or the cap alone for a price with no plan. */
-function planLine(access: WorkspaceAccess): string {
+/** ", paid monthly" or ", paid yearly", after the plan (#662). */
+const PAID: Record<CheckoutCadence, string> = { month: ", paid monthly", year: ", paid yearly" };
+
+/**
+ * "Your plan: Team plan, for up to 5 teachers.", with ", paid yearly" when the cadence is known
+ * (#662), or the cap alone for a price with no plan.
+ */
+function planLine(access: WorkspaceAccess, cadence?: CheckoutCadence | null): string {
   const teachers = lowerFirst(planTeachersLabel(access.teacherCap));
   const plan = access.plan;
   return plan === "individual" || plan === "team"
-    ? `Your plan: ${PLAN_NAMES[plan]}, for ${teachers}.`
+    ? `Your plan: ${PLAN_NAMES[plan]}, for ${teachers}${cadence ? PAID[cadence] : ""}.`
     : `For ${teachers}.`;
 }
 
@@ -193,6 +202,8 @@ export interface BillingViewOptions {
   configured: boolean;
   /** Neither this person nor this workspace has had a free trial (`may_start_trial`). */
   trialAvailable: boolean;
+  /** How often the subscription bills, when its price is known (#662). */
+  cadence?: CheckoutCadence | null;
 }
 
 export function billingView(access: WorkspaceAccess, options: BillingViewOptions): BillingView {
@@ -231,7 +242,7 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
           ? "Then your subscription starts."
           : "Your subscription will not start when it ends.",
       );
-      lines.push(planLine(access));
+      lines.push(planLine(access, options.cadence));
       action = "portal";
       break;
     }
@@ -244,7 +255,7 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
           date ? `Your subscription ends on ${date}.` : "Your subscription will not renew.",
         );
       }
-      lines.push(planLine(access));
+      lines.push(planLine(access, options.cadence));
       action = "portal";
       break;
     }
@@ -317,4 +328,58 @@ export const READ_ONLY_BILLING_LINK = "Go to Billing";
 
 export function readOnlySentence(canManage: boolean): string {
   return canManage ? READ_ONLY_FOR_FOUNDER : READ_ONLY_FOR_COLLEAGUE;
+}
+
+/**
+ * Switching plans (#662, ADR 0020): the upgrade buttons, the line about everything else, and one
+ * sentence for each refusal. A smaller plan or monthly billing is the owner's step in Stripe, so
+ * the page points to support for those.
+ */
+const SHORT_PLAN_NAMES: Record<Plan, string> = { individual: "Individual", team: "Team" };
+
+/** "Switch to Team", "Switch to annual, save $50.88 a year", "Switch to Team annual, save ...". */
+export function upgradeLabel(current: CheckoutChoice, target: CheckoutChoice): string {
+  const saving = `save ${formatCents(annualSavingCents(target.plan))} a year`;
+  if (current.plan === target.plan) return `Switch to annual, ${saving}`;
+  const name = SHORT_PLAN_NAMES[target.plan];
+  return current.cadence === target.cadence
+    ? `Switch to ${name}`
+    : `Switch to ${name} annual, ${saving}`;
+}
+
+/** Before the support address, which the page draws as a mailto link. */
+export const SMALLER_PLAN_NOTE = "To move to a smaller plan or to monthly, email";
+
+/** After a switch: "Your plan is now the Team plan, paid yearly." */
+export function planChangedMessage(choice: CheckoutChoice): string {
+  return `Your plan is now the ${PLAN_NAMES[choice.plan]}${PAID[choice.cadence]}.`;
+}
+
+export const PLAN_CHANGE_MESSAGES: Record<PlanChangeRefusal | "payment_pending", string> = {
+  no_subscription: "This workspace has no subscription to change.",
+  payment_failed:
+    "A payment did not go through. Update the card in Manage billing, then try again.",
+  not_renewing:
+    "Your subscription is set to end. Turn it back on in Manage billing, then switch plans.",
+  unknown_price: `This plan cannot be changed here. Email ${SUPPORT_EMAIL} and we will help.`,
+  same_plan: "This workspace is already on that plan.",
+  smaller_plan: `To move to a smaller plan, email ${SUPPORT_EMAIL}.`,
+  to_monthly: `To move to monthly billing, email ${SUPPORT_EMAIL}.`,
+  payment_pending:
+    "The payment for the switch did not go through, so your plan has not changed. Update the card in Manage billing, then try again.",
+};
+
+/**
+ * What stands instead of the invitation form when the plan is full (#662). The Individual plan
+ * holds its founder alone; a full Team points to a Program.
+ */
+export const INVITE_UPGRADE_LABEL = "Upgrade to Team to add teachers";
+export const INVITE_INDIVIDUAL_LINE = "The Individual plan holds 1 teacher.";
+export const INVITE_ASK_FOUNDER =
+  "Ask the person who started this workspace to switch to the Team plan.";
+export const INVITE_PROGRAM_LABEL = "Contact us about Program";
+
+/** "Team holds 5 teachers." */
+export function teamFullLine(cap: number): string {
+  return `Team holds ${cap} teachers.`;
 }

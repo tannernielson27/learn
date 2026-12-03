@@ -440,3 +440,115 @@ describe("BillingSection", () => {
     });
   });
 });
+
+describe("BillingSection: switching plans (#662)", () => {
+  const IM = { plan: "individual", cadence: "month" } as const;
+  const IY = { plan: "individual", cadence: "year" } as const;
+  const TM = { plan: "team", cadence: "month" } as const;
+  const TY = { plan: "team", cadence: "year" } as const;
+  type Choice = typeof IM | typeof IY | typeof TM | typeof TY;
+
+  function renderSwitch(
+    name: BillingFixtureName,
+    current: Choice | null,
+    options: { canManage?: boolean; configured?: boolean; answer?: BillingActionState } = {},
+  ) {
+    const fixture = BILLING_FIXTURES[name];
+    const planChangeAction = vi.fn<
+      (state: BillingActionState, form: FormData) => Promise<BillingActionState>
+    >(async () => options.answer ?? { status: "idle" });
+    render(
+      <BillingSection
+        access={{ ...fixture.access, canManage: options.canManage ?? fixture.access.canManage }}
+        configured={options.configured ?? fixture.configured}
+        trialAvailable={fixture.trialAvailable}
+        checkoutAction={vi.fn()}
+        portalAction={vi.fn()}
+        current={current}
+        planChangeAction={planChangeAction}
+      />,
+    );
+    return { planChangeAction, user: userEvent.setup() };
+  }
+  const switchButtons = () =>
+    screen.queryAllByRole("button", { name: /^Switch to/ }).map((button) => button.textContent);
+  const NOTE = "To move to a smaller plan or to monthly, email support@learnursing.app.";
+
+  it("Individual monthly: the plan and cadence, three upgrades, and the line about the rest", () => {
+    renderSwitch("active-individual", IM);
+    expect(section()).toHaveTextContent("Your plan: Individual plan, for 1 teacher, paid monthly.");
+    expect(switchButtons()).toEqual([
+      "Switch to Team",
+      "Switch to annual, save $50.88 a year",
+      "Switch to Team annual, save $80.88 a year",
+    ]);
+    expect(section()).toHaveTextContent(NOTE);
+    expect(screen.getByRole("link", { name: "support@learnursing.app" })).toHaveAttribute(
+      "href",
+      "mailto:support@learnursing.app",
+    );
+  });
+
+  it("Team monthly offers annual; Individual annual offers Team", () => {
+    renderSwitch("active", TM);
+    expect(switchButtons()).toEqual(["Switch to annual, save $80.88 a year"]);
+    cleanup();
+    renderSwitch("active-individual", IY);
+    expect(switchButtons()).toEqual(["Switch to Team"]);
+    expect(section()).toHaveTextContent("paid yearly.");
+  });
+
+  it("Team annual: no switch, only the line about smaller plans and monthly", () => {
+    renderSwitch("active", TY);
+    expect(switchButtons()).toEqual([]);
+    expect(section()).toHaveTextContent(NOTE);
+  });
+
+  it("offers the switch during a free trial", () => {
+    renderSwitch("trial", TM);
+    expect(switchButtons()).toEqual(["Switch to annual, save $80.88 a year"]);
+  });
+
+  it("offers nothing to a colleague, without Stripe, once cancelled, or after a failed payment", () => {
+    const cases: [BillingFixtureName, { canManage?: boolean; configured?: boolean }][] = [
+      ["active", { canManage: false }],
+      ["active", { configured: false }],
+      ["ending", {}],
+      ["trial-cancelled", {}],
+      ["payment-failed", {}],
+    ];
+    for (const [name, options] of cases) {
+      renderSwitch(name, TM, options);
+      expect(switchButtons()).toEqual([]);
+      expect(section()).not.toHaveTextContent(NOTE);
+      cleanup();
+    }
+  });
+
+  it("offers nothing for a price it does not sell", () => {
+    renderSwitch("active", null);
+    expect(switchButtons()).toEqual([]);
+    expect(section()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+  });
+
+  it("sends the target plan and cadence, and says what changed", async () => {
+    const { planChangeAction, user } = renderSwitch("active-individual", IM, {
+      answer: { status: "done", message: "Your plan is now the Team plan, paid yearly." },
+    });
+    await user.click(screen.getByRole("button", { name: /Switch to Team annual/ }));
+    const form = planChangeAction.mock.calls[0][1];
+    expect(form.get("plan")).toBe("team");
+    expect(form.get("cadence")).toBe("year");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Your plan is now the Team plan, paid yearly.",
+    );
+  });
+
+  it("words a refusal", async () => {
+    const { user } = renderSwitch("active-individual", IM, {
+      answer: { status: "error", error: "Too many tries. Wait a few minutes, then try again." },
+    });
+    await user.click(screen.getByRole("button", { name: "Switch to Team" }));
+    expect(await screen.findByText(/Too many tries/)).toBeInTheDocument();
+  });
+});

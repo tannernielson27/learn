@@ -68,3 +68,53 @@ describe("InviteColleagueForm", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 });
+
+describe("InviteColleagueForm: the plan's limit (#662)", () => {
+  const draw = (limit: InviteColleagueFormProps["limit"]) =>
+    render(<InviteColleagueForm action={vi.fn()} limit={limit} />);
+
+  it("draws the form when the plan has room", () => {
+    draw({ kind: "open" });
+    expect(field()).toBeInTheDocument();
+  });
+
+  it("Individual, for the person who started it: a way to Billing instead of the form", () => {
+    draw({ kind: "individual", upgrade: true, canManage: true });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
+    expect(screen.getByText("The Individual plan holds 1 teacher.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Upgrade to Team to add teachers" })).toHaveAttribute(
+      "href",
+      "#billing-heading",
+    );
+  });
+
+  it("Individual with no switch here (a semester pass, a subscription set to end): contact us", () => {
+    draw({ kind: "individual", upgrade: false, canManage: true });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("link", { name: /Upgrade/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Contact us" })).toHaveAttribute(
+      "href",
+      "mailto:support@learnursing.app",
+    );
+  });
+
+  it("Individual, for a colleague: who to ask", () => {
+    draw({ kind: "individual", upgrade: false, canManage: false });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(
+      screen.getByText("Ask the person who started this workspace to switch to the Team plan."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("Team at its cap: says so, and points to a Program", () => {
+    draw({ kind: "team_full", cap: 5 });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("Team holds 5 teachers.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Contact us about Program" })).toHaveAttribute(
+      "href",
+      "mailto:support@learnursing.app",
+    );
+  });
+});

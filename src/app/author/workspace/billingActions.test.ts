@@ -1,7 +1,11 @@
 import type Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BillingActionState } from "@/components/workspace/BillingSection";
-import { BILLING_REFUSAL_MESSAGES, overCapMessage } from "@/lib/billing/billingCopy";
+import {
+  BILLING_REFUSAL_MESSAGES,
+  overCapMessage,
+  PLAN_CHANGE_MESSAGES,
+} from "@/lib/billing/billingCopy";
 import { CUSTOMER, customer, fakeStore, subscription } from "@/lib/billing/testing/fakes";
 import type { MemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
 
@@ -18,6 +22,8 @@ vi.mock("next/navigation", () => ({
     throw new Error(`redirect:${to}`);
   },
 }));
+const revalidatePath = vi.fn();
+vi.mock("next/cache", () => ({ revalidatePath: (path: string) => revalidatePath(path) }));
 let requestHeaders = new Headers({ host: "learn.example", "x-forwarded-proto": "https" });
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 
@@ -97,8 +103,20 @@ const stripe = {
     retrieve: vi.fn(async () => stripeState.customer),
     create: vi.fn(async () => stripeState.customer),
   },
-  subscriptions: { list: vi.fn(async () => ({ data: stripeState.subscriptions })) },
-  prices: { list: vi.fn(async () => ({ data: [{ id: "price_Test01" }] })) },
+  subscriptions: {
+    list: vi.fn(async () => ({ data: stripeState.subscriptions })),
+    retrieve: vi.fn(async () => stripeState.subscriptions[0]),
+    update: vi.fn(async (_id: string, params: Stripe.SubscriptionUpdateParams) => {
+      const lookupKey = String(params.items?.[0]?.price).replace(/^price_/, "");
+      stripeState.subscriptions = [subscription({ status: "active", trial_end: null, lookupKey })];
+      return stripeState.subscriptions[0];
+    }),
+  },
+  prices: {
+    list: vi.fn(async (params?: Stripe.PriceListParams) => ({
+      data: [{ id: params?.lookup_keys ? `price_${params.lookup_keys[0]}` : "price_Test01" }],
+    })),
+  },
   checkout: {
     sessions: {
       create: vi.fn(async () => ({ url: "https://checkout.stripe.test/c/pay/cs_test_1" })),
@@ -124,7 +142,7 @@ vi.mock("@/lib/billing/stripe", async (original) => ({
 
 const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-const { openPortalAction, redeemOfferCodeAction, startCheckoutAction } =
+const { changePlanAction, openPortalAction, redeemOfferCodeAction, startCheckoutAction } =
   await import("./billingActions");
 const { default: BillingReturnPage } = await import("./billing/return/page");
 
@@ -268,6 +286,77 @@ describe("startCheckoutAction", () => {
     claims = null;
     await expect(checkout()).rejects.toThrow(/^redirect:\/sign-in/);
   });
+});
+
+describe("changePlanAction (#662)", () => {
+  const switchTo = (entries: Record<string, string>) => changePlanAction(IDLE, choice(entries));
+  const onIndividualMonthly = () => {
+    stripeState.subscriptions = [
+      subscription({ status: "active", trial_end: null, lookupKey: "learn_individual_monthly_v1" }),
+    ];
+    db = fakeStore([
+      {
+        org_id: ORG,
+        stripe_customer_id: CUSTOMER,
+        stripe_subscription_id: "sub_Test01",
+        status: "active",
+        price_lookup_key: "learn_individual_monthly_v1",
+        current_period_end: null,
+        trial_end: null,
+        cancel_at_period_end: false,
+        billing_email: null,
+        livemode: false,
+      },
+    ]);
+  };
+
+  it("switches the founder's Individual monthly to Team annual, and redraws the page", async () => {
+    onIndividualMonthly();
+    expect(await switchTo({ plan: "team", cadence: "year" })).toEqual({
+      status: "done",
+      message: "Your plan is now the Team plan, paid yearly.",
+    });
+    expect(stripe.subscriptions.update).toHaveBeenCalledWith("sub_Test01", {
+      items: [{ id: "si_Test01", price: "price_learn_team_annual_v1" }],
+      proration_behavior: "always_invoice",
+      payment_behavior: "pending_if_incomplete",
+    });
+    expect(db.rows.get(ORG)?.price_lookup_key).toBe("learn_team_annual_v1");
+    expect(revalidatePath).toHaveBeenCalledWith("/author/workspace");
+  });
+
+  it("refuses a smaller plan with the support address, and calls no Stripe write", async () => {
+    onIndividualMonthly();
+    db.rows.get(ORG)!.price_lookup_key = "learn_monthly_v1";
+    expect(await switchTo({ plan: "individual", cadence: "month" })).toEqual({
+      status: "error",
+      error: PLAN_CHANGE_MESSAGES.smaller_plan,
+    });
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("refuses a colleague on the server", async () => {
+    onIndividualMonthly();
+    claims = { sub: COLLEAGUE, email: "mary@school.edu" };
+    expect(await switchTo({ plan: "team", cadence: "month" })).toEqual({
+      status: "error",
+      error: BILLING_REFUSAL_MESSAGES.not_founder,
+    });
+    expect(stripe.subscriptions.retrieve).not.toHaveBeenCalled();
+    expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+  });
+
+  it.each([[{ plan: "team", cadence: "semester" }], [{ plan: "program", cadence: "year" }], [{}]])(
+    "refuses %j before anything is read",
+    async (entries) => {
+      expect(await switchTo(entries as Record<string, string>)).toEqual({
+        status: "error",
+        error: BILLING_REFUSAL_MESSAGES.invalid_choice,
+      });
+      expect(stripe.subscriptions.update).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("openPortalAction", () => {
