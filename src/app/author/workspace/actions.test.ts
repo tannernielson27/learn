@@ -495,13 +495,10 @@ describe("removeMember", () => {
     },
   );
 
-  it("logs a removal once, with the three ids and no name or address", async () => {
+  it("writes no log line of its own for a removal: the database's audit log has it", async () => {
     revokeAnswer = { data: "removed", error: null };
-    await removeMember(MEMBER);
-    expect(info.mock.calls).toEqual([
-      ["[workspace] member_removed", { actor: USER, target: MEMBER, org: ORG }],
-    ]);
-    expect(JSON.stringify(info.mock.calls)).not.toContain(INVITER_EMAIL);
+    expect(await removeMember(MEMBER)).toEqual({ ok: true });
+    expect(info).not.toHaveBeenCalled();
   });
 
   it("answers a database error, or a database without the function, with a plain sentence", async () => {

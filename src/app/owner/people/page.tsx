@@ -19,7 +19,12 @@ import {
 } from "@/lib/owner/people";
 import { createOwnerStore } from "@/lib/supabase/owner";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
-import { addPersonAction, sendInviteAgainAction } from "./actions";
+import {
+  addPersonAction,
+  personAction,
+  personHistoryAction,
+  sendInviteAgainAction,
+} from "./actions";
 
 export const metadata: Metadata = { title: "People" };
 
@@ -59,7 +64,8 @@ function pageHref(search: string, page: number): string {
  * The owner's People page (#687, ADR 0021 §1): Add a person, then every account with its role,
  * workspace, access, confirmation, last sign-in and latest email. Platform owners only: the
  * layout and this page both answer anyone else with not found. Reading needs no recent sign-in;
- * adding does, and the Server Functions check it.
+ * adding does, and so does every per-person action under a row (#688); the Server Functions
+ * check it.
  */
 export default async function PeoplePage({ searchParams }: PageProps<"/owner/people">) {
   const owner = await requireOwner();
@@ -129,7 +135,11 @@ export default async function PeoplePage({ searchParams }: PageProps<"/owner/peo
             ) : null}
           </p>
         ) : (
-          <PeopleList people={listed.people} />
+          <PeopleList
+            people={listed.people}
+            action={personAction}
+            historyAction={personHistoryAction}
+          />
         )}
 
         {listed && pages > 1 ? (

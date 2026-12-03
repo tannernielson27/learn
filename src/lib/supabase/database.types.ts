@@ -2649,6 +2649,29 @@ export type Database = {
           profile_id: string;
         }[];
       };
+      owner_clear_suppression: {
+        Args: { p_email: string; p_owner: string };
+        Returns: string;
+      };
+      owner_digest_recipients: {
+        Args: never;
+        Returns: {
+          email: string;
+          profile_id: string;
+        }[];
+      };
+      owner_digest_rows: {
+        Args: { p_since: string };
+        Returns: {
+          at: string;
+          detail: string;
+          label: string;
+          org_id: string;
+          profile_id: string;
+          section: string;
+          total: number;
+        }[];
+      };
       owner_list_people: {
         Args: {
           p_limit?: number;
@@ -2676,6 +2699,29 @@ export type Database = {
           role: string;
           total_count: number;
         }[];
+      };
+      owner_person_history: {
+        Args: { p_owner: string; p_profile: string };
+        Returns: {
+          action: string;
+          actor_kind: string;
+          actor_profile_id: string;
+          at: string;
+          detail: Json;
+          source: string;
+          status: string;
+        }[];
+      };
+      owner_remove_from_shared_workspace: {
+        Args: { p_owner: string; p_profile: string };
+        Returns: {
+          org_id: string;
+          outcome: string;
+        }[];
+      };
+      owner_set_role: {
+        Args: { p_owner: string; p_profile: string; p_role: string };
+        Returns: string;
       };
       participant_link: {
         Args: {
@@ -2794,6 +2840,17 @@ export type Database = {
           refusal: string;
           submitted_at: string;
         }[];
+      };
+      record_audit_event: {
+        Args: {
+          p_action: string;
+          p_actor: string;
+          p_actor_kind: string;
+          p_detail?: Json;
+          p_subject_org?: string;
+          p_subject_profile?: string;
+        };
+        Returns: number;
       };
       record_email_send: {
         Args: { p_error_kind?: string; p_id: string; p_resend_id?: string };

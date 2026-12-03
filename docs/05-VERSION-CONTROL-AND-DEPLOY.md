@@ -231,7 +231,7 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 80  | `20261206000100_program_founder_confirmed`      | a Program grant finds only a confirmed founder address (#664 follow-up)                  | **not applied**            |
 | 81  | `20261207000100_email_log`                      | a log row per app email, the do-not-send list; addresses blanked at 180 days (#684)      | **not applied**            |
 | 82  | `20261207000200_platform_owners`                | platform owners, the owner's People list and Add a person, service role only (#687)      | **not applied**            |
-| 83  | `20261207000300_audit_events`                   | append-only audit trail of owner, workspace, role and grant changes (#688, ADR 0021)     | **not applied**            |
+| 83  | `20261207000300_audit_events`                   | append-only audit log, the owner's per-person actions and History, owner digest (#688)   | **not applied**            |
 | 84  | `20261207000400_owner_grants`                   | free access given and revoked from the People page (#689, ADR 0021)                      | **not applied**            |
 
 Rows 81–84 are reserved for S18 (ADR 0021): main took 20261206000100 and row 80 for #692, so the S18 migrations moved to 20261207.
@@ -374,7 +374,7 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
 **What is still by hand.**
 
 - **The shared workspace.** Nobody can be invited into the shared LeaRN workspace, the one `seed.sql` made: it has AI import on, so who joins it stays the owner's decision. Its Workspace page shows the members and says so. The owner adds a teacher there on the People page (below); `make_instructor` stays as the fallback.
-- **Removing a colleague from the shared workspace.** There is no removal there in the app, and no written procedure yet. A member who should lose access is an owner step in the SQL editor; write it down here the first time it is needed.
+- **Removing a colleague from the shared workspace.** On the owner's People page since #688 (below): **Remove from the shared workspace** on their row.
 - **A workspace whose founder is gone.** Only the founder can remove (below). If the founder's account is deleted, `orgs.founder_id` becomes null and nobody in the app can; naming a new one is `update public.orgs set founder_id = '<profile id>' where id = '<org id>';`, for a profile that is an instructor of that workspace.
 - **Moving a teacher out of the shared workspace**, handing a workspace to another founder, and raising a workspace past 10 members: not available.
 - **Deleting an emptied workspace.** A workspace whose last teacher moved away is marked (`orgs.emptied_at`) and kept, with everything in it. Nothing sweeps it yet; ADR 0009 says what a sweep must do first.
@@ -400,6 +400,17 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
 3. **Add a person:** their address, their name, and where they go: **Teacher in the shared LeaRN workspace**, or **Teacher with their own workspace and free access** (then a reason, kept on the grant). Changes need a sign-in within the last 15 minutes (the session's own authentication time, the access token's `amr`); an older one is asked to sign in again and comes back to the page. 30 adds or resends an hour per owner.
 4. The app makes the account (confirmed for Auth, no password, marked unconfirmed for the app) or finds the one the address already has, and `owner_add_person` puts it there: the shared workspace exactly as `make_instructor` does, or a new self-registered workspace named after them, founded by them, with an `exempt` access grant (`granted_by` `owner:<owner's profile id>`). It refuses a student's address and an account that already teaches anywhere else, and says so; nothing changes. An account the app made for a refused add is deleted again.
 5. They get an email (kind `owner_invite` in the email log) with a link on the canonical origin: it signs them in, asks them to choose a password, then opens the library. If the email does not send, the page says **Added, but the email did not send** and offers **Send again**; the account is already where it should be.
+
+**Per-person actions and History (#688, ADR 0021 §1 and §4).** They need row 83 pushed (§7.2). Under each person on People, **Actions** opens what the owner can do to them; each button opens a confirm step that says what it does, and only that step's own button acts. Like Add a person, each needs a sign-in within the last 15 minutes and counts against the same 30 an hour, and each is written to the audit log (`private.audit_events`), which nothing can change or delete afterwards. The answer is a sentence under the row.
+
+- **Resend invite** (teachers): the Add a person email again, with a new link (#687's Send again).
+- **Send sign-in link** and **Send password reset** (everyone): an email from the app (kind `sign_in` or `reset` in the email log) with a link on the canonical origin that signs them in once, within the hour; the reset then asks for a new password. An address on the do-not-send list gets nothing, and the answer says so. The audit row is written first: if it cannot be, nothing is sent.
+- **Make admin** and **Make teacher**: between `instructor` and `admin` only; a student is never changed, and the last admin of a workspace stays an admin. An admin is still a teacher and unlocks nothing new (ADR 0021).
+- **Remove from the shared workspace** (a teacher there, not an admin: make them a teacher first): the founder's Remove of ADR 0011 (below), done by the owner. They get a new, empty workspace of their own; what they made stays in the shared one; a live session they host ends; their pending invitations, and any invitation back in waiting at their own address, are revoked; and every session of theirs is deleted, which signs them out everywhere at once (the access token a browser holds lapses within the hour, and every request already reads where they are).
+- **Clear do-not-send** (when their latest email bounced, was marked as spam or was not sent): takes their address off `private.email_suppressions`. Only once the address has been fixed.
+- **History**: every email the log has for them and every audit event about them, newest first, times in the owner's own time zone. Reading it needs no recent sign-in.
+
+Changes made elsewhere are in the audit log too: a founder's Remove (`workspace_member_removed`), a teacher moving by invitation (`workspace_moved` and `workspace_invite_accepted`), a role changed in the SQL editor (`role_changed`, by the system), and each Add a person. To read it from the SQL editor: `select created_at, actor_kind, action, subject_profile_id, detail from private.audit_events order by id desc limit 50;`
 
 **The fallback for one release: `make_instructor` in the SQL editor (#204).** A new account, however it was made, gets a profile with **no org and no role**: it can sign in, lands on the welcome page, and row level security shows it nothing. Do this before the colleague signs up as a teacher: `make_instructor` puts an account in the shared workspace only if it has no workspace yet, so one that has already set up its own stays where it is. Adding one by hand is two steps, and the person gets no email from either:
 
@@ -526,6 +537,15 @@ Until the §7.3 split there is one project and one job, pointed at the productio
    select private.schedule_email_log_retention();
    ```
 
+   `select private.schedule_email_log_retention();` schedules `learn-email-log-retention` (#684): daily at 04:41 UTC it blanks the recipient address on email log rows older than 180 days (owner decision 2026-12-02), keeping the row. Pure SQL, no URL and no secret; like the two sweeps it is scheduled by its own migration (`20261207000100_email_log`) where pg_cron is already on, answers `no_pg_cron` otherwise, and is idempotent.
+   **The owner digest (#688, ADR 0021 §6).** After row 83 is pushed, in the same SQL editor, store the digest route's URL beside the secret above and make sure the job exists:
+
+   ```sql
+   select vault.create_secret('https://www.learnursing.app/api/cron/owner-digest', 'learn_owner_digest_url');
+   select private.schedule_owner_digest();
+   ```
+
+   The migration schedules `learn-owner-digest` itself where pg_cron is already on, so `select private.schedule_owner_digest();` answers `updated` there and `scheduled` on a project where it was not; it is idempotent either way (`no_pg_cron` means step 3 is not done). Daily at 14:00 UTC it calls `private.call_owner_digest_route()`, which POSTs to that URL with `learn_cron_secret` (https only). The route emails every platform owner one digest (kind `digest` in the email log): new sign-ups, bounces and complaints, free access ending within 14 days, and the day's sends against Resend's 100 a day, with a link to People. On a day with none of the first three it sends nothing. Check: `select private.call_owner_digest_route();` answers `queued` (`not_configured` means the URL or the secret is missing), and a few seconds later `net._http_response` shows `200` with `{"skipped":"nothing_to_report","sent":0}` or `{"owners":1,"sent":1,...}`. Turning it off: `select cron.unschedule('learn-owner-digest');`.
    `select private.schedule_email_log_retention();` schedules `learn-email-log-retention` (#684): daily at 04:41 UTC it blanks the recipient address on email log rows older than 180 days (owner decision 2026-12-02), keeping the row. Pure SQL, no URL and no secret; like the two sweeps it is scheduled by its own migration (`20261207000100_email_log`) where pg_cron is already on, answers `no_pg_cron` otherwise, and is idempotent.
 
    `select private.schedule_ai_import_sweep();` schedules `learn-ai-import-sweep` (#348): daily at 03:23 UTC it deletes AI import batches still open and untouched for 7 days. Like the rate-limit sweep it needs only pg_cron, is scheduled by its own migration where pg_cron is already on, and is idempotent.

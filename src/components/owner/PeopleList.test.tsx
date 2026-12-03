@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 import type { Person } from "@/lib/owner/people";
 import { PeopleList } from "./PeopleList";
 
@@ -56,5 +57,34 @@ describe("PeopleList", () => {
     expect(nobody).toHaveTextContent("ConfirmedYes");
     expect(nobody).toHaveTextContent("Last sign-inDec 3, 2026");
     expect(nobody).toHaveTextContent("Last emailNone");
+  });
+
+  it("has no actions without them, and each row's own actions with them (#688)", async () => {
+    const { unmount } = render(<PeopleList people={[ADA]} />);
+    expect(screen.queryByRole("button", { name: /Actions for/ })).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <PeopleList
+        people={[ADA, NOBODY]}
+        action={vi.fn(async () => ({ status: "idle" as const }))}
+        historyAction={vi.fn(async () => ({ status: "loaded" as const, entries: [] }))}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Ada <b>Lovelace</b>" }));
+    const adas = screen.getByRole("group", { name: "Actions for Ada <b>Lovelace</b>" });
+    // A teacher in the shared workspace whose last email bounced.
+    expect(
+      within(adas).getByRole("button", { name: "Remove from the shared workspace" }),
+    ).toBeVisible();
+    expect(within(adas).getByRole("button", { name: "Clear do-not-send" })).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for new@school.edu" }));
+    const nobodys = screen.getByRole("group", { name: "Actions for new@school.edu" });
+    expect(
+      within(nobodys)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Send sign-in link", "Send password reset"]);
   });
 });
