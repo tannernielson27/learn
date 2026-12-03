@@ -21,7 +21,7 @@ describe("the owner's sign-in link and password reset emails", () => {
 
   it("gives the preview the same layout", () => {
     const layout = ownerAccountLinkEmail("reset", LINK);
-    expect(layout.action.href).toBe(LINK);
+    expect(layout.action?.href).toBe(LINK);
     expect(layout.heading).toBe("Choose a new password");
   });
 

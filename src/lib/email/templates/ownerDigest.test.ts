@@ -74,7 +74,7 @@ describe("the owner digest email", () => {
       "1 email sent in the last day",
     );
     const layout = ownerDigestEmail(FULL, LINK);
-    expect(layout.action.href).toBe(LINK);
+    expect(layout.action?.href).toBe(LINK);
     expect(layout.paragraphs).toHaveLength(3);
   });
 

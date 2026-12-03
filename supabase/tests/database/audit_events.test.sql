@@ -576,9 +576,12 @@ insert into public.access_grants (org_id, kind, reason, granted_by, expires_at)
 select (select org_id from removal), 'exempt', 'ends later', 'test', now() + interval '30 days';
 set local role service_role;
 
+-- Only this test's accounts: the seed's accounts were made moments ago too.
 select ok(
-  (select count(*) = 1 from public.owner_digest_rows(now() - interval '1 day') r
-    where r.section = 'sign_up'),
+  (select count(*) = 1 and bool_and(r.profile_id = '00000000-0000-0000-0000-0000006880e1')
+     from public.owner_digest_rows(now() - interval '1 day') r
+    where r.section = 'sign_up'
+      and r.profile_id::text like '00000000-0000-0000-0000-000000688%'),
   'the digest lists the one sign-up of the last day'
 );
 select is(
