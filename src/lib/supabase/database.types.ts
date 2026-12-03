@@ -2649,6 +2649,29 @@ export type Database = {
           profile_id: string;
         }[];
       };
+      owner_clear_suppression: {
+        Args: { p_email: string; p_owner: string };
+        Returns: string;
+      };
+      owner_digest_recipients: {
+        Args: never;
+        Returns: {
+          email: string;
+          profile_id: string;
+        }[];
+      };
+      owner_digest_rows: {
+        Args: { p_since: string };
+        Returns: {
+          at: string;
+          detail: string;
+          label: string;
+          org_id: string;
+          profile_id: string;
+          section: string;
+          total: number;
+        }[];
+      };
       owner_list_people: {
         Args: {
           p_limit?: number;
@@ -2675,26 +2698,6 @@ export type Database = {
           profile_id: string;
           role: string;
           total_count: number;
-        }[];
-      };
-      owner_clear_suppression: { Args: { p_email: string; p_owner: string }; Returns: string };
-      owner_digest_recipients: {
-        Args: never;
-        Returns: {
-          email: string;
-          profile_id: string;
-        }[];
-      };
-      owner_digest_rows: {
-        Args: { p_since: string };
-        Returns: {
-          at: string;
-          detail: string;
-          label: string;
-          org_id: string;
-          profile_id: string;
-          section: string;
-          total: number;
         }[];
       };
       owner_person_history: {
