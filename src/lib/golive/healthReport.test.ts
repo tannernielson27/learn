@@ -19,6 +19,7 @@ const FULL_ENV = {
   RESEND_API_KEY: "re_known",
   EMAIL_FROM: "LeaRN <learn@example.test>",
   SITE_URL: "https://learn.example.test",
+  RESEND_WEBHOOK_SECRET: "whsec_known",
   CRON_SECRET: TOKEN,
   VERCEL_GIT_COMMIT_SHA: "0123456789abcdef0123456789abcdef01234567",
 };
