@@ -9,10 +9,20 @@
  *    never a parsed and re-serialised body), with `STRIPE_WEBHOOK_SECRET` and the library's
  *    default 5-minute tolerance. Anything wrong: 400 `{"error":"invalid_signature"}`, the same
  *    body whatever was wrong, and the reason is not logged with the payload.
- * 3. An event type the app does not handle: 200, nothing read or written.
+ * 3. An event type the app does not handle: 200, nothing read or written. An `invoice.*` event for
+ *    an invoice without a subscription (a Program invoice the owner sent, #666): logged and 200,
+ *    nothing synced or claimed. Nothing grants access from a payment; the owner runs
+ *    `program contract` when the school signs.
  * 4. Sync the event's customer (`syncWorkspaceBilling`), which re-fetches from Stripe and writes
  *    the row only when it differs.
- * 5. Only then claim the event id (`claim_stripe_event`). A duplicate answers 200 as well.
+ * 5. A `checkout.session.completed` for a paid one-time Checkout made for a semester code (#663,
+ *    `semesterGrantOf`: mode `payment`, `payment_status` `paid`, `metadata.offer_code_id`) grants
+ *    the pass (`grant_semester`). The session is read from the event itself, which the signature
+ *    has just vouched for: a finished payment does not change afterwards, so there is no later
+ *    state to re-fetch. `grant_semester` is idempotent on the session id, so a redelivery (or the
+ *    Checkout return page, which grants too) is a no-op. Subscription Checkouts are handled as
+ *    before, by step 4 alone.
+ * 6. Only then claim the event id (`claim_stripe_event`). A duplicate answers 200 as well.
  *
  * Why claim last (Decisions in #518): the migration gives the service role an insert-or-skip
  * claim and no way to remove a claim. Claiming first and then failing the sync would leave the
@@ -27,6 +37,7 @@
  * or an email address.
  */
 import type Stripe from "stripe";
+import { semesterGrantOf, type SemesterGrant } from "./semester";
 import { asCustomerId, type SyncOutcome } from "./sync";
 import type { StripeConfig } from "./stripeConfig";
 
@@ -59,6 +70,8 @@ export interface WebhookDeps {
   constructEvent: (payload: string, header: string, secret: string) => Stripe.Event;
   sync: (customerId: string) => Promise<SyncOutcome>;
   claim: (event: { id: string; type: string; livemode: boolean }) => Promise<boolean>;
+  /** `grant_semester` (#663); throws on a database error. */
+  grantSemester: (grant: SemesterGrant) => Promise<"granted" | "already_granted">;
   log: WebhookLog;
 }
 
@@ -76,6 +89,26 @@ export function isHandledEvent(type: string): type is HandledEvent {
 export function customerOfEvent(event: Stripe.Event): string | null {
   const object = event.data.object as { customer?: unknown };
   return asCustomerId(object.customer);
+}
+
+/**
+ * The subscription an invoice bills, or null for one that bills none (an invoice the owner made by
+ * hand). API 2026-09-30 names it in `parent.subscription_details`; the top-level `subscription`
+ * of older API versions is read too, so a payload in another shape is never mistaken for one
+ * without a subscription.
+ */
+export function invoiceSubscriptionOf(invoice: {
+  parent?: unknown;
+  subscription?: unknown;
+}): string | null {
+  const parent = invoice.parent as
+    { subscription_details?: { subscription?: unknown } | null } | null | undefined;
+  const id = (value: unknown): string | null => {
+    const raw =
+      value && typeof value === "object" && "id" in value ? (value as { id: unknown }).id : value;
+    return typeof raw === "string" && raw.length > 0 ? raw : null;
+  };
+  return id(parent?.subscription_details?.subscription) ?? id(invoice.subscription);
 }
 
 export async function handleStripeWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
@@ -97,6 +130,14 @@ export async function handleStripeWebhook(request: Request, deps: WebhookDeps): 
   if (!isHandledEvent(event.type)) return reply({ received: true }, 200);
 
   const customer = customerOfEvent(event);
+  if (
+    event.type.startsWith("invoice.") &&
+    !invoiceSubscriptionOf(event.data.object as { parent?: unknown; subscription?: unknown })
+  ) {
+    deps.log("info", "invoice without a subscription ignored", { ...about, customer });
+    return reply({ received: true }, 200);
+  }
+
   if (customer) {
     let outcome: SyncOutcome;
     try {
@@ -106,6 +147,23 @@ export async function handleStripeWebhook(request: Request, deps: WebhookDeps): 
       return reply({ error: "sync_failed" }, 500);
     }
     deps.log("info", "billing synced", { ...about, customer, outcome: outcome.kind });
+  }
+
+  if (event.type === "checkout.session.completed") {
+    const grant = semesterGrantOf(event.data.object as Stripe.Checkout.Session);
+    if (grant) {
+      try {
+        const granted = await deps.grantSemester(grant);
+        deps.log("info", "semester pass", { ...about, org: grant.orgId, outcome: granted });
+      } catch (error) {
+        deps.log("error", "semester grant failed", {
+          ...about,
+          org: grant.orgId,
+          error: errorName(error),
+        });
+        return reply({ error: "grant_failed" }, 500);
+      }
+    }
   }
 
   try {
