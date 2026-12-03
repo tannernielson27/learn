@@ -7,6 +7,18 @@ import { assignmentLink, renderReminderEmail, reminderLayout } from "@/lib/remin
 import type { ReminderContent } from "@/lib/reminders/reminderEmail";
 import { renderEmailBody } from "./layout";
 import type { Destination } from "@/lib/owner/addPersonState";
+import type { DigestContent } from "@/lib/ownerDigest/digest";
+import {
+  freeAccessEmail,
+  renderFreeAccessEmail,
+  type FreeAccessEmailContent,
+} from "./templates/freeAccess";
+import {
+  ownerAccountLinkEmail,
+  renderOwnerAccountLinkEmail,
+  type AccountLinkKind,
+} from "./templates/ownerAccountLink";
+import { ownerDigestEmail, renderOwnerDigestEmail } from "./templates/ownerDigest";
 import { ownerInviteEmail, renderOwnerInviteEmail } from "./templates/ownerInvite";
 import { classInviteEmail, renderClassInviteEmail } from "./templates/classInvite";
 import { magicLinkEmail, renderSignInEmail, SAMPLE_SIGN_IN_CODE } from "./templates/magicLink";
@@ -28,6 +40,12 @@ export interface EmailPreview {
     | "workspace-invite"
     | "owner-invite-shared"
     | "owner-invite-own"
+    | "owner-sign-in-link"
+    | "owner-password-reset"
+    | "owner-digest"
+    | "free-access-given"
+    | "program-given"
+    | "free-access-ended"
     | "reminder-opened"
     | "reminder-closing-soon";
   name: string;
@@ -122,6 +140,63 @@ function ownerInvitePreview(
   };
 }
 
+// The owner's sign-in link and password reset from a person's row (#688).
+function ownerAccountLinkPreview(
+  id: EmailPreview["id"],
+  name: string,
+  kind: AccountLinkKind,
+  next: string,
+): EmailPreview {
+  const link = `${ORIGIN}/auth/confirm?next=${encodeURIComponent(next)}&token_hash=sample-token-hash&type=email`;
+  const rendered = renderOwnerAccountLinkEmail(kind, link);
+  return {
+    id,
+    name,
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(ownerAccountLinkEmail(kind, link)),
+    text: rendered.text,
+  };
+}
+
+// The daily owner digest (#688). A name carries an ampersand, so the escaping shows.
+const SAMPLE_DIGEST: DigestContent = {
+  signUps: ["Ada Lovelace", "Mary Seacole & Co", "ben.carter@learn.example"],
+  bounces: [{ label: "typo@learn.example", kind: "bounced" }],
+  accessEnding: [
+    { workspace: "Florence's workspace", kind: "exempt", endsAt: "2026-12-14T00:00:00Z" },
+  ],
+  sends: 38,
+};
+
+function ownerDigestPreview(): EmailPreview {
+  const link = `${ORIGIN}/owner/people`;
+  const rendered = renderOwnerDigestEmail(SAMPLE_DIGEST, link);
+  return {
+    id: "owner-digest",
+    name: "Owner digest",
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(ownerDigestEmail(SAMPLE_DIGEST, link)),
+    text: rendered.text,
+  };
+}
+
+// Free access from the People page (#689): given with a last day, a Program, and ended.
+function freeAccessPreview(
+  id: EmailPreview["id"],
+  name: string,
+  content: Omit<FreeAccessEmailContent, "link">,
+): EmailPreview {
+  const full = { ...content, link: `${ORIGIN}/sign-in?next=%2Fauthor%2Fworkspace` };
+  const rendered = renderFreeAccessEmail(full);
+  return {
+    id,
+    name,
+    subject: rendered.subject,
+    bodyHtml: renderEmailBody(freeAccessEmail(full)),
+    text: rendered.text,
+  };
+}
+
 export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
   {
     id: "magic-link",
@@ -153,6 +228,37 @@ export const EMAIL_PREVIEWS: readonly EmailPreview[] = [
     "shared_workspace_teacher",
   ),
   ownerInvitePreview("owner-invite-own", "Added by the owner, own workspace", "own_workspace_free"),
+  ownerAccountLinkPreview(
+    "owner-sign-in-link",
+    "Sign-in link from the owner",
+    "sign_in",
+    "/author",
+  ),
+  ownerAccountLinkPreview(
+    "owner-password-reset",
+    "Password reset from the owner",
+    "reset",
+    "/account/password?next=%2Fauthor",
+  ),
+  ownerDigestPreview(),
+  freeAccessPreview("free-access-given", "Free access given", {
+    event: "granted",
+    access: "free_access",
+    lastDay: "31 May 2027",
+    teacherCap: null,
+  }),
+  freeAccessPreview("program-given", "Program given", {
+    event: "granted",
+    access: "program",
+    lastDay: "31 August 2027",
+    teacherCap: 40,
+  }),
+  freeAccessPreview("free-access-ended", "Free access ended", {
+    event: "revoked",
+    access: "free_access",
+    lastDay: null,
+    teacherCap: null,
+  }),
   reminderPreview("reminder-opened", "Assignment is open", "opened"),
   reminderPreview("reminder-closing-soon", "Assignment closes soon", "closing_soon"),
 ];

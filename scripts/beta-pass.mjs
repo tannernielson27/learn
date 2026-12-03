@@ -1,5 +1,9 @@
 // Beta passes, for the owner (#520, ADR 0016): issue one to an address, list them, revoke one.
 //
+// THE FALLBACK. The owner's People page (/owner/people, #689, ADR 0021 §7) is the primary path:
+// Give free access there writes the same beta grant straight to the founder's workspace, emails
+// them, and is audited. Use this script when the page is not available.
+//
 //   node --env-file=.env.local scripts/beta-pass.mjs issue <email> "<note>"
 //   node --env-file=.env.local scripts/beta-pass.mjs list
 //   node --env-file=.env.local scripts/beta-pass.mjs revoke <email>
