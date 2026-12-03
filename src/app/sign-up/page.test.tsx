@@ -11,8 +11,7 @@ vi.mock("./actions", () => ({ createAccount: vi.fn(async () => ({ status: "idle"
 
 import SignUpPage from "./page";
 
-const TRIAL =
-  "Teachers get a 7-day free trial, then $39.99 a month per workspace. Free for students.";
+const TRIAL = "Teachers get a 7-day free trial, then from $14.99 a month. Free for students.";
 
 async function renderPage(searchParams: Record<string, string>) {
   const page = await SignUpPage({
@@ -40,6 +39,15 @@ describe("sign-up page (#563)", () => {
 
     expect(screen.getByText(TRIAL)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See pricing" })).toHaveAttribute("href", "/pricing");
+  });
+
+  it("names the lowest monthly price from the public offer, and no semester pass (#667)", async () => {
+    await renderPage({});
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("from $14.99 a month");
+    expect(text).not.toMatch(/semester/i);
+    expect(text.match(/\$\d+(?:\.\d{2})?/g)).toEqual(["$14.99"]);
   });
 
   it("names it on a teacher's link too", async () => {

@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Landing } from "@/components/landing/Landing";
 import { findRetiredTerms } from "@/lib/copy/retiredTerms";
 import {
-  OFFER_PERIOD,
-  OFFER_PRICE,
+  OFFER_CADENCES,
+  OFFER_DESCRIPTION,
   OFFER_SUMMARY,
-  OFFER_TEACHERS,
+  OFFER_TIERS,
   OFFER_TRIAL,
   OFFER_TRIAL_TERMS,
+  annualSaving,
+  formatAmount,
 } from "@/lib/site/offer";
 
 const readLandingEntry = vi.hoisted(() => vi.fn());
@@ -63,28 +65,83 @@ describe("the public pages' layout (#522)", () => {
   });
 });
 
-describe("/pricing (#522)", () => {
+describe("/pricing (#522, #667)", () => {
   beforeEach(() => {
     readLandingEntry.mockReset();
     readLandingEntry.mockResolvedValue(VISITOR);
   });
 
-  it("shows the one price, the trial, the teacher cap, and that students are free", async () => {
+  function card(name: string) {
+    return screen.getByRole("region", { name });
+  }
+
+  it("shows Individual and Team, each with its teachers, both prices and the free trial", async () => {
     render(await PricingPage());
     expect(
-      screen.getByRole("heading", { level: 1, name: "One price for the whole workspace." }),
+      screen.getByRole("heading", { level: 1, name: "One teacher or a whole team." }),
     ).toBeInTheDocument();
+
+    const individual = card("Individual");
+    expect(individual).toHaveTextContent("1 teacher");
+    expect(individual).toHaveTextContent("$129 a year");
+    expect(individual).toHaveTextContent("$14.99 a month");
+    expect(individual).toHaveTextContent("Save $50.88 a year");
+    expect(individual).toHaveTextContent("7-day free trial");
+
+    const team = card("Team");
+    expect(team).toHaveTextContent("Up to 5 teachers");
+    expect(team).toHaveTextContent("$399 a year");
+    expect(team).toHaveTextContent("$39.99 a month");
+    expect(team).toHaveTextContent("Save $80.88 a year");
+    expect(team).toHaveTextContent("7-day free trial");
+
     const text = document.body.textContent ?? "";
-    expect(text).toContain("$39.99");
-    expect(text).toContain("a month per workspace");
-    expect(text).toContain("Up to 10 teachers");
-    expect(text).toContain("7-day free trial");
     expect(text).toContain("Free for students");
     expect(text).toContain("Cancel any time from Manage billing");
   });
 
+  it("offers annual or monthly as a radio group, annual chosen first", async () => {
+    render(await PricingPage());
+    const group = screen.getByRole("group", { name: "Pay" });
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map((radio) => radio.getAttribute("value"))).toEqual(["year", "month"]);
+    expect(within(group).getByRole("radio", { name: "Annual" })).toBeChecked();
+    expect(within(group).getByRole("radio", { name: "Monthly" })).not.toBeChecked();
+    // Native radios sharing one name: arrow keys move the choice with no script at all.
+    expect(new Set(radios.map((radio) => radio.getAttribute("name")))).toEqual(
+      new Set(["cadence"]),
+    );
+    // In the markup, each annual price comes before its monthly one.
+    const cadences = Array.from(document.querySelectorAll("[data-cadence]")).map((el) =>
+      el.getAttribute("data-cadence"),
+    );
+    expect(cadences).toEqual(["year", "month", "year", "month"]);
+  });
+
+  it("has a card for nursing programs with no price and a way to ask", async () => {
+    render(await PricingPage());
+    const program = card("For nursing programs");
+    expect(program).not.toHaveTextContent("$");
+    expect(program).toHaveTextContent(/whole nursing program/);
+    expect(program).toHaveTextContent(/as many teachers as we agree/);
+    expect(program).toHaveTextContent(/invoice/);
+    expect(program).toHaveTextContent(/purchase orders/);
+    expect(program).toHaveTextContent("free 30-day trial");
+    expect(within(program).getByRole("link", { name: "Contact us" })).toHaveAttribute(
+      "href",
+      "mailto:support@learnursing.app",
+    );
+  });
+
+  it("never mentions a semester pass, on the page or in its metadata", async () => {
+    render(await PricingPage());
+    expect(document.body.textContent).not.toMatch(/semester/i);
+    expect(String(pricingMetadata.description)).not.toMatch(/semester/i);
+  });
+
   it("offers a visitor the free trial, and a signed-in teacher their quizzes", async () => {
     const { unmount } = render(await PricingPage());
+    expect(screen.getAllByRole("link", { name: "Start your free trial" })).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Start your free trial" })).toHaveAttribute(
       "href",
       "/sign-up",
@@ -104,7 +161,7 @@ describe("/pricing (#522)", () => {
     const { unmount } = render(await PricingPage());
     const button = screen.getByRole("link", { name: "Start your free trial" });
     expect(button).toHaveAccessibleDescription(OFFER_TRIAL_TERMS);
-    // The terms follow the button directly, before the list of what the price covers.
+    // The terms follow the button directly, before the list of what a subscription covers.
     const terms = screen.getByText(OFFER_TRIAL_TERMS);
     expect(terms.previousElementSibling).toBe(button);
     expect(terms.parentElement?.nextElementSibling?.tagName).toBe("UL");
@@ -144,11 +201,11 @@ describe("/pricing (#522)", () => {
     render(page);
     expectGlossaryWording(renderToStaticMarkup(page));
     expect(pricingMetadata.title).toBe("Pricing");
-    expect(pricingMetadata.description).toMatch(/\$39\.99/);
+    expect(pricingMetadata.description).toBe(OFFER_DESCRIPTION);
   });
 });
 
-describe("the offer's facts, one source for every public page (#563)", () => {
+describe("the offer's facts, one source for every public page (#563, #667)", () => {
   beforeEach(() => {
     readLandingEntry.mockReset();
     readLandingEntry.mockResolvedValue(VISITOR);
@@ -158,41 +215,54 @@ describe("the offer's facts, one source for every public page (#563)", () => {
     return (document.body.textContent ?? "").replace(/\s+/g, " ");
   }
 
+  const AMOUNTS = OFFER_TIERS.flatMap((tier) => [
+    ...OFFER_CADENCES.map((cadence) => formatAmount(tier.amounts[cadence])),
+    formatAmount(annualSaving(tier)),
+  ]);
+
   // #670: the landing page names no price; /pricing shows every fact, and the landing links to it.
-  it("shows the price, period, trial and teacher cap on /pricing, and none of them on the landing page", async () => {
-    const facts = [OFFER_PRICE, OFFER_PERIOD, OFFER_TRIAL, `Up to ${OFFER_TEACHERS} teachers`];
+  it("shows the prices, trial and teacher limits on /pricing, and none of them on the landing page", async () => {
+    const facts = [...AMOUNTS, OFFER_TRIAL, ...OFFER_TIERS.map((tier) => tier.teacherLine)];
 
     const landing = render(<Landing entry={VISITOR} />);
     const landingText = pageText();
-    for (const fact of [...facts, OFFER_SUMMARY]) expect(landingText).not.toContain(fact);
+    for (const fact of [...AMOUNTS, OFFER_TRIAL, OFFER_SUMMARY]) {
+      expect(landingText).not.toContain(fact);
+    }
+    expect(landingText).not.toContain("Up to 5 teachers");
     expect(screen.getAllByRole("link", { name: "Pricing" })[0]).toHaveAttribute("href", "/pricing");
     landing.unmount();
 
     render(await PricingPage());
     const pricingText = pageText();
     for (const fact of [...facts, "Free for students"]) expect(pricingText).toContain(fact);
-    expect(pricingMetadata.description).toContain(OFFER_PRICE);
-    expect(pricingMetadata.description).toContain(OFFER_TRIAL);
-    expect(pricingMetadata.description).toContain(`up to ${OFFER_TEACHERS} teachers`);
   });
 
   it("matches the terms, whose approved words are not built from it", () => {
     render(<TermsPage />);
     const subscription = screen.getByRole("region", { name: "Subscription and free trial" });
-    expect(subscription).toHaveTextContent(
-      `A workspace costs ${OFFER_PRICE} a month for up to ${OFFER_TEACHERS} teachers`,
-    );
+    expect(subscription).not.toHaveTextContent("$39.99 a month for up to 10 teachers");
+    for (const tier of OFFER_TIERS) {
+      expect(subscription).toHaveTextContent(
+        `costs ${formatAmount(tier.amounts.month)} a month or ${formatAmount(tier.amounts.year)} a year`,
+      );
+    }
+    expect(subscription).toHaveTextContent("An Individual subscription is for one teacher");
+    expect(subscription).toHaveTextContent("A Team subscription is for up to 5 teachers");
+    expect(subscription).toHaveTextContent(/nursing program.*agreement or invoice/);
     expect(subscription).toHaveTextContent(`A new subscription starts with a ${OFFER_TRIAL}.`);
     expect(subscription).toHaveTextContent(/You enter a card at checkout/);
-    expect(screen.getByRole("region", { name: "Workspaces" })).toHaveTextContent(
-      `up to ${OFFER_TEACHERS} teachers can share`,
-    );
+    expect(subscription).not.toHaveTextContent(/semester/i);
+
+    const workspaces = screen.getByRole("region", { name: "Workspaces" });
+    expect(workspaces).not.toHaveTextContent("up to 10 teachers");
+    expect(workspaces).toHaveTextContent("a Team workspace can be shared by up to 5 teachers");
   });
 
-  it("never prints a price or a cap the module does not hold", async () => {
+  it("never prints an amount the module does not hold", async () => {
     render(await PricingPage());
     const prices = pageText().match(/\$\d+(?:\.\d{2})?/g) ?? [];
-    expect(new Set(prices)).toEqual(new Set([OFFER_PRICE]));
+    expect(new Set(prices)).toEqual(new Set(AMOUNTS));
   });
 });
 
@@ -259,6 +329,7 @@ describe("/terms (#522)", () => {
     ]);
     const text = document.body.textContent ?? "";
     expect(text).toContain("18 or older");
+    expect(text).toContain("$14.99");
     expect(text).toContain("$39.99");
     expect(text).toContain("7-day free trial");
     expect(text).toContain("NCLEX and NCLEX-RN are registered trademarks of NCSBN");
@@ -269,7 +340,7 @@ describe("/terms (#522)", () => {
   it("dates itself, names who runs LeaRN, and uses the glossary's words", () => {
     const page = <TermsPage />;
     render(page);
-    expect(screen.getByText(/^Last updated/)).toHaveTextContent("Last updated 3 November 2026");
+    expect(screen.getByText(/^Last updated/)).toHaveTextContent("Last updated 3 December 2026");
     expect(
       screen.getByText(/operated by Tanner Nielson, a sole proprietor doing business as LeaRN/),
     ).toBeInTheDocument();

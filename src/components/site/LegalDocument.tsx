@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { CONTENTS_ANCHOR_OFFSET, ContentsNav, sectionNumber } from "@/components/ui/ContentsNav";
-import { LEGAL_LAST_UPDATED, LEGAL_LAST_UPDATED_ISO, OPERATOR_LINE } from "@/lib/site/legal";
+import { OPERATOR_LINE, type LegalDate } from "@/lib/site/legal";
 
 export interface LegalSection {
   id: string;
@@ -21,11 +21,14 @@ export interface LegalSection {
 export function LegalDocument({
   eyebrow,
   title,
+  updated,
   intro,
   sections,
 }: {
   eyebrow: string;
   title: string;
+  /** When this document's text last changed. */
+  updated: LegalDate;
   intro: ReactNode;
   sections: readonly LegalSection[];
 }) {
@@ -37,7 +40,7 @@ export function LegalDocument({
         <p className="eyebrow">{eyebrow}</p>
         <h1 className="display-section mt-4">{title}</h1>
         <p className="eyebrow mt-6">
-          Last updated <time dateTime={LEGAL_LAST_UPDATED_ISO}>{LEGAL_LAST_UPDATED}</time>
+          Last updated <time dateTime={updated.iso}>{updated.label}</time>
         </p>
         <p className="measure mt-2 text-sm leading-relaxed text-ink-2">{OPERATOR_LINE}</p>
         <div className="measure mt-8 flex flex-col gap-4 text-lg leading-relaxed text-ink-1">
