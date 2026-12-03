@@ -10,6 +10,7 @@ import { requireAuthor } from "@/lib/authoring/session";
 import { requireWriter } from "@/lib/authoring/writer";
 import { getMailer } from "@/lib/email";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
+import { readWorkspaceAccess } from "@/lib/supabase/workspaceAccess";
 import {
   countInvitesSince,
   countInvitesToSince,
@@ -95,6 +96,7 @@ async function inviteDeps(supabase: AuthorClient): Promise<ResendDeps> {
         allow: (inviterId) => takeWorkspaceInviteEmail(inviterId),
       }),
     find: (inviteId) => findInvite(supabase, inviteId),
+    teacherLimit: () => readWorkspaceAccess(supabase),
     recentCount: (inviterId, since) => countInvitesSince(supabase, inviterId, since),
     recipientCount: (email, since) => countInvitesToSince(supabase, email, since),
     now: () => new Date(),

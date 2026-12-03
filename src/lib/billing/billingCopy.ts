@@ -1,16 +1,78 @@
 /**
- * What the Billing section of the workspace page says (#519, docs/glossary.md "Subscription",
- * "Free trial", "Billing"), and which one button it offers. Pure: no React, no Next, no Stripe.
+ * What the Billing section of the workspace page says (#519, #661, docs/glossary.md
+ * "Subscription", "Free trial", "Billing", "Plan", "Individual", "Team", "Program"), and which one
+ * button it offers. Pure: no React, no Next, no Stripe.
  *
  * The words never name the grant (a workspace on beta access, grandfathered or exempt is told
- * only that it has free access), never say "org", "founder", "member", "seat", "plan" or
- * "paywall", and give one price. Only the person who started the workspace gets a button, and
- * only when Stripe is set up on this deployment; everyone else reads the status and who to ask.
+ * only that it has free access, and no plan), never say "org", "founder", "member", "seat",
+ * "tier" or "paywall". A trial or a subscription names its plan ("Your plan: Team plan"). Only the
+ * person who started the workspace gets a button and the plan picker, and only when Stripe is set
+ * up on this deployment; everyone else reads the status and who to ask. Semester passes and a
+ * Program's price are never offered here (ADR 0020).
  */
 import type { WorkspaceAccess } from "./access";
+import {
+  annualSavingCents,
+  PLAN_PRICE_CENTS,
+  PLAN_TEACHER_CAPS,
+  type CheckoutCadence,
+} from "./plans";
+import type { Plan } from "./stripeConfig";
 
+/**
+ * The public site's one price (`src/lib/site/offer.ts`) until the pricing page names the plans.
+ * The Billing section words each plan's price from `PLAN_PRICE_CENTS` instead.
+ */
 export const BILLING_PRICE = "$39.99 a month";
 export const BILLING_TRIAL_DAYS = 7;
+
+/** The plans as the glossary names them. */
+export const PLAN_NAMES: Record<Plan, string> = {
+  individual: "Individual plan",
+  team: "Team plan",
+};
+
+export const CADENCE_LABELS: Record<CheckoutCadence, string> = {
+  year: "Yearly",
+  month: "Monthly",
+};
+
+export const PLAN_LEGEND = "Plan";
+export const CADENCE_LEGEND = "How often to pay";
+
+/** "$14.99", or "$129" for a whole number of dollars. */
+export function formatCents(cents: number): string {
+  return cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`;
+}
+
+/** "1 teacher", "Up to 5 teachers". */
+export function planTeachersLabel(cap: number): string {
+  return cap === 1 ? "1 teacher" : `Up to ${cap} teachers`;
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+function priceLabel(plan: Plan, cadence: CheckoutCadence): string {
+  return `${formatCents(PLAN_PRICE_CENTS[plan][cadence])} a ${cadence}`;
+}
+
+/** Under a plan's name in the picker: "Up to 5 teachers. $399 a year." */
+export function planOptionDetail(plan: Plan, cadence: CheckoutCadence): string {
+  return `${planTeachersLabel(PLAN_TEACHER_CAPS[plan])}. ${priceLabel(plan, cadence)}.`;
+}
+
+/** Under a cadence in the picker, for the chosen plan: "$399 a year. You save $80.88 a year." */
+export function cadenceOptionDetail(plan: Plan, cadence: CheckoutCadence): string {
+  const price = `${priceLabel(plan, cadence)}.`;
+  return cadence === "year"
+    ? `${price} You save ${formatCents(annualSavingCents(plan))} a year.`
+    : price;
+}
+
+/** The link after a refusal that points to a Program. */
+export const BILLING_CONTACT_LABEL = "Contact us";
 
 export type BillingAction = "trial" | "subscribe" | "portal";
 
@@ -31,6 +93,7 @@ export const BILLING_ASK_FOUNDER = "The person who started this workspace manage
 
 /** Why a press on a billing button did not open Stripe: one short sentence each. */
 export type BillingRefusal =
+  | "invalid_choice"
   | "not_configured"
   | "not_founder"
   | "already_subscribed"
@@ -39,6 +102,7 @@ export type BillingRefusal =
   | "failed";
 
 export const BILLING_REFUSAL_MESSAGES: Record<BillingRefusal, string> = {
+  invalid_choice: "Choose a plan and how often to pay, then try again.",
   not_configured: "Billing is not available here yet.",
   not_founder: "Only the person who started this workspace can manage billing.",
   already_subscribed: "This workspace already has a subscription. Use Manage billing to change it.",
@@ -46,6 +110,31 @@ export const BILLING_REFUSAL_MESSAGES: Record<BillingRefusal, string> = {
   rate_limited: "Too many tries. Wait a few minutes, then try again.",
   failed: "Billing could not be opened just now. Try again in a moment.",
 };
+
+/**
+ * Why Checkout did not open for a plan too small for the workspace (#661): the count, the plan's
+ * limit, and where to go instead. The page adds a "Contact us" link after it.
+ */
+export function overCapMessage(plan: Plan, teachers: number): string {
+  const limit = lowerFirst(planTeachersLabel(PLAN_TEACHER_CAPS[plan]));
+  const fitsTeam = plan === "individual" && teachers <= PLAN_TEACHER_CAPS.team;
+  return (
+    `This workspace has ${teachers} teachers, counting pending invitations, and the ` +
+    `${PLAN_NAMES[plan]} is for ${limit}. ` +
+    (fitsTeam
+      ? `Choose the ${PLAN_NAMES.team}, or for a school, ask us about a Program.`
+      : "For a school, ask us about a Program.")
+  );
+}
+
+/** "Your plan: Team plan, for up to 5 teachers.", or the cap alone for a price with no plan. */
+function planLine(access: WorkspaceAccess): string {
+  const teachers = lowerFirst(planTeachersLabel(access.teacherCap));
+  const plan = access.plan;
+  return plan === "individual" || plan === "team"
+    ? `Your plan: ${PLAN_NAMES[plan]}, for ${teachers}.`
+    : `For ${teachers}.`;
+}
 
 // Pinned to one zone so a date renders the same on the server and in any browser. Mountain time,
 // where LeaRN's teachers are: in UTC, a trial started after 5 pm read a day later here than on
@@ -82,7 +171,7 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
 
   switch (state.kind) {
     case "free":
-    // A semester pass or a Program grant reads as free access until #661/#664 word it.
+    // A semester pass or a Program grant reads as free access until #663/#664 word it.
     case "semester":
     case "program_trial":
     case "program":
@@ -93,9 +182,10 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
       lines.push(date ? `Your free trial ends on ${date}.` : "Your free trial has started.");
       lines.push(
         state.convertsToPaid
-          ? `Then your subscription starts, at ${BILLING_PRICE}.`
+          ? "Then your subscription starts."
           : "Your subscription will not start when it ends.",
       );
+      lines.push(planLine(access));
       action = "portal";
       break;
     }
@@ -108,7 +198,7 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
           date ? `Your subscription ends on ${date}.` : "Your subscription will not renew.",
         );
       }
-      lines.push(`${BILLING_PRICE}, for up to 10 teachers.`);
+      lines.push(planLine(access));
       action = "portal";
       break;
     }
@@ -125,12 +215,12 @@ export function billingView(access: WorkspaceAccess, options: BillingViewOptions
       );
       if (manage && options.trialAvailable) {
         lines.push(
-          `Start a ${BILLING_TRIAL_DAYS}-day free trial, then ${BILLING_PRICE} for up to 10 teachers. ` +
-            "A card is needed to start, and nothing is charged if you cancel before the trial ends.",
+          `Choose a plan. Both start with a ${BILLING_TRIAL_DAYS}-day free trial: a card is needed ` +
+            "to start, and nothing is charged if you cancel before the trial ends.",
         );
         action = "trial";
       } else if (manage) {
-        lines.push(`Subscribe for ${BILLING_PRICE}, for up to 10 teachers.`);
+        lines.push("Choose a plan to subscribe.");
         action = "subscribe";
       }
       break;

@@ -418,6 +418,49 @@ describe("the Billing section (#519)", () => {
     expect(within(billingSection()).queryByRole("button")).toBeNull();
   });
 
+  it("counts teachers against the plan's cap, and names the plan (#661)", async () => {
+    billing = accessRow({
+      has_access: true,
+      source: "subscription",
+      status: "active",
+      plan: "team",
+      teacher_cap: 5,
+    });
+    await renderPage();
+    expect(screen.getByText("1 of 5 teachers")).toBeVisible();
+    expect(screen.queryByText(/of 10 teachers/)).not.toBeInTheDocument();
+    expect(billingSection()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+  });
+
+  it("keeps 10 for a workspace on free access, which is told no plan", async () => {
+    billing = accessRow({
+      has_access: true,
+      source: "grant",
+      grant_kind: "grandfathered",
+      plan: "legacy",
+      teacher_cap: 10,
+    });
+    await renderPage();
+    expect(screen.getByText("1 of 10 teachers")).toBeVisible();
+    expect(billingSection()).not.toHaveTextContent(/plan/i);
+  });
+
+  it("starts the picker on Team once a pending invitation makes two teachers", async () => {
+    withStripe();
+    billing = accessRow();
+    await renderPage();
+    expect(within(billingSection()).getByRole("radio", { name: "Team plan" })).toBeChecked();
+    expect(within(billingSection()).getByRole("radio", { name: "Yearly" })).toBeChecked();
+  });
+
+  it("starts the picker on Individual for a teacher alone", async () => {
+    withStripe();
+    billing = accessRow();
+    tables.org_invites = { data: [], error: null };
+    await renderPage();
+    expect(within(billingSection()).getByRole("radio", { name: "Individual plan" })).toBeChecked();
+  });
+
   it("thanks the teacher back from Checkout once the trial shows", async () => {
     billing = accessRow({
       has_access: true,

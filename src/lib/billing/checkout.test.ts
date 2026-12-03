@@ -12,6 +12,7 @@ import {
   type BillingDeps,
   type StripeBilling,
 } from "./checkout";
+import type { CheckoutChoice } from "./plans";
 import type { BillingAllowance } from "./sessionLimit";
 import { PRICE_LOOKUP_KEYS, type StripeConfig } from "./stripeConfig";
 import type { WorkspaceBillingRow } from "./sync";
@@ -43,6 +44,7 @@ const CONFIG: StripeConfig = {
   livemode: false,
 };
 const FOUNDER: BillingCaller = { userId: PROFILE, email: "founder@school.test", orgId: ORG };
+const TEAM_MONTH: CheckoutChoice = { plan: "team", cadence: "month" };
 
 function row(overrides: Partial<WorkspaceBillingRow> = {}): WorkspaceBillingRow {
   return {
@@ -70,6 +72,7 @@ function setup(
     prices?: { id: string }[];
     session?: Partial<Stripe.Checkout.Session>;
     open?: string[];
+    teachers?: number | null;
   } = {},
 ) {
   const state = {
@@ -160,12 +163,14 @@ function setup(
 
   const log = vi.fn();
   const allow = vi.fn(async () => options.allow ?? "ok");
+  const teacherCount = vi.fn(async () => (options.teachers === undefined ? 1 : options.teachers));
   const deps: BillingDeps = {
     config: options.config === undefined ? CONFIG : options.config,
     stripe: () => stripe,
     store: () => db.store,
     founderId: async () => (options.founder === undefined ? PROFILE : options.founder),
     allow,
+    teacherCount,
     origin: ORIGIN,
     log,
   };
@@ -182,13 +187,14 @@ function setup(
     expired,
     log,
     allow,
+    teacherCount,
   };
 }
 
 describe("startCheckout", () => {
   it("sends the person who started the workspace to Checkout, with a trial on first use", async () => {
     const t = setup();
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
       ok: true,
       url: "https://checkout.stripe.test/c/pay/cs_test_1",
     });
@@ -219,7 +225,7 @@ describe("startCheckout", () => {
 
   it("creates one customer, with the metadata the sync reads, and the row before Checkout", async () => {
     const t = setup();
-    await startCheckout(FOUNDER, t.deps);
+    await startCheckout(FOUNDER, TEAM_MONTH, t.deps);
     expect(t.created).toEqual([
       {
         params: { email: "founder@school.test", metadata: { org_id: ORG, profile_id: PROFILE } },
@@ -231,22 +237,22 @@ describe("startCheckout", () => {
 
   it("reuses the workspace's customer and never creates another", async () => {
     const t = setup({ rows: [row()] });
-    await startCheckout(FOUNDER, t.deps);
-    await startCheckout(FOUNDER, t.deps);
+    await startCheckout(FOUNDER, TEAM_MONTH, t.deps);
+    await startCheckout(FOUNDER, TEAM_MONTH, t.deps);
     expect(t.created).toEqual([]);
     expect(t.checkouts.map((params) => params.customer)).toEqual([CUSTOMER, CUSTOMER]);
   });
 
   it("closes a Checkout page left open in another tab before opening a new one", async () => {
     const t = setup({ rows: [row()], open: ["cs_test_old"] });
-    expect((await startCheckout(FOUNDER, t.deps)).ok).toBe(true);
+    expect((await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).ok).toBe(true);
     expect(t.expired).toEqual(["cs_test_old"]);
     expect(t.stripe.checkout.sessions.list).toHaveBeenCalledWith({
       customer: CUSTOMER,
       status: "open",
       limit: 100,
     });
-    await startCheckout(FOUNDER, t.deps);
+    await startCheckout(FOUNDER, TEAM_MONTH, t.deps);
     // Only the newest page can still be paid.
     expect(t.expired).toEqual(["cs_test_old", "cs_test_1"]);
     expect(t.open).toEqual(["cs_test_2"]);
@@ -259,7 +265,10 @@ describe("startCheckout", () => {
         type: "StripeInvalidRequestError",
       });
     };
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({ ok: false, reason: "failed" });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
     expect(t.checkouts).toEqual([]);
     expect(t.log).toHaveBeenCalledWith("checkout failed while closing earlier Checkout pages", {
       org: ORG,
@@ -273,7 +282,10 @@ describe("startCheckout", () => {
     // The second press does not see the first's row: the row write is held back.
     const upsert = t.db.store.upsert;
     t.db.store.upsert = async () => {};
-    await Promise.all([startCheckout(FOUNDER, t.deps), startCheckout(FOUNDER, t.deps)]);
+    await Promise.all([
+      startCheckout(FOUNDER, TEAM_MONTH, t.deps),
+      startCheckout(FOUNDER, TEAM_MONTH, t.deps),
+    ]);
     t.db.store.upsert = upsert;
     expect(new Set(t.created.map((call) => call.key))).toEqual(
       new Set([customerIdempotencyKey(ORG)]),
@@ -284,14 +296,14 @@ describe("startCheckout", () => {
   it("asks for no trial when this person had one in another workspace", async () => {
     const t = setup();
     t.db.trials.push({ profile: PROFILE, org: OTHER_ORG, subscription: "sub_Old" });
-    expect((await startCheckout(FOUNDER, t.deps)).ok).toBe(true);
+    expect((await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).ok).toBe(true);
     expect(t.checkouts[0]?.subscription_data).toEqual({ metadata: { org_id: ORG } });
   });
 
   it("asks for no trial when this workspace had one, under anyone", async () => {
     const t = setup();
     t.db.trials.push({ profile: COLLEAGUE, org: ORG, subscription: "sub_Old" });
-    expect((await startCheckout(FOUNDER, t.deps)).ok).toBe(true);
+    expect((await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).ok).toBe(true);
     expect(t.checkouts[0]?.subscription_data).not.toHaveProperty("trial_period_days");
     expect(t.checkouts[0]?.subscription_data).not.toHaveProperty("trial_settings");
   });
@@ -299,7 +311,10 @@ describe("startCheckout", () => {
   it("refuses a teacher who did not start the workspace, before any Stripe call", async () => {
     for (const founder of [COLLEAGUE, null]) {
       const t = setup({ founder });
-      expect(await startCheckout(FOUNDER, t.deps)).toEqual({ ok: false, reason: "not_founder" });
+      expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+        ok: false,
+        reason: "not_founder",
+      });
       expect(t.created).toEqual([]);
       expect(t.checkouts).toEqual([]);
       expect(t.stripe.prices.list).not.toHaveBeenCalled();
@@ -309,7 +324,7 @@ describe("startCheckout", () => {
   it("refuses a workspace already on a subscription, by its row", async () => {
     for (const status of ["trialing", "active", "past_due"] as const) {
       const t = setup({ rows: [row({ status, stripe_subscription_id: "sub_Test01" })] });
-      expect(await startCheckout(FOUNDER, t.deps)).toEqual({
+      expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
         ok: false,
         reason: "already_subscribed",
       });
@@ -319,7 +334,7 @@ describe("startCheckout", () => {
 
   it("refuses when Stripe has a subscription the row does not show yet", async () => {
     const t = setup({ rows: [row()], subscriptions: [subscription({ status: "active" })] });
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
       ok: false,
       reason: "already_subscribed",
     });
@@ -332,48 +347,141 @@ describe("startCheckout", () => {
       subscriptions: [subscription({ status: "canceled" })],
     });
     t.db.trials.push({ profile: PROFILE, org: ORG, subscription: "sub_Test01" });
-    expect((await startCheckout(FOUNDER, t.deps)).ok).toBe(true);
+    expect((await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).ok).toBe(true);
     expect(t.checkouts[0]?.subscription_data).toEqual({ metadata: { org_id: ORG } });
   });
 
   it("opens nothing without Stripe set up, or over the rate limit", async () => {
     const off = setup({ config: null });
-    expect(await startCheckout(FOUNDER, off.deps)).toEqual({
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, off.deps)).toEqual({
       ok: false,
       reason: "not_configured",
     });
     expect(off.allow).not.toHaveBeenCalled();
 
     const limited = setup({ allow: "rate_limited" });
-    expect(await startCheckout(FOUNDER, limited.deps)).toEqual({
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, limited.deps)).toEqual({
       ok: false,
       reason: "rate_limited",
     });
     const down = setup({ allow: "unavailable" });
-    expect(await startCheckout(FOUNDER, down.deps)).toEqual({ ok: false, reason: "failed" });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, down.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
     expect([...limited.checkouts, ...down.checkouts]).toEqual([]);
   });
 
-  it("opens a Team monthly Checkout from the lookup-key map, whatever the environment says", async () => {
+  it.each([
+    ["individual", "month", "learn_individual_monthly_v1"],
+    ["individual", "year", "learn_individual_annual_v1"],
+    ["team", "month", "learn_monthly_v1"],
+    ["team", "year", "learn_team_annual_v1"],
+  ] as const)(
+    "opens %s paid each %s at the price %s, with a trial when one is allowed",
+    async (plan, cadence, lookupKey) => {
+      const t = setup({ teachers: 1 });
+      expect(await startCheckout(FOUNDER, { plan, cadence }, t.deps)).toMatchObject({ ok: true });
+      expect(t.stripe.prices.list).toHaveBeenCalledWith({
+        lookup_keys: [lookupKey],
+        active: true,
+        limit: 1,
+      });
+      expect(PRICE_LOOKUP_KEYS[plan][cadence]).toBe(lookupKey);
+      expect(t.checkouts[0]?.subscription_data).toEqual({
+        metadata: { org_id: ORG },
+        trial_period_days: 7,
+        trial_settings: { end_behavior: { missing_payment_method: "cancel" } },
+      });
+    },
+  );
+
+  it.each([
+    ["individual", "month"],
+    ["individual", "year"],
+    ["team", "month"],
+    ["team", "year"],
+  ] as const)("opens %s paid each %s without a trial once one was had", async (plan, cadence) => {
+    const t = setup({ rows: [row()] });
+    t.db.trials.push({ profile: PROFILE, org: OTHER_ORG, subscription: "sub_Old" });
+    expect(await startCheckout(FOUNDER, { plan, cadence }, t.deps)).toMatchObject({ ok: true });
+    expect(t.checkouts[0]?.subscription_data).toEqual({ metadata: { org_id: ORG } });
+    expect(t.checkouts[0]?.line_items).toEqual([{ price: "price_Test01", quantity: 1 }]);
+  });
+
+  it("takes the price from the lookup-key map, never from the environment", async () => {
     const t = setup();
     vi.stubEnv("STRIPE_PRICE_LOOKUP_KEY", "learn_team_annual_v1");
     try {
-      expect(await startCheckout(FOUNDER, t.deps)).toMatchObject({ ok: true });
+      expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toMatchObject({ ok: true });
     } finally {
       vi.unstubAllEnvs();
     }
     expect(t.stripe.prices.list).toHaveBeenCalledTimes(1);
     expect(t.stripe.prices.list).toHaveBeenCalledWith({
-      lookup_keys: [PRICE_LOOKUP_KEYS.team.month],
+      lookup_keys: ["learn_monthly_v1"],
       active: true,
       limit: 1,
     });
-    expect(PRICE_LOOKUP_KEYS.team.month).toBe("learn_monthly_v1");
+  });
+
+  it("refuses the Individual plan for a workspace with 2 teachers and invitations, before Stripe", async () => {
+    const t = setup({ teachers: 2 });
+    expect(await startCheckout(FOUNDER, { plan: "individual", cadence: "year" }, t.deps)).toEqual({
+      ok: false,
+      reason: "over_cap",
+      plan: "individual",
+      teachers: 2,
+    });
+    expect(t.created).toEqual([]);
+    expect(t.stripe.prices.list).not.toHaveBeenCalled();
+    expect(t.stripe.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses the Team plan for 6, and allows it for exactly 5", async () => {
+    const over = setup({ teachers: 6 });
+    expect(await startCheckout(FOUNDER, { plan: "team", cadence: "month" }, over.deps)).toEqual({
+      ok: false,
+      reason: "over_cap",
+      plan: "team",
+      teachers: 6,
+    });
+    expect(over.stripe.prices.list).not.toHaveBeenCalled();
+    expect(over.stripe.checkout.sessions.create).not.toHaveBeenCalled();
+
+    const full = setup({ teachers: 5 });
+    expect((await startCheckout(FOUNDER, TEAM_MONTH, full.deps)).ok).toBe(true);
+    const one = setup({ teachers: 1 });
+    expect(
+      (await startCheckout(FOUNDER, { plan: "individual", cadence: "month" }, one.deps)).ok,
+    ).toBe(true);
+  });
+
+  it("opens nothing when the teachers cannot be counted", async () => {
+    const t = setup({ teachers: null });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
+    expect(t.stripe.prices.list).not.toHaveBeenCalled();
+    expect(t.checkouts).toEqual([]);
+  });
+
+  it("counts the teachers only for the person who started the workspace", async () => {
+    const t = setup({ founder: COLLEAGUE });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "not_founder",
+    });
+    expect(t.teacherCount).not.toHaveBeenCalled();
   });
 
   it("fails plainly when no price has the lookup key", async () => {
     const t = setup({ prices: [] });
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({ ok: false, reason: "failed" });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
     expect(t.log).toHaveBeenCalledWith("checkout refused: no active price has the lookup key", {
       lookupKey: "learn_monthly_v1",
     });
@@ -382,7 +490,10 @@ describe("startCheckout", () => {
   it("refuses a customer that belongs to another workspace", async () => {
     const t = setup({ rows: [row()] });
     t.state.customer = customer({ metadata: { org_id: OTHER_ORG, profile_id: PROFILE } });
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({ ok: false, reason: "failed" });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
     expect(t.checkouts).toEqual([]);
   });
 
@@ -394,7 +505,10 @@ describe("startCheckout", () => {
         code: "resource_missing",
       });
     };
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({ ok: false, reason: "failed" });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
     expect(t.log).toHaveBeenCalledWith("checkout failed while creating the Checkout Session", {
       org: ORG,
       error: "StripeInvalidRequestError",
@@ -407,12 +521,15 @@ describe("startCheckout", () => {
     const t = setup({ rows: [row()] });
     t.stripe.checkout.sessions.create = async () =>
       ({ id: "cs_test_2", url: null }) as Stripe.Checkout.Session;
-    expect(await startCheckout(FOUNDER, t.deps)).toEqual({ ok: false, reason: "failed" });
+    expect(await startCheckout(FOUNDER, TEAM_MONTH, t.deps)).toEqual({
+      ok: false,
+      reason: "failed",
+    });
   });
 
   it("leaves out the email when the account has none", async () => {
     const t = setup();
-    await startCheckout({ ...FOUNDER, email: "" }, t.deps);
+    await startCheckout({ ...FOUNDER, email: "" }, TEAM_MONTH, t.deps);
     expect(t.created[0]?.params).toEqual({ metadata: { org_id: ORG, profile_id: PROFILE } });
   });
 });

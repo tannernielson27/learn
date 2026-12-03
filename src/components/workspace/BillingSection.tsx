@@ -5,10 +5,24 @@ import { FormError } from "@/components/auth/FormError";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import type { WorkspaceAccess } from "@/lib/billing/access";
-import { BILLING_ACTION_LABELS, billingConfirmation, billingView } from "@/lib/billing/billingCopy";
+import {
+  BILLING_ACTION_LABELS,
+  BILLING_CONTACT_LABEL,
+  billingConfirmation,
+  billingView,
+} from "@/lib/billing/billingCopy";
+import type { Plan } from "@/lib/billing/stripeConfig";
+import { SUPPORT_MAILTO } from "@/lib/site/links";
+import { textLinkClasses } from "@/components/ui/TextLink";
 import { billingActionVariant, billingTone } from "./billingPresentation";
+import { PlanPicker } from "./PlanPicker";
 
-export type BillingActionState = { status: "idle" } | { status: "error"; error: string };
+/**
+ * What a press answered. `contact` adds a "Contact us" link after the sentence: a plan too small
+ * for the workspace points to a Program (#661).
+ */
+export type BillingActionState =
+  { status: "idle" } | { status: "error"; error: string; contact?: boolean };
 
 type BillingFormAction = (
   state: BillingActionState,
@@ -23,6 +37,8 @@ export interface BillingSectionProps {
   trialAvailable: boolean;
   /** Back from a Checkout the server confirmed: thank the teacher once the state shows it. */
   confirmed?: boolean;
+  /** The plan the picker chooses first: the one the workspace's teachers fit (#661). */
+  defaultPlan?: Plan;
   /** Start your free trial and Subscribe. On success it leaves for Stripe. */
   checkoutAction: BillingFormAction;
   /** Manage billing. On success it leaves for Stripe. */
@@ -42,12 +58,16 @@ const INITIAL: BillingActionState = { status: "idle" };
  * look but no live role, since it is on the page when it loads. Its first sentence is
  * the title, and the one button sits under the words, as the main action where acting is the
  * point (`billingActionVariant`). After a confirmed Checkout the thanks lead the same notice.
+ *
+ * Starting the trial or subscribing first asks which plan and how often to pay (`PlanPicker`,
+ * #661), inside the same form, so the press sends the choice. Nobody else sees the picker.
  */
 export function BillingSection({
   access,
   configured,
   trialAvailable,
   confirmed = false,
+  defaultPlan,
   checkoutAction,
   portalAction,
 }: BillingSectionProps) {
@@ -70,7 +90,10 @@ export function BillingSection({
         title={title}
         action={
           view.action ? (
-            <form action={submit}>
+            <form action={submit} className="flex w-full flex-col items-start gap-4">
+              {view.action === "trial" || view.action === "subscribe" ? (
+                <PlanPicker defaultPlan={defaultPlan} />
+              ) : null}
               {/* Busy, not disabled (docs/04 §11): the label and the width stay while Stripe opens. */}
               <Button
                 type="submit"
@@ -85,7 +108,19 @@ export function BillingSection({
       >
         {body.length > 0 ? body.map((line) => <p key={line}>{line}</p>) : null}
       </Notice>
-      {state.status === "error" ? <FormError>{state.error}</FormError> : null}
+      {state.status === "error" ? (
+        <FormError>
+          {state.error}
+          {state.contact ? (
+            <>
+              {" "}
+              <a href={SUPPORT_MAILTO} className={textLinkClasses({ kind: "inline" })}>
+                {BILLING_CONTACT_LABEL}
+              </a>
+            </>
+          ) : null}
+        </FormError>
+      ) : null}
     </section>
   );
 }

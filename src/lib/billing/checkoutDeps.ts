@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { canonicalSiteOrigin, type RequestHeaders } from "@/lib/http/siteOrigin";
 import type { Database } from "@/lib/supabase/database.types";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
-import { readFounderId } from "@/lib/supabase/workspace";
+import { countTeachersAndPendingInvites, readFounderId } from "@/lib/supabase/workspace";
 import { supabaseBillingStore } from "./billingStore";
 import type { BillingDeps } from "./checkout";
 import { takeBillingSession } from "./sessionLimit";
@@ -10,8 +10,8 @@ import { createStripeClient, stripeConfigFromEnv } from "./stripe";
 
 /**
  * The real dependencies of the Billing section (#519): the one Stripe client (`stripe.ts`), the
- * sync's service-role store, the founder read as the signed-in teacher, the shared rate limiter,
- * and the canonical origin (`SITE_URL` in production), never one the request names. Nothing is
+ * sync's service-role store, the founder and the teacher count read as the signed-in teacher, the
+ * shared rate limiter, and the canonical origin (`SITE_URL` in production), never one the request names. Nothing is
  * built until a step needs it, and nothing at all without a Stripe config.
  */
 /**
@@ -43,6 +43,7 @@ export function billingDeps(input: {
     ...billingReadDeps(),
     founderId: () => readFounderId(input.supabase, input.orgId),
     allow: () => takeBillingSession(input.userId),
+    teacherCount: () => countTeachersAndPendingInvites(input.supabase),
     origin: canonicalSiteOrigin(input.requestHeaders),
   };
 }

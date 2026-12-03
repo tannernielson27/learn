@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   countInvitesSince,
+  countTeachersAndPendingInvites,
   countInvitesToSince,
   createOrgInvite,
   findInvite,
@@ -325,5 +326,42 @@ describe("removeOrgMember", () => {
     expect(logText()).toContain("42501");
     expect(logText()).not.toContain(ADDRESS);
     expect(logText()).not.toContain(TOKEN);
+  });
+});
+
+describe("countTeachersAndPendingInvites", () => {
+  const NOW = new Date("2026-12-02T12:00:00Z");
+  function fakeBoth(members: Reply, pending: Reply) {
+    const query = fakeQuery(pending);
+    const rpc = vi.fn(async () => members);
+    return { ...query, client: { from: query.from, rpc } as unknown as Client, rpc };
+  }
+
+  it("counts the teachers org_members() lists and the invitations still pending, as the invite functions do", async () => {
+    const fake = fakeBoth(
+      { data: [{ profile_id: "a" }, { profile_id: "b" }], error: null },
+      { count: 3, error: null },
+    );
+    expect(await countTeachersAndPendingInvites(fake.client, NOW)).toBe(5);
+    expect(fake.rpc).toHaveBeenCalledWith("org_members");
+    expect(fake.from).toHaveBeenCalledWith("org_invites");
+    expect(fake.calls).toContainEqual(["select", ["id", { count: "exact", head: true }]]);
+    expect(fake.calls).toContainEqual(["is", ["accepted_at", null]]);
+    expect(fake.calls).toContainEqual(["is", ["revoked_at", null]]);
+    expect(fake.calls).toContainEqual(["gt", ["expires_at", "2026-12-02T12:00:00.000Z"]]);
+  });
+
+  it("is null when either count could not be read", async () => {
+    const ok = { count: 0, error: null };
+    expect(
+      await countTeachersAndPendingInvites(fakeBoth({ data: null, error: LEAKY }, ok).client, NOW),
+    ).toBeNull();
+    expect(
+      await countTeachersAndPendingInvites(
+        fakeBoth({ data: [], error: null }, { count: null, error: LEAKY }).client,
+        NOW,
+      ),
+    ).toBeNull();
+    expect(logText()).not.toContain(ADDRESS);
   });
 });

@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BILLING_REFUSAL_MESSAGES } from "@/lib/billing/billingCopy";
+import type { BillingActionState } from "@/components/workspace/BillingSection";
+import { BILLING_REFUSAL_MESSAGES, overCapMessage } from "@/lib/billing/billingCopy";
 import { CUSTOMER, customer, fakeStore, subscription } from "@/lib/billing/testing/fakes";
 
 /**
@@ -29,10 +30,15 @@ type Reply = { data?: unknown; error?: { code?: string } | null };
 
 let claims: Record<string, unknown> | null;
 let founderId: string | null;
+/** Teachers in the workspace, as `org_members()` lists them, and pending invitations. */
+let teachers: number;
+let pendingInvites: number;
 
 function builderFor(table: string) {
   const builder: Record<string, unknown> = {};
-  for (const step of ["select", "eq", "is", "order", "limit"]) builder[step] = () => builder;
+  for (const step of ["select", "eq", "is", "gt", "order", "limit"]) builder[step] = () => builder;
+  builder.then = (resolve: (value: Reply & { count?: number }) => unknown) =>
+    resolve(table === "org_invites" ? { count: pendingInvites, error: null } : { data: null });
   builder.maybeSingle = async (): Promise<Reply> =>
     table === "profiles"
       ? { data: { org_id: ORG, role: "instructor" }, error: null }
@@ -51,7 +57,11 @@ const userClient = {
     }),
   },
   from: vi.fn((table: string) => builderFor(table)),
-  rpc: vi.fn(),
+  rpc: vi.fn(async (name: string) =>
+    name === "org_members"
+      ? { data: Array.from({ length: teachers }, (_, i) => ({ profile_id: `p${i}` })), error: null }
+      : { data: null, error: { code: "PGRST202" } },
+  ),
 };
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => userClient }));
 vi.mock("@/lib/supabase/service", () => ({ createSupabaseServiceClient: () => ({}) }));
@@ -99,6 +109,17 @@ const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 const { openPortalAction, startCheckoutAction } = await import("./billingActions");
 const { default: BillingReturnPage } = await import("./billing/return/page");
 
+const IDLE: BillingActionState = { status: "idle" };
+
+function choice(entries: Record<string, string>): FormData {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(entries)) data.append(key, value);
+  return data;
+}
+
+const TEAM_YEAR = () => choice({ plan: "team", cadence: "year" });
+const checkout = (form: FormData = TEAM_YEAR()) => startCheckoutAction(IDLE, form);
+
 const returnTo = (sessionId?: string) =>
   BillingReturnPage({
     params: Promise.resolve({}),
@@ -112,6 +133,8 @@ beforeEach(() => {
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", "whsec_fake");
   claims = { sub: USER, email: "ada@school.edu" };
   founderId = USER;
+  teachers = 1;
+  pendingInvites = 0;
   db = fakeStore();
   stripeState.subscriptions = [];
   stripeState.sessionOrg = ORG;
@@ -119,7 +142,7 @@ beforeEach(() => {
 
 describe("startCheckoutAction", () => {
   it("sends the person who started the workspace to Stripe's Checkout", async () => {
-    await expect(startCheckoutAction()).rejects.toThrow(
+    await expect(checkout()).rejects.toThrow(
       "redirect:https://checkout.stripe.test/c/pay/cs_test_1",
     );
     expect(stripe.customers.create).toHaveBeenCalledWith(
@@ -135,9 +158,66 @@ describe("startCheckoutAction", () => {
     );
   });
 
+  it.each([
+    ["individual", "month", "learn_individual_monthly_v1"],
+    ["individual", "year", "learn_individual_annual_v1"],
+    ["team", "month", "learn_monthly_v1"],
+    ["team", "year", "learn_team_annual_v1"],
+  ])("opens %s paid each %s at %s", async (plan, cadence, lookupKey) => {
+    await expect(checkout(choice({ plan, cadence }))).rejects.toThrow(/^redirect:https:/);
+    expect(stripe.prices.list).toHaveBeenCalledWith({
+      lookup_keys: [lookupKey],
+      active: true,
+      limit: 1,
+    });
+  });
+
+  it.each([
+    [{ plan: "team", cadence: "semester" }],
+    [{ plan: "individual", cadence: "semester" }],
+    [{ plan: "program", cadence: "year" }],
+    [{ plan: "team" }],
+    [{}],
+  ])("refuses %j before any Stripe call", async (entries) => {
+    expect(await checkout(choice(entries as Record<string, string>))).toEqual({
+      status: "error",
+      error: BILLING_REFUSAL_MESSAGES.invalid_choice,
+    });
+    expect(stripe.prices.list).not.toHaveBeenCalled();
+    expect(stripe.customers.create).not.toHaveBeenCalled();
+    expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses the Individual plan for 1 teacher and 1 pending invitation, with a way to ask about a Program", async () => {
+    pendingInvites = 1;
+    expect(await checkout(choice({ plan: "individual", cadence: "year" }))).toEqual({
+      status: "error",
+      error: overCapMessage("individual", 2),
+      contact: true,
+    });
+    expect(userClient.rpc).toHaveBeenCalledWith("org_members");
+    expect(stripe.customers.create).not.toHaveBeenCalled();
+    expect(stripe.prices.list).not.toHaveBeenCalled();
+  });
+
+  it("refuses the Team plan for 6 teachers and invitations, and allows 5", async () => {
+    teachers = 4;
+    pendingInvites = 2;
+    expect(await checkout(choice({ plan: "team", cadence: "month" }))).toEqual({
+      status: "error",
+      error: overCapMessage("team", 6),
+      contact: true,
+    });
+    expect(stripe.checkout.sessions.create).not.toHaveBeenCalled();
+    pendingInvites = 1;
+    await expect(checkout(choice({ plan: "team", cadence: "month" }))).rejects.toThrow(
+      /^redirect:https:/,
+    );
+  });
+
   it("refuses a colleague on the server, and never calls Stripe", async () => {
     claims = { sub: COLLEAGUE, email: "mary@school.edu" };
-    expect(await startCheckoutAction()).toEqual({
+    expect(await checkout()).toEqual({
       status: "error",
       error: BILLING_REFUSAL_MESSAGES.not_founder,
     });
@@ -147,7 +227,7 @@ describe("startCheckoutAction", () => {
 
   it("refuses a workspace already subscribed and sends them to Manage billing", async () => {
     stripeState.subscriptions = [subscription({ status: "active" })];
-    expect(await startCheckoutAction()).toEqual({
+    expect(await checkout()).toEqual({
       status: "error",
       error: BILLING_REFUSAL_MESSAGES.already_subscribed,
     });
@@ -156,7 +236,7 @@ describe("startCheckoutAction", () => {
 
   it("says billing is not available without Stripe set up", async () => {
     vi.unstubAllEnvs();
-    expect(await startCheckoutAction()).toEqual({
+    expect(await checkout()).toEqual({
       status: "error",
       error: BILLING_REFUSAL_MESSAGES.not_configured,
     });
@@ -164,13 +244,13 @@ describe("startCheckoutAction", () => {
 
   it("sends a signed-out visitor to sign in", async () => {
     claims = null;
-    await expect(startCheckoutAction()).rejects.toThrow(/^redirect:\/sign-in/);
+    await expect(checkout()).rejects.toThrow(/^redirect:\/sign-in/);
   });
 });
 
 describe("openPortalAction", () => {
   it("opens the portal for the person who started the workspace", async () => {
-    await expect(startCheckoutAction()).rejects.toThrow(/redirect:/);
+    await expect(checkout()).rejects.toThrow(/redirect:/);
     await expect(openPortalAction()).rejects.toThrow("redirect:https://billing.stripe.test/p/1");
     expect(stripe.billingPortal.sessions.create).toHaveBeenCalledWith({
       customer: CUSTOMER,
@@ -179,7 +259,7 @@ describe("openPortalAction", () => {
   });
 
   it("refuses a colleague on the server", async () => {
-    await expect(startCheckoutAction()).rejects.toThrow(/redirect:/);
+    await expect(checkout()).rejects.toThrow(/redirect:/);
     claims = { sub: COLLEAGUE, email: "mary@school.edu" };
     expect(await openPortalAction()).toEqual({
       status: "error",

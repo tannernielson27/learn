@@ -10,6 +10,7 @@ import { requireAuthor } from "@/lib/authoring/session";
 import type { WorkspaceAccess } from "@/lib/billing/access";
 import { trialOnOffer } from "@/lib/billing/checkout";
 import { billingReadDeps } from "@/lib/billing/checkoutDeps";
+import { PLAN_TEACHER_CAPS } from "@/lib/billing/plans";
 import { readWorkspaceAccessOnce } from "@/lib/billing/requestAccess";
 import {
   listMembers,
@@ -17,7 +18,7 @@ import {
   readFounderId,
   readWorkspace,
 } from "@/lib/supabase/workspace";
-import { memberCountLabel, WORKSPACE_PATH } from "@/lib/workspace/workspace";
+import { isInviteExpired, memberCountLabel, WORKSPACE_PATH } from "@/lib/workspace/workspace";
 import { inviteColleague, removeMember, resendInvite, revokeInvite } from "./actions";
 import { openPortalAction, startCheckoutAction } from "./billingActions";
 
@@ -42,6 +43,9 @@ export const metadata: Metadata = { title: "Workspace" };
  * answers nothing there, and the page then has no Billing section. Whether a free trial is still
  * on offer is asked only of the person who started the workspace, with Stripe set up, and only
  * when there is no subscription; the Server Function asks again before any Checkout.
+ *
+ * The teacher count reads against the workspace's plan's cap (#661: "3 of 5 teachers"), or 10 for
+ * a workspace with no plan or a legacy one, and a database without the billing migration.
  */
 export default async function WorkspacePage({ searchParams }: PageProps<"/author/workspace">) {
   const { supabase, orgId, userId } = await requireAuthor(WORKSPACE_PATH);
@@ -56,6 +60,12 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
   const canInvite = workspace?.selfRegistered === true;
   const canRemove = canInvite && founderId === userId;
   const billing = access ? await billingProps(access, { userId, orgId }) : null;
+  // The picker starts on the plan the workspace fits: Team once it has more than one teacher,
+  // counting invitations still pending. The Server Function counts again before Checkout.
+  const now = new Date();
+  const pending = (invites ?? []).filter((invite) => !isInviteExpired(invite.expiresAt, now));
+  const teachers = (members?.length ?? 0) + pending.length;
+  const defaultPlan = teachers > PLAN_TEACHER_CAPS.individual ? "team" : "individual";
 
   return (
     <ReadingWidth>
@@ -80,7 +90,9 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
             Teachers
           </h2>
           {canInvite && members ? (
-            <p className="font-mono text-sm text-ink-2">{memberCountLabel(members.length)}</p>
+            <p className="font-mono text-sm text-ink-2">
+              {memberCountLabel(members.length, access?.teacherCap)}
+            </p>
           ) : null}
         </div>
         {members === null ? (
@@ -121,7 +133,7 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
             ) : (
               <PendingInvites
                 invites={invites}
-                now={new Date()}
+                now={now}
                 revokeActionFor={(inviteId) => revokeInvite.bind(null, inviteId)}
                 resendActionFor={(inviteId) => resendInvite.bind(null, inviteId)}
                 focusAfterChange="pending-heading"
@@ -147,6 +159,7 @@ export default async function WorkspacePage({ searchParams }: PageProps<"/author
             configured={billing.configured}
             trialAvailable={billing.trialAvailable}
             confirmed={query.billing === "started"}
+            defaultPlan={defaultPlan}
             checkoutAction={startCheckoutAction}
             portalAction={openPortalAction}
           />
