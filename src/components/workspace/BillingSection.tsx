@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { useFormStatus } from "react-dom";
 import { FormError } from "@/components/auth/FormError";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
@@ -13,13 +14,17 @@ import {
   OFFER_CODE_LABEL,
   OFFER_CODE_SUBMIT,
   OFFER_CODE_SUMMARY,
+  SMALLER_PLAN_NOTE,
   billingConfirmation,
   billingView,
   offersCode,
+  upgradeLabel,
 } from "@/lib/billing/billingCopy";
+import { upgradeOptions } from "@/lib/billing/planChange";
+import type { CheckoutChoice } from "@/lib/billing/plans";
 import { OFFER_CODE_MAX } from "@/lib/billing/semester";
 import type { Plan } from "@/lib/billing/stripeConfig";
-import { SUPPORT_MAILTO } from "@/lib/site/links";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/site/links";
 import { textLinkClasses } from "@/components/ui/TextLink";
 import { billingActionVariant, billingTone } from "./billingPresentation";
 import { PlanPicker } from "./PlanPicker";
@@ -29,7 +34,10 @@ import { PlanPicker } from "./PlanPicker";
  * for the workspace points to a Program (#661).
  */
 export type BillingActionState =
-  { status: "idle" } | { status: "error"; error: string; contact?: boolean };
+  | { status: "idle" }
+  | { status: "error"; error: string; contact?: boolean }
+  /** A switch of plan that went through (#662): one sentence to say so. */
+  | { status: "done"; message: string };
 
 type BillingFormAction = (
   state: BillingActionState,
@@ -55,6 +63,16 @@ export interface BillingSectionProps {
    * (the gallery may leave it out) there is no disclosure.
    */
   codeAction?: BillingFormAction;
+  /**
+   * The subscription's plan and how often it bills (#662), from its price. With it the state says
+   * "paid monthly" or "paid yearly"; null for none or a price the app does not sell.
+   */
+  current?: CheckoutChoice | null;
+  /**
+   * Switch to Team, Switch to annual (#662). Without it (the gallery may leave it out) there are
+   * no switch buttons.
+   */
+  planChangeAction?: BillingFormAction;
 }
 
 const INITIAL: BillingActionState = { status: "idle" };
@@ -88,8 +106,10 @@ export function BillingSection({
   checkoutAction,
   portalAction,
   codeAction,
+  current = null,
+  planChangeAction,
 }: BillingSectionProps) {
-  const view = billingView(access, { configured, trialAvailable });
+  const view = billingView(access, { configured, trialAvailable, cadence: current?.cadence });
   const thanks = confirmed ? billingConfirmation(access) : null;
   const [title, ...body] = thanks ? [thanks, ...view.lines] : view.lines;
   const [state, submit, pending] = useActionState(
@@ -139,6 +159,9 @@ export function BillingSection({
           ) : null}
         </FormError>
       ) : null}
+      {planChangeAction && current && configured && switchable(access) ? (
+        <PlanSwitch current={current} action={planChangeAction} />
+      ) : null}
       {codeAction && offersCode(access, { configured, trialAvailable }) ? (
         <OfferCodeForm action={codeAction} />
       ) : null}
@@ -174,5 +197,65 @@ function OfferCodeForm({ action }: { action: BillingFormAction }) {
         {state.status === "error" ? <FormError>{state.error}</FormError> : null}
       </form>
     </details>
+  );
+}
+
+/**
+ * Whether the person who started the workspace may switch plans here: during a trial or a
+ * subscription that renews. A failed payment, or one set to end, goes to Manage billing first.
+ */
+function switchable(access: WorkspaceAccess): boolean {
+  const state = access.state;
+  return (
+    access.canManage &&
+    ((state.kind === "trial" && state.convertsToPaid) || (state.kind === "active" && state.renews))
+  );
+}
+
+/**
+ * Switch plans (#662, ADR 0020): one quiet button per upgrade the plan allows, each its own form
+ * sending the plan and cadence it switches to, and a line for everything else, which is an email
+ * to support. The Server Function decides again.
+ */
+function PlanSwitch({ current, action }: { current: CheckoutChoice; action: BillingFormAction }) {
+  const [state, submit] = useActionState(action, INITIAL);
+  const options = upgradeOptions(current);
+  return (
+    <div className="flex flex-col items-start gap-3">
+      {options.length > 0 ? (
+        <div className="flex flex-wrap gap-3">
+          {options.map((target) => (
+            <form key={`${target.plan}-${target.cadence}`} action={submit}>
+              <input type="hidden" name="plan" value={target.plan} />
+              <input type="hidden" name="cadence" value={target.cadence} />
+              <SwitchButton label={upgradeLabel(current, target)} />
+            </form>
+          ))}
+        </div>
+      ) : null}
+      <p className="text-sm text-ink-2">
+        {SMALLER_PLAN_NOTE}{" "}
+        <a href={SUPPORT_MAILTO} className={textLinkClasses({ kind: "inline" })}>
+          {SUPPORT_EMAIL}
+        </a>
+        .
+      </p>
+      {state.status === "error" ? <FormError>{state.error}</FormError> : null}
+      {state.status === "done" ? (
+        <p role="status" className="text-sm text-ink-1">
+          {state.message}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Busy while its own form is sent, not disabled (docs/04 §11). */
+function SwitchButton({ label }: { label: string }) {
+  const { pending } = useFormStatus();
+  return (
+    <Button type="submit" variant="secondary" busy={pending}>
+      {label}
+    </Button>
   );
 }

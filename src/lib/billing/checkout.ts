@@ -122,7 +122,7 @@ export type BillingOutcome =
 const refuse = (reason: BillingRefusal): BillingOutcome => ({ ok: false, reason });
 
 /** What may be logged about a failed call: its type and code, never its message or a row. */
-function errorDetails(error: unknown): Record<string, unknown> {
+export function errorDetails(error: unknown): Record<string, unknown> {
   if (error && typeof error === "object") {
     const { type, code, name } = error as { type?: unknown; code?: unknown; name?: unknown };
     return { error: typeof type === "string" ? type : name, code };
@@ -140,7 +140,10 @@ export function customerIdempotencyKey(orgId: string): string {
 }
 
 /** The rate limit and the founder check that come before any Stripe call. */
-async function admit(caller: BillingCaller, deps: BillingDeps): Promise<BillingRefusal | null> {
+export async function admit(
+  caller: BillingCaller,
+  deps: Pick<BillingDeps, "config" | "allow" | "founderId">,
+): Promise<BillingRefusal | null> {
   if (!deps.config) return "not_configured";
   const allowance = await deps.allow();
   if (allowance === "rate_limited") return "rate_limited";
@@ -270,7 +273,10 @@ export async function startCheckout(
 }
 
 /** The id of the active price with the lookup key, or null when Stripe has none. */
-async function activePriceId(stripe: StripeBilling, lookupKey: string): Promise<string | null> {
+export async function activePriceId(
+  stripe: Pick<StripeBilling, "prices">,
+  lookupKey: string,
+): Promise<string | null> {
   const prices = await stripe.prices.list({ lookup_keys: [lookupKey], active: true, limit: 1 });
   return prices.data[0]?.id ?? null;
 }
