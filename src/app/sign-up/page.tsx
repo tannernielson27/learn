@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { continueWithGoogle } from "@/app/auth/google/actions";
+import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
 import { SignUpForm } from "@/components/auth/SignUpForm";
+import { DEFAULT_AFTER_SIGN_IN } from "@/lib/auth/nextPath";
 import { signedInHome } from "@/lib/auth/landing";
 import { carriedClassCode, carriedNext, parseSignUpRole } from "@/lib/auth/signUp";
 import { captchaSiteKey } from "@/lib/auth/turnstile";
@@ -46,6 +49,13 @@ export default async function SignUpPage({ searchParams }: PageProps<"/sign-up">
       <AuthFrame>
         <h1 className={forTeacher ? AUTH_HEADING : AUTH_HEADING_ALONE}>Create an account</h1>
         {forTeacher ? <p className={AUTH_SUBLINE}>Teachers get a {OFFER_SUMMARY}</p> : null}
+        {/* #710: the same steps as the form below, finished on /auth/finish after Google. */}
+        <GoogleSignIn
+          action={continueWithGoogle}
+          next={next ?? DEFAULT_AFTER_SIGN_IN}
+          role={initialRole}
+          code={classCode}
+        />
         <SignUpForm
           action={createAccount}
           initialRole={initialRole}

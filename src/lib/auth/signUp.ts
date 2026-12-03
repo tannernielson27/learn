@@ -108,7 +108,11 @@ function log(step: string, error: unknown): void {
 }
 
 /** Never throws: a name that could not be saved can be added on /account. */
-async function saveName(userId: string, displayName: string, deps: SignUpDeps): Promise<void> {
+async function saveName(
+  userId: string,
+  displayName: string,
+  deps: Pick<SignUpDeps, "saveName">,
+): Promise<void> {
   try {
     const saved = await deps.saveName(userId, displayName);
     if (saved.error) log("saving the new account's name", saved.error);
@@ -121,7 +125,7 @@ async function saveName(userId: string, displayName: string, deps: SignUpDeps): 
 async function makeWorkspace(
   userId: string,
   displayName: string,
-  deps: SignUpDeps,
+  deps: Pick<SignUpDeps, "registerInstructor">,
 ): Promise<boolean> {
   try {
     const registered = await deps.registerInstructor(userId, workspaceName(displayName));
@@ -131,6 +135,27 @@ async function makeWorkspace(
     log("making the teacher's workspace", error);
   }
   return false;
+}
+
+/**
+ * What every new account gets once it exists, whichever way it was made: its name saved and, for
+ * a teacher, a workspace of its own. Open sign-up calls it for the id `createUser` returned; the
+ * Google completion step (#710) for the id its verified session carries. Never throws.
+ */
+export async function setUpNewAccount(
+  userId: string | null,
+  input: Pick<SignUpInput, "displayName" | "role">,
+  deps: Pick<SignUpDeps, "saveName" | "registerInstructor">,
+): Promise<SignUpOutcome> {
+  let workspace = false;
+  if (userId) {
+    await saveName(userId, input.displayName, deps);
+    if (input.role === "teacher") workspace = await makeWorkspace(userId, input.displayName, deps);
+  }
+  return {
+    home: workspace ? "teacher" : "no_role",
+    workspaceFailed: input.role === "teacher" && !workspace,
+  };
 }
 
 /** Where a new account goes once it is signed in. */
@@ -177,18 +202,8 @@ export async function signUp(input: SignUpInput, deps: SignUpDeps): Promise<Sign
     }
 
     const userId = created.data?.user?.id;
-    let workspace = false;
-    if (userId) {
-      await saveName(userId, input.displayName, deps);
-      if (input.role === "teacher")
-        workspace = await makeWorkspace(userId, input.displayName, deps);
-    } else {
-      log("reading the new account's id", null);
-    }
-    const outcome: SignUpOutcome = {
-      home: workspace ? "teacher" : "no_role",
-      workspaceFailed: input.role === "teacher" && !workspace,
-    };
+    if (!userId) log("reading the new account's id", null);
+    const outcome = await setUpNewAccount(userId ?? null, input, deps);
 
     const signedIn = await deps.signIn(credentials);
     if (signedIn.error) log("signing in to the new account", signedIn.error);
