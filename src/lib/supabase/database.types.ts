@@ -2744,6 +2744,62 @@ export type Database = {
           total: number;
         }[];
       };
+      owner_extend_program: {
+        Args: { p_ends: string; p_founder_email: string; p_owner: string };
+        Returns: {
+          expires_at: string;
+          outcome: string;
+        }[];
+      };
+      owner_give_access: {
+        Args: {
+          p_ends?: string;
+          p_kind: string;
+          p_org: string;
+          p_owner: string;
+          p_reason: string;
+        };
+        Returns: {
+          expires_at: string;
+          grant_id: string;
+          outcome: string;
+        }[];
+      };
+      owner_give_program: {
+        Args: {
+          p_band: string;
+          p_contract_ref?: string;
+          p_ends?: string;
+          p_founder_email: string;
+          p_kind: string;
+          p_owner: string;
+          p_reason?: string;
+          p_starts?: string;
+          p_teacher_cap?: number;
+        };
+        Returns: {
+          expires_at: string;
+          grant_id: string;
+          outcome: string;
+        }[];
+      };
+      owner_list_free_access: {
+        Args: { p_owner: string };
+        Returns: {
+          contract_ref: string;
+          created_at: string;
+          expires_at: string;
+          founder_email: string;
+          founder_profile_id: string;
+          grant_id: string;
+          granted_by: string;
+          kind: string;
+          org_id: string;
+          reason: string;
+          teacher_cap: number;
+          workspace_name: string;
+        }[];
+      };
       owner_list_people: {
         Args: {
           p_limit?: number;
@@ -2760,6 +2816,7 @@ export type Database = {
           display_name: string;
           email: string;
           email_confirmed: boolean;
+          is_founder: boolean;
           last_email_at: string;
           last_email_kind: string;
           last_email_status: string;
@@ -2788,6 +2845,22 @@ export type Database = {
         Args: { p_owner: string; p_profile: string };
         Returns: {
           org_id: string;
+          outcome: string;
+        }[];
+      };
+      owner_revoke_access: {
+        Args: { p_grant_id: string; p_owner: string; p_reason?: string };
+        Returns: {
+          founder_profile_id: string;
+          kind: string;
+          org_id: string;
+          outcome: string;
+        }[];
+      };
+      owner_revoke_program: {
+        Args: { p_founder_email: string; p_owner: string; p_reason?: string };
+        Returns: {
+          grants_revoked: number;
           outcome: string;
         }[];
       };
