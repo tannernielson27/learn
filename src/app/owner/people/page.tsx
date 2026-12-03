@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ReadingWidth } from "@/components/authoring/PageWidth";
 import { AddPersonForm } from "@/components/owner/AddPersonForm";
+import { FreeAccessList } from "@/components/owner/FreeAccessList";
 import { PeopleList } from "@/components/owner/PeopleList";
 import { buttonClasses } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { PageHeader, SECTION_HEADING_CLASSES } from "@/components/ui/PageHeader";
 import { fieldClasses } from "@/components/ui/fieldClasses";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import type { FreeGrant, FreeGrantSummary } from "@/lib/owner/freeAccessState";
 import { requireOwner } from "@/lib/owner/gate";
 import { OWNER_PEOPLE_PATH } from "@/lib/owner/paths";
 import {
@@ -18,9 +20,11 @@ import {
   type Person,
 } from "@/lib/owner/people";
 import { createOwnerStore } from "@/lib/supabase/owner";
+import { createOwnerGrantStore } from "@/lib/supabase/ownerGrants";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import {
   addPersonAction,
+  freeAccessAction,
   personAction,
   personHistoryAction,
   sendInviteAgainAction,
@@ -52,6 +56,30 @@ async function readPeople(
   }
 }
 
+async function readFreeAccess(owner: string): Promise<FreeGrant[] | null> {
+  try {
+    return await createOwnerGrantStore(createSupabaseServiceClient()).listFreeAccess(owner);
+  } catch (error) {
+    const { message } = error instanceof Error ? error : { message: "unknown" };
+    console.error("[owner] reading the Free access list failed", { message });
+    return null;
+  }
+}
+
+/** Each workspace's active grant, for its founder's row: the first one listed, soonest end. */
+function grantsByOrg(grants: readonly FreeGrant[]): Record<string, FreeGrantSummary> {
+  const byOrg: Record<string, FreeGrantSummary> = {};
+  for (const grant of grants) {
+    byOrg[grant.orgId] ??= {
+      grantId: grant.grantId,
+      kind: grant.kind,
+      expiresAt: grant.expiresAt,
+      teacherCap: grant.teacherCap,
+    };
+  }
+  return byOrg;
+}
+
 function pageHref(search: string, page: number): string {
   const query = new URLSearchParams();
   if (search) query.set("q", search);
@@ -64,15 +92,19 @@ function pageHref(search: string, page: number): string {
  * The owner's People page (#687, ADR 0021 §1): Add a person, then every account with its role,
  * workspace, access, confirmation, last sign-in and latest email. Platform owners only: the
  * layout and this page both answer anyone else with not found. Reading needs no recent sign-in;
- * adding does, and so does every per-person action under a row (#688); the Server Functions
- * check it.
+ * adding does, and so does every per-person action under a row (#688) and every free access
+ * action (#689); the Server Functions check it. Free access lists every active grant, soonest end
+ * first, and a founder's row offers Give free access, Give a Program, Extend and Revoke.
  */
 export default async function PeoplePage({ searchParams }: PageProps<"/owner/people">) {
   const owner = await requireOwner();
   const query = await searchParams;
   const search = parsePeopleSearch(query.q);
   const page = parsePeoplePage(query.page);
-  const listed = await readPeople(owner.userId, search, page);
+  const [listed, grants] = await Promise.all([
+    readPeople(owner.userId, search, page),
+    readFreeAccess(owner.userId),
+  ]);
   const pages = listed ? Math.max(1, Math.ceil(listed.total / PEOPLE_PAGE_SIZE)) : 1;
 
   return (
@@ -84,6 +116,26 @@ export default async function PeoplePage({ searchParams }: PageProps<"/owner/peo
           Add a person
         </h2>
         <AddPersonForm action={addPersonAction} resendAction={sendInviteAgainAction} />
+      </section>
+
+      <section aria-labelledby="free-access-heading" className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+          <h2 id="free-access-heading" className={SECTION_HEADING_CLASSES}>
+            Free access
+          </h2>
+          {grants ? (
+            <p className="font-mono text-sm text-ink-2">
+              {grants.length} {grants.length === 1 ? "workspace" : "workspaces"}
+            </p>
+          ) : null}
+        </div>
+        {grants === null ? (
+          <Notice role="alert" live={false}>
+            Free access could not be loaded. Reload the page to try again.
+          </Notice>
+        ) : (
+          <FreeAccessList grants={grants} action={freeAccessAction} />
+        )}
       </section>
 
       <section aria-labelledby="everyone-heading" className="flex flex-col gap-4">
@@ -139,6 +191,8 @@ export default async function PeoplePage({ searchParams }: PageProps<"/owner/peo
             people={listed.people}
             action={personAction}
             historyAction={personHistoryAction}
+            freeAccessAction={freeAccessAction}
+            grantsByOrg={grants ? grantsByOrg(grants) : {}}
           />
         )}
 

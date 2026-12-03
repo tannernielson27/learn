@@ -2,6 +2,11 @@
 // schools by the owner and never priced in the app. A school is named by the address of the
 // teacher who started its workspace.
 //
+// THE FALLBACK. The owner's People page (/owner/people, #689, ADR 0021 §7) is the primary path:
+// Give a Program, Extend and Revoke there call the same database functions, email the founder and
+// are audited. This script stays for when the page is not available, and for
+// `contract --replace-subscription`, which the page does not do.
+//
 //   node --env-file=.env.local scripts/program.mjs trial <founder-email> --band S|M|L|XL [--cap N] [--note "..."]
 //   node --env-file=.env.local scripts/program.mjs contract <founder-email> --band ... --starts YYYY-MM-DD
 //       --ends YYYY-MM-DD --ref "<contract ref>" [--note "..."] [--replace-subscription]

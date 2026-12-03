@@ -14,6 +14,12 @@ import {
 import { sendOwnerAccountLink } from "@/lib/owner/accountLinkEmail";
 import { OWNER_LIMIT_MESSAGES, takeOwnerAdd } from "@/lib/owner/addLimit";
 import { requireOwner, requireRecentOwner } from "@/lib/owner/gate";
+import { runFreeAccessAction, sendFreeAccessEmail, type GrantPerson } from "@/lib/owner/freeAccess";
+import {
+  parseFreeAccessForm,
+  type FreeAccessAnswer,
+  type FreeAccessState,
+} from "@/lib/owner/freeAccessState";
 import { describeHistory } from "@/lib/owner/history";
 import { sendOwnerInviteEmail, type OwnerInvitee } from "@/lib/owner/inviteEmail";
 import { OWNER_PEOPLE_PATH } from "@/lib/owner/paths";
@@ -31,6 +37,7 @@ import {
 } from "@/lib/owner/personActions";
 import { createOwnerStore } from "@/lib/supabase/owner";
 import { createOwnerActionStore } from "@/lib/supabase/ownerActions";
+import { createOwnerGrantStore } from "@/lib/supabase/ownerGrants";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 
 /**
@@ -46,6 +53,10 @@ import { createSupabaseServiceClient } from "@/lib/supabase/service";
  * #688's per-person actions (`personAction`) work the same way, each behind a confirm step on the
  * page and each written to the audit log; a person's History (`personHistoryAction`) is reading,
  * so it needs an owner but no recent sign-in.
+ *
+ * #689's free access (`freeAccessAction`): Give free access, Give a Program, Extend and Revoke,
+ * the same way again: recent sign-in, the owner's rate limit, a confirm step, and an audit row
+ * the database writes with the change.
  */
 
 function service() {
@@ -231,4 +242,82 @@ export async function personHistoryAction(profileId: string): Promise<PersonHist
     });
     return { status: "error", message: HISTORY_FAILED };
   }
+}
+
+/**
+ * The person on a row, for free access: their address from Auth, their workspace from the
+ * profile, and whether they started it (`orgs.founder_id`) and still teach in it.
+ */
+async function readGrantPerson(profileId: string): Promise<GrantPerson | null> {
+  const client = service();
+  const [{ data: account, error: accountError }, { data: profile, error: profileError }] =
+    await Promise.all([
+      client.auth.admin.getUserById(profileId),
+      client
+        .from("profiles")
+        .select("role, display_name, org_id")
+        .eq("id", profileId)
+        .maybeSingle(),
+    ]);
+  if (accountError || profileError) {
+    throw new Error(`reading the person: ${profileError?.code ?? accountError?.status ?? "auth"}`);
+  }
+  const email = account.user?.email;
+  if (!email) return null;
+  const orgId = profile?.org_id ?? null;
+  let workspaceName: string | null = null;
+  let founderId: string | null = null;
+  if (orgId) {
+    const { data: org, error: orgError } = await client
+      .from("orgs")
+      .select("name, founder_id")
+      .eq("id", orgId)
+      .maybeSingle();
+    if (orgError) throw new Error(`reading the workspace: ${orgError.code ?? "unknown"}`);
+    workspaceName = org?.name ?? null;
+    founderId = org?.founder_id ?? null;
+  }
+  const teaches = profile?.role === "instructor" || profile?.role === "admin";
+  return {
+    profileId,
+    email,
+    displayName: profile?.display_name ?? null,
+    orgId,
+    workspaceName,
+    isFounder: teaches && founderId === profileId,
+  };
+}
+
+/**
+ * Free access on the People page (#689): Give free access (beta or grandfathered), Give a
+ * Program (a trial or a contract), Extend a Program, and Revoke. The form posts `action` and the
+ * dialog's fields, with `profile_id` for the first three and `grant_id` for Revoke; whom it is
+ * for is read by that id, never from the form. The founder is emailed after the change, which
+ * stands whether or not the email goes.
+ */
+export async function freeAccessAction(
+  _previous: FreeAccessState,
+  formData: FormData,
+): Promise<FreeAccessAnswer> {
+  const owner = await requireRecentOwner();
+  const parsed = parseFreeAccessForm(formData);
+  if (!parsed.ok) {
+    return {
+      status: "error",
+      action: parsed.action,
+      message: parsed.message,
+      ...(parsed.field ? { field: parsed.field } : {}),
+    };
+  }
+
+  const requestHeaders = await headers();
+  const answer = await runFreeAccessAction(owner.userId, parsed.value, {
+    takeLimit: () => takeOwnerAdd(owner.userId),
+    readPerson: readGrantPerson,
+    store: () => createOwnerGrantStore(service()),
+    sendEmail: (message, recipient) =>
+      sendFreeAccessEmail(message, recipient, owner.userId, { requestHeaders }),
+  });
+  revalidatePath(OWNER_PEOPLE_PATH);
+  return answer;
 }
