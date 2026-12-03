@@ -150,38 +150,34 @@ describe("Landing (#264, #563)", () => {
     );
   });
 
-  it("states the price, the trial and that students are free, with a link to pricing", () => {
-    render(<Landing entry={VISITOR} />);
-    const hero = screen.getByRole("region", {
-      name: "Next Generation NCLEX quizzes, live in class.",
-    });
-    expect(hero).toHaveTextContent(
-      "7-day free trial, then $39.99 a month per workspace. Free for students.",
-    );
-    const price = screen.getByRole("region", { name: "Pricing" });
-    expect(price).toHaveTextContent("$39.99");
-    expect(within(price).getByText("a month per workspace")).toBeInTheDocument();
-    expect(price).toHaveTextContent("Up to 10 teachers in one workspace");
-    expect(price).toHaveTextContent("A 7-day free trial");
-    expect(price).toHaveTextContent("Free for students");
-    expect(price).toHaveTextContent(/for nursing faculty teaching for the next generation nclex/i);
-    expect(within(price).getByRole("link", { name: "See pricing" })).toHaveAttribute(
-      "href",
-      "/pricing",
-    );
-    expect(within(price).getByRole("link", { name: "Start your free trial" })).toHaveAttribute(
-      "href",
-      "/sign-up",
-    );
+  // #670: the homepage names no price, plan or trial length; /pricing keeps them, one link away.
+  // A string name matches the whole accessible name exactly in Testing Library.
+  it("names no price, plan or trial length, and links to pricing", () => {
+    for (const entry of [VISITOR, TEACHER]) {
+      const { unmount } = render(<Landing entry={entry} />);
+      const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
+      expect(text).not.toMatch(/\$\s?\d/);
+      expect(text).not.toMatch(/\b(?:per|a) month\b/i);
+      expect(text).not.toMatch(/\b\d+-day\b|\bper workspace\b|\bsubscription\b/i);
+      expect(document.getElementById("price")).toBeNull();
+      for (const link of screen.getAllByRole("link")) {
+        expect(link.getAttribute("href")).not.toContain("#price");
+      }
+      const pricing = screen.getAllByRole("link", { name: "Pricing" });
+      expect(pricing.length).toBeGreaterThan(0);
+      for (const link of pricing) expect(link).toHaveAttribute("href", "/pricing");
+      unmount();
+    }
+    const html = renderToStaticMarkup(<Landing entry={VISITOR} />);
+    expect(html).not.toMatch(/\$\s?\d|\b(?:per|a) month\b/i);
   });
 
-  it("has four numbered sections under the headline, in order", () => {
+  it("has three numbered sections under the headline, in order", () => {
     render(<Landing entry={VISITOR} />);
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "How a live session works",
       "Every Next Generation NCLEX format",
       "Assignments and practice",
-      "Pricing",
     ]);
   });
 
