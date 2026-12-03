@@ -9,7 +9,11 @@ import { LibraryFolderControls } from "@/components/authoring/LibraryFolderContr
 import { MoveToFolderForm } from "@/components/authoring/MoveToFolderForm";
 import { LibraryFrame, NEW_QUIZ_FIELD_ID } from "@/components/authoring/LibraryFrame";
 import { GET_STARTED_HEADING_ID, GetStarted } from "@/components/onboarding/GetStarted";
+import { ProfilePrompt } from "@/components/onboarding/ProfilePrompt";
 import { TeacherWelcome } from "@/components/onboarding/TeacherWelcome";
+import { showProfilePrompt } from "@/lib/account/profile";
+import { readAccountProfile } from "@/lib/account/profileData";
+import { readDemoAccount } from "@/lib/auth/demoAccount";
 import { isEmailUnconfirmed } from "@/lib/auth/emailConfirmation";
 import { listBanks } from "@/lib/authoring/banks";
 import { countLabel, folderTrail } from "@/lib/authoring/folders";
@@ -35,6 +39,7 @@ import {
   showTeacherWelcome,
   teacherWelcomeSteps,
 } from "@/lib/onboarding/teacherWelcome";
+import { supportedTimeZones, timeZoneChoices } from "@/lib/classes/timeZone";
 import { listSharedClassNamesByBank } from "@/lib/supabase/practiceShares";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
@@ -49,6 +54,7 @@ import {
   renameLibraryFolderAction,
 } from "./libraryActions";
 import { hideGetStarted, importSample, markOnboarded } from "./onboardingActions";
+import { answerProfilePrompt } from "./profilePromptActions";
 
 export const metadata: Metadata = { title: "Library" };
 
@@ -94,9 +100,14 @@ export default async function AuthorHomePage({ searchParams }: PageProps<"/autho
         libraryRead.then((library) => everyQuiz(supabase, library, view)),
       );
   const welcomeRead = atTop ? readTeacherWelcomeState(supabase, userId, orgId) : null;
+  // #703: the one-time question about the teacher's school. Never on the shared demo account,
+  // whose answers every visitor would share.
+  const demo = readDemoAccount()?.email === email.toLowerCase();
+  const profileRead = atTop && !demo ? readAccountProfile(supabase, userId) : null;
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   progressRead?.catch(() => undefined);
   welcomeRead?.catch(() => undefined);
+  profileRead?.catch(() => undefined);
   // All in one round trip: the badges are one read of the org's shares, not one per bank.
   const [library, sharedWith, claims] = await Promise.all([
     libraryRead,
@@ -110,8 +121,13 @@ export default async function AuthorHomePage({ searchParams }: PageProps<"/autho
   if (view.kind === "folder" && trail.length === 0) notFound();
   const folder = trail.at(-1) ?? null;
 
-  const [progress, welcome] = await Promise.all([progressRead, welcomeRead]);
+  const [progress, welcome, profile] = await Promise.all([progressRead, welcomeRead, profileRead]);
   const steps = progress ? checklistSteps(progress) : [];
+  const welcomeShowing = welcome !== null && showTeacherWelcome(welcome);
+  // `requireAuthor` let only an instructor or an admin this far.
+  const askProfile =
+    profile !== null &&
+    showProfilePrompt({ role: "instructor", promptedAt: profile.promptedAt, welcomeShowing });
 
   const { quizzes } = library;
   // A rail only once there is a folder to choose: with none it would hold nothing but New folder.
@@ -132,11 +148,18 @@ export default async function AuthorHomePage({ searchParams }: PageProps<"/autho
       {atTop && isEmailUnconfirmed(claims) ? (
         <ConfirmEmailBanner action={resendConfirmation} email={email} />
       ) : null}
+      {askProfile ? (
+        <ProfilePrompt
+          action={answerProfilePrompt}
+          profile={profile}
+          zones={timeZoneChoices(supportedTimeZones(), profile.timeZone ?? "UTC")}
+        />
+      ) : null}
       {/* After the h1, so the heading outline reads Library, then Get started. */}
       {showChecklist(steps, hidden) ? (
         <GetStarted steps={steps} importSample={importSample} hide={hideGetStarted} />
       ) : null}
-      {welcome && showTeacherWelcome(welcome) ? (
+      {welcome && welcomeShowing ? (
         <TeacherWelcome
           // A colleague who was invited in gets the short one: it is not a workspace of their own.
           steps={teacherWelcomeSteps(welcome.displayName, { invited: welcome.invited })}
