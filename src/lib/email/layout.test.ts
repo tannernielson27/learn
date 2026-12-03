@@ -4,6 +4,7 @@ import {
   escapeHtml,
   renderEmailBody,
   renderEmailDocument,
+  renderEmailText,
   trustedHtml,
   type EmailLayout,
 } from "./layout";
@@ -160,5 +161,36 @@ describe("renderEmailBody", () => {
     expect(body).not.toMatch(/<html|<head|<body|<title|<!doctype/i);
     expect(body).toMatch(/^<table role="presentation"/);
     expect(renderEmailDocument(layout)).toContain(body);
+  });
+});
+
+describe("the unsubscribe line (#707)", () => {
+  const withLine: EmailLayout = {
+    ...layout,
+    unsubscribe: {
+      label: "Turn off assignment reminders",
+      href: "https://learnursing.app/email/unsubscribe?t=v1.a&b",
+    },
+  };
+
+  it("goes under the footer in both parts, escaped", () => {
+    const html = renderEmailDocument(withLine);
+    expect(html).toContain('href="https://learnursing.app/email/unsubscribe?t=v1.a&amp;b"');
+    expect(html.indexOf("Turn off assignment reminders")).toBeGreaterThan(
+      html.indexOf(escapeHtml(layout.footer)),
+    );
+    expect(renderEmailText(withLine)).toContain(
+      "Turn off assignment reminders: https://learnursing.app/email/unsubscribe?t=v1.a&b",
+    );
+  });
+
+  it("is absent when there is no link", () => {
+    expect(renderEmailDocument(layout)).not.toContain("unsubscribe");
+  });
+
+  it("refuses a link that is not a web address", () => {
+    const bad = { ...withLine, unsubscribe: { label: "x", href: "javascript:alert(1)" } };
+    expect(() => renderEmailDocument(bad)).toThrow(/https/);
+    expect(() => renderEmailText(bad)).toThrow(/https/);
   });
 });

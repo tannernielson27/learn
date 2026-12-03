@@ -10,6 +10,8 @@
  * - A 429 also stops the batch: the rest are handed back untried, due after the Retry-After.
  * - A failure retrying cannot fix (the message or address was refused): given up at once.
  * - An address on the do-not-send list: given up at once as `suppressed`, nothing sent.
+ * - A student who switched assignment reminders off (#707): given up at once as `opted_out`,
+ *   nothing sent. The reminder is rendered by `sendLoggedEmail`, with its unsubscribe link.
  * - The email log could not be written (`log_unavailable`): nothing sent, retried like an outage.
  * - Email not configured (no RESEND_API_KEY on the deployment): that is ours to fix, not the
  *   student's, so the whole batch is handed back untried and nobody's reminder is given up.
@@ -126,19 +128,20 @@ async function sendOne(
     await store.fail(row.outboxId, "invalid", null);
     return { type: "failed" };
   }
-  const rendered = renderReminderEmail({
-    kind: row.kind,
-    title: row.title,
-    closesAt: row.closesAt,
-    timeZone: row.timeZone,
-    link: assignmentLink(options.origin, row.assignmentId),
-    now: options.now,
-  });
   const result = await send({
     kind: "reminder",
     to: row.email,
     profileId: row.studentId,
-    ...rendered,
+    render: (unsubscribeUrl) =>
+      renderReminderEmail({
+        kind: row.kind,
+        title: row.title,
+        closesAt: row.closesAt,
+        timeZone: row.timeZone,
+        link: assignmentLink(options.origin, row.assignmentId),
+        now: options.now,
+        unsubscribeUrl,
+      }),
     idempotencyKey: reminderIdempotencyKey(row),
   });
   if (result.status === "sent") {
@@ -148,6 +151,11 @@ async function sendOne(
   if (result.status === "suppressed") {
     await store.fail(row.outboxId, "suppressed", null);
     options.log?.("[reminders] a reminder was not sent", { kind: "suppressed", tries: row.tries });
+    return { type: "failed" };
+  }
+  if (result.status === "skipped") {
+    await store.fail(row.outboxId, "opted_out", null);
+    options.log?.("[reminders] a reminder was not sent", { kind: "opted_out", tries: row.tries });
     return { type: "failed" };
   }
   return recordFailure(store, row, classify(result), options.log);

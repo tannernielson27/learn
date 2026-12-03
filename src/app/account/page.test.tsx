@@ -9,6 +9,20 @@ const redirect = vi.hoisted(() =>
 vi.mock("next/navigation", () => ({ redirect }));
 
 vi.mock("./actions", () => ({ saveDisplayName: vi.fn(async () => ({ status: "idle" })) }));
+vi.mock("./emailPreferencesActions", () => ({
+  saveEmailPreferencesAction: vi.fn(async () => ({ status: "idle" })),
+}));
+
+// #707: the person's email switches, as their own client reads them.
+const preferences = vi.hoisted(() => ({
+  current: { assignment_reminders: true } as Record<string, boolean> | Error,
+}));
+vi.mock("@/lib/supabase/emailPreferences", () => ({
+  readEmailPreferences: async () => {
+    if (preferences.current instanceof Error) throw preferences.current;
+    return preferences.current;
+  },
+}));
 
 const viewer = vi.hoisted(() => ({ current: { status: "signed_out" } as Record<string, unknown> }));
 vi.mock("@/lib/classes/viewer", () => ({ readViewer: async () => viewer.current }));
@@ -50,6 +64,7 @@ beforeEach(() => {
   viewer.current = { status: "signed_out" };
   demo.current = null;
   access.current = null;
+  preferences.current = { assignment_reminders: true };
 });
 
 describe("account page", () => {
@@ -63,7 +78,13 @@ describe("account page", () => {
     await renderPage();
 
     expect(screen.getByRole("heading", { level: 1, name: "Your account" })).toBeInTheDocument();
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Workspace"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Email preferences",
+      "Workspace",
+    ]);
     expect(screen.getByRole("textbox", { name: "Your name" })).toHaveValue("Ana Reyes");
     expect(screen.getByRole("link", { name: "Change your password" })).toHaveAttribute(
       "href",
@@ -117,7 +138,12 @@ describe("account page", () => {
     signedIn("student");
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Email preferences",
+    ]);
     expect(screen.queryByRole("link", { name: "Teachers and invitations" })).toBeNull();
     expect(readAccess).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Go to your classes" })).toBeInTheDocument();
@@ -127,7 +153,12 @@ describe("account page", () => {
     signedIn(null);
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Email preferences",
+    ]);
   });
 
   it("offers the shared demo account no name or password change", async () => {
@@ -135,7 +166,13 @@ describe("account page", () => {
     signedIn("instructor", "Demo@learn.test");
     await renderPage();
 
-    expect(sectionNames()).toEqual(["Profile", "Sign-in and security", "Email", "Workspace"]);
+    expect(sectionNames()).toEqual([
+      "Profile",
+      "Sign-in and security",
+      "Email",
+      "Email preferences",
+      "Workspace",
+    ]);
     expect(screen.queryByRole("textbox", { name: "Your name" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Change your password" })).toBeNull();
     expect(screen.getByRole("region", { name: "Profile" })).toHaveTextContent(
@@ -144,6 +181,45 @@ describe("account page", () => {
     expect(screen.getByRole("region", { name: "Sign-in and security" })).toHaveTextContent(
       "its password cannot be changed",
     );
+  });
+
+  it("gives everyone a switch per optional email, and says which emails always send (#707)", async () => {
+    signedIn("student");
+    preferences.current = { assignment_reminders: false };
+    await renderPage();
+
+    const section = screen.getByRole("region", { name: "Email preferences" });
+    const box = within(section).getByRole("checkbox", { name: "Assignment reminders" });
+    expect(box).not.toBeChecked();
+    expect(box).toBeEnabled();
+    expect(section).toHaveTextContent("Payment, security and sign-in emails always send.");
+    expect(within(section).getByRole("button", { name: "Save email settings" })).toBeEnabled();
+  });
+
+  it("shows the demo account its email switches, read-only (#707)", async () => {
+    demo.current = { email: "demo@learn.test", password: "learn-demo-local" };
+    signedIn("instructor", "demo@learn.test");
+    await renderPage();
+
+    const section = screen.getByRole("region", { name: "Email preferences" });
+    const box = within(section).getByRole("checkbox", { name: "Assignment reminders" });
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+    expect(within(section).queryByRole("button")).toBeNull();
+    expect(section).toHaveTextContent("its email settings cannot be changed");
+  });
+
+  it("says so when the email switches do not load (#707)", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    signedIn("student");
+    preferences.current = new Error("email_preferences read: 08006");
+    await renderPage();
+
+    expect(screen.getByRole("region", { name: "Email preferences" })).toHaveTextContent(
+      "Your email settings did not load.",
+    );
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    logged.mockRestore();
   });
 
   it("builds the side navigation from the same list as the sections, in order", async () => {

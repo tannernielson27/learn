@@ -173,3 +173,30 @@ describe("renderReminderEmail", () => {
     expect(email.html).not.toContain('"><b>');
   });
 });
+
+describe("renderReminderEmail's unsubscribe link (#707)", () => {
+  const base = {
+    kind: "opened" as const,
+    title: "Week 5",
+    closesAt: CLOSES,
+    timeZone: "America/Denver",
+    link: LINK,
+    now: DAY_BEFORE,
+  };
+  const URL_ = "https://learn.example/email/unsubscribe?t=v1.a.b";
+
+  it("puts the link under the footer in both parts when there is one", () => {
+    const email = renderReminderEmail({ ...base, unsubscribeUrl: URL_ });
+    expect(email.text).toContain(`Turn off assignment reminders: ${URL_}`);
+    expect(email.html).toContain(`href="${URL_}"`);
+    expect(email.html).toContain("Turn off assignment reminders");
+  });
+
+  it("has no line at all without one", () => {
+    for (const unsubscribeUrl of [null, undefined]) {
+      const email = renderReminderEmail({ ...base, unsubscribeUrl });
+      expect(email.text).not.toContain("Turn off");
+      expect(email.html).not.toContain("Turn off");
+    }
+  });
+});

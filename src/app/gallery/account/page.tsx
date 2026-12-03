@@ -29,11 +29,20 @@ function parseAccount(value: string | string[] | undefined): AccountFixture {
   return typeof value === "string" && value in ACCOUNTS ? (value as AccountFixture) : "owner";
 }
 
-/** Answers `workspace_access()` from the fixture; the account page reads nothing else. */
+/**
+ * Answers `workspace_access()` from the fixture, and the email switches (#707) as a person who
+ * turned assignment reminders off; the account page reads nothing else.
+ */
 function fixtureClient(owner: boolean): SignedInViewer["supabase"] {
   const row = { has_access: true, is_founder: owner, plan: "team", teacher_cap: 5 };
+  const preferences = {
+    select: () => preferences,
+    eq: () => preferences,
+    maybeSingle: async () => ({ data: { assignment_reminders: false }, error: null }),
+  };
   return {
     rpc: async () => ({ data: [row], error: null }),
+    from: () => preferences,
   } as unknown as SignedInViewer["supabase"];
 }
 

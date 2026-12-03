@@ -73,6 +73,8 @@ export const RATE_LIMIT_BUCKETS = [
   // (`src/lib/ai/draftLimit.ts`).
   "ai_draft_rationale",
   "ai_draft_variant",
+  // #707: unsubscribe posts, per calling address (`src/lib/emailPreferences/unsubscribeLimit.ts`).
+  "email_unsubscribe",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];

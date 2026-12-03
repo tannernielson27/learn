@@ -23,6 +23,42 @@ function invalid(message: EmailMessage): EmailError {
 }
 
 describe("validateMessage", () => {
+  it("passes the two unsubscribe headers through (#707)", () => {
+    const headers = {
+      "List-Unsubscribe": "<https://learnursing.app/email/unsubscribe/one-click?t=v1.a.b>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    } as const;
+    expect(validateMessage({ ...MESSAGE, headers }).headers).toEqual(headers);
+  });
+
+  it("refuses any other header, or one that could split a header (#707)", () => {
+    const good = "<https://learnursing.app/email/unsubscribe/one-click?t=v1.a.b>";
+    for (const headers of [
+      {
+        "List-Unsubscribe": "https://no-brackets.example",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
+      {
+        "List-Unsubscribe": "<mailto:x@example.com>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
+      {
+        "List-Unsubscribe": `${good}\r\nBcc: x@example.com`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
+      { "List-Unsubscribe": good, "List-Unsubscribe-Post": "Other" },
+      {
+        "List-Unsubscribe": good,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        Bcc: "x@example.com",
+      },
+    ]) {
+      expect(invalid({ ...MESSAGE, headers } as unknown as EmailMessage).message).toContain(
+        "headers",
+      );
+    }
+  });
+
   it("returns a normalised copy and leaves the input alone", () => {
     const input = Object.freeze({ ...MESSAGE });
     expect(validateMessage(input)).toEqual({ ...MESSAGE, to: "student@example.com" });

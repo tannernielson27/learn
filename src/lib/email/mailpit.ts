@@ -24,7 +24,8 @@ export function createMailpitMailer(
     : { Email: config.sender.email };
   return {
     async send(message: EmailMessage): Promise<SentEmail> {
-      const { to, subject, text, html, idempotencyKey, replyTo } = validateMessage(message);
+      const { to, subject, text, html, idempotencyKey, replyTo, headers } =
+        validateMessage(message);
       const reply = await postJson(
         fetchImpl,
         "Mailpit",
@@ -36,7 +37,7 @@ export function createMailpitMailer(
           Subject: subject,
           Text: text,
           HTML: html,
-          Headers: { "Idempotency-Key": idempotencyKey },
+          Headers: { "Idempotency-Key": idempotencyKey, ...headers },
           ...(replyTo ? { ReplyTo: [{ Email: replyTo }] } : {}),
         },
       );

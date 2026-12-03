@@ -47,6 +47,8 @@ const SAMPLE_REMINDER = {
   timeZone: "America/Denver",
   link: assignmentLink(ORIGIN, "00000000-0000-4000-8000-000000000268"),
   now: new Date("2026-09-23T23:00:00Z"),
+  // #707: an optional email's footer link; the real one carries a signed token.
+  unsubscribeUrl: `${ORIGIN}/email/unsubscribe?t=sample-token`,
 } as const;
 
 function reminderPreview(
