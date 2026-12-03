@@ -2192,6 +2192,7 @@ export type Database = {
         Returns: string;
       };
       duplicate_item: { Args: { source_item: string }; Returns: string };
+      end_my_session: { Args: { p_session_id: string }; Returns: string };
       end_session: { Args: { target: string }; Returns: string };
       enqueue_assignment_reminders: {
         Args: never;
@@ -2382,6 +2383,15 @@ export type Database = {
           revoked_at: string;
           state: string;
           workspace_name: string;
+        }[];
+      };
+      list_my_sessions: {
+        Args: never;
+        Returns: {
+          created_at: string;
+          id: string;
+          refreshed_at: string;
+          user_agent: string;
         }[];
       };
       list_offer_codes: {
