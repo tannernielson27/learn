@@ -381,7 +381,7 @@ The limits, all enforced in the database (`20261009010000_workspace_invites`): 1
 
 **Add a person: the owner's People page (#687, ADR 0021).** This replaces Dashboard → Add user and `make_instructor` for the shared workspace, and adds a second destination: a teacher with a workspace of their own and free access. It needs row 81 pushed (§7.2) and the owner step below.
 
-1. **Owner step, once, after row 81 is pushed.** Dashboard → SQL Editor, in each project, with the owner's own sign-in address:
+1. **Owner step, once, after row 82 is pushed.** Dashboard → SQL Editor, in each project, with the owner's own sign-in address:
 
    ```sql
    insert into private.platform_owners (profile_id, note)
