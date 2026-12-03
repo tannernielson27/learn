@@ -11,6 +11,7 @@ describe("readOptions", () => {
         GOLIVE_HEALTH_TOKEN: " tok ",
         GOLIVE_PUBLISHABLE_KEY: "sb_publishable_env",
         SUPABASE_ACCESS_TOKEN: " sbp_pat ",
+        STRIPE_SECRET_KEY: " rk_live_abc ",
       },
     );
     expect(options).toEqual({
@@ -21,6 +22,7 @@ describe("readOptions", () => {
       publishableKey: "sb_publishable_env",
       healthToken: "tok",
       managementToken: "sbp_pat",
+      stripeKey: "rk_live_abc",
     });
   });
 
@@ -33,6 +35,7 @@ describe("readOptions", () => {
     expect(options.publishableKey).toBe("sb_publishable_flag");
     expect(options.healthToken).toBeNull();
     expect(options.managementToken).toBeNull();
+    expect(options.stripeKey).toBeNull();
   });
 
   it("answers --help without other flags", () => {

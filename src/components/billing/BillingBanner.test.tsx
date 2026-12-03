@@ -31,9 +31,34 @@ describe("BillingBanner", () => {
     expect(screen.getByRole("link", { name: "Start a free trial or subscribe" })).toBeVisible();
   });
 
+  it("a semester pass ending, for the person who started the workspace: the days and Subscribe", () => {
+    render(<BillingBanner banner={bannerFixture("semester-ending")} />);
+    expect(region()).toHaveTextContent("Your semester pass ends in 3 days.");
+    const link = screen.getByRole("link", { name: "Subscribe" });
+    expect(link).toHaveAttribute("href", "/author/workspace#billing-heading");
+  });
+
+  it("a Program trial ending, for the person who started the workspace: an email to us", () => {
+    render(<BillingBanner banner={bannerFixture("program-trial-ending")} />);
+    expect(region()).toHaveTextContent("Your Program trial ends in 3 days.");
+    const link = screen.getByRole("link", { name: "Contact us" });
+    expect(link).toHaveAttribute("href", "mailto:support@learnursing.app");
+  });
+
+  it.each(["semester-ending-colleague", "program-trial-ending-colleague"] as const)(
+    "%s: the same sentence, no link and no one to ask",
+    (name) => {
+      render(<BillingBanner banner={bannerFixture(name)} />);
+      expect(region()).toHaveTextContent(/ends in 3 days\.$/);
+      expect(screen.queryByRole("link")).toBeNull();
+    },
+  );
+
   it.each(BANNER_FIXTURE_NAMES)("%s: plain words, nothing the glossary rules out", (name) => {
     render(<BillingBanner banner={bannerFixture(name)} />);
-    expect(region()).not.toHaveTextContent(
+    // "Semester pass" is what the owner sells (#663); "pass" alone never appears.
+    const words = (region().textContent ?? "").replace(/semester pass/gi, "");
+    expect(words).not.toMatch(
       /\b(org|organi[sz]ation|founder|member|seat|paywall|beta|grandfather\w*|pass|plan)\b/i,
     );
     // No emoji: every character is plain text.
@@ -47,6 +72,8 @@ describe("BillingBanner", () => {
     ["access-ended-colleague", "alert"],
     ["trial-ending", "status"],
     ["subscription-ending", "status"],
+    ["semester-ending", "status"],
+    ["program-trial-ending-colleague", "status"],
   ] as const)("%s takes the %s look, and is never a live region", (name, tone) => {
     render(<BillingBanner banner={bannerFixture(name)} />);
     expect(region()).toHaveAttribute("data-tone", tone);

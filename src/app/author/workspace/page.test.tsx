@@ -17,9 +17,40 @@ vi.mock("next/navigation", () => ({
 vi.mock("./billingActions", () => ({
   startCheckoutAction: vi.fn(async () => ({ status: "idle" })),
   openPortalAction: vi.fn(async () => ({ status: "idle" })),
+  redeemOfferCodeAction: vi.fn(async () => ({ status: "idle" })),
+  changePlanAction: vi.fn(async () => ({ status: "idle" })),
 }));
-/** The service-role client: only `may_start_trial`, and only with Stripe set up. */
-const service = { rpc: vi.fn(async () => ({ data: mayStartTrial, error: null })) };
+/**
+ * The service-role client: `may_start_trial`, and the workspace's billing row for its price
+ * (#662), only with Stripe set up.
+ */
+let storedLookupKey: string | null = null;
+const service = {
+  rpc: vi.fn(async () => ({ data: mayStartTrial, error: null })),
+  from: vi.fn(() => {
+    const builder: Record<string, unknown> = {};
+    builder.select = () => builder;
+    builder.eq = () => builder;
+    builder.maybeSingle = async () => ({
+      data: storedLookupKey
+        ? {
+            org_id: ORG,
+            stripe_customer_id: "cus_Test01",
+            stripe_subscription_id: "sub_Test01",
+            status: "active",
+            price_lookup_key: storedLookupKey,
+            current_period_end: null,
+            trial_end: null,
+            cancel_at_period_end: false,
+            billing_email: null,
+            livemode: false,
+          }
+        : null,
+      error: null,
+    });
+    return builder;
+  }),
+};
 let mayStartTrial = true;
 vi.mock("@/lib/supabase/service", () => ({ createSupabaseServiceClient: () => service }));
 vi.mock("./actions", () => ({
@@ -115,6 +146,7 @@ beforeEach(() => {
   founder = { data: { founder_id: USER }, error: null };
   billing = { data: [], error: null };
   mayStartTrial = true;
+  storedLookupKey = null;
   vi.unstubAllEnvs();
 });
 
@@ -407,6 +439,31 @@ describe("the Billing section (#519)", () => {
     expect(service.rpc).not.toHaveBeenCalled();
   });
 
+  it("offers the founder Have a code? beside the plans (#663)", async () => {
+    withStripe();
+    billing = accessRow();
+    await renderPage();
+    expect(within(billingSection()).getByText("Have a code?").tagName).toBe("SUMMARY");
+    expect(within(billingSection()).getByLabelText("Code")).toHaveAttribute("name", "code");
+  });
+
+  it("says a workspace on a semester pass when it ends and its plan, with no Stripe button (#663)", async () => {
+    withStripe();
+    billing = accessRow({
+      has_access: true,
+      source: "grant",
+      grant_kind: "semester",
+      plan: "team",
+      teacher_cap: 5,
+      grant_ends_at: "2027-05-01T05:00:00Z",
+    });
+    await renderPage();
+    expect(billingSection()).toHaveTextContent("Semester pass, ends 30 April.");
+    expect(billingSection()).toHaveTextContent("Your plan: Team plan, for up to 5 teachers.");
+    expect(within(billingSection()).queryByRole("button", { name: "Manage billing" })).toBeNull();
+    expect(service.rpc).not.toHaveBeenCalled();
+  });
+
   it("says a workspace on a grant has free access, and nothing else", async () => {
     withStripe();
     billing = accessRow({ has_access: true, source: "grant", grant_kind: "beta" });
@@ -473,5 +530,75 @@ describe("the Billing section (#519)", () => {
       "Thank you. Your free trial has started.",
     );
     expect(billingSection()).toHaveTextContent("Your free trial ends on 3 November 2026.");
+  });
+});
+
+describe("plans and invitations (#662)", () => {
+  const individual = () =>
+    accessRow({
+      has_access: true,
+      source: "subscription",
+      status: "active",
+      current_period_end: "2026-12-03T15:00:00Z",
+      plan: "individual",
+      teacher_cap: 1,
+    });
+  const inviteSection = () => screen.getByRole("region", { name: "Invite a colleague" });
+
+  it("gives an Individual founder the way to Team instead of the invite form", async () => {
+    withStripe();
+    billing = individual();
+    storedLookupKey = "learn_individual_monthly_v1";
+    tables.org_invites = { data: [], error: null };
+    await renderPage();
+    expect(within(inviteSection()).queryByRole("textbox")).toBeNull();
+    expect(
+      within(inviteSection()).getByRole("link", { name: "Upgrade to Team to add teachers" }),
+    ).toHaveAttribute("href", "#billing-heading");
+    expect(document.getElementById("billing-heading")).not.toBeNull();
+    expect(billingSection()).toHaveTextContent(
+      "Your plan: Individual plan, for 1 teacher, paid monthly.",
+    );
+    expect(within(billingSection()).getByRole("button", { name: "Switch to Team" })).toBeVisible();
+    expect(service.from).toHaveBeenCalledWith("workspace_billing");
+  });
+
+  it("says Team holds 5 teachers at its cap, counting pending invitations", async () => {
+    billing = accessRow({
+      has_access: true,
+      source: "subscription",
+      status: "active",
+      plan: "team",
+      teacher_cap: 5,
+    });
+    tables.org_invites = {
+      data: Array.from({ length: 4 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-0000000000f${i}`,
+        email: `t${i}@school.edu`,
+        created_at: "2026-10-08T10:00:00Z",
+        expires_at: "2099-10-15T10:00:00Z",
+      })),
+      error: null,
+    };
+    await renderPage();
+    expect(within(inviteSection()).queryByRole("textbox")).toBeNull();
+    expect(inviteSection()).toHaveTextContent("Team holds 5 teachers.");
+    expect(
+      within(inviteSection()).getByRole("link", { name: "Contact us about Program" }),
+    ).toHaveAttribute("href", "mailto:support@learnursing.app");
+  });
+
+  it("keeps the form for a Team with room, and asks no price without Stripe", async () => {
+    billing = accessRow({
+      has_access: true,
+      source: "subscription",
+      status: "active",
+      plan: "team",
+      teacher_cap: 5,
+    });
+    await renderPage();
+    expect(within(inviteSection()).getByRole("textbox")).toBeVisible();
+    expect(service.from).not.toHaveBeenCalled();
+    expect(within(billingSection()).queryByRole("button", { name: /^Switch/ })).toBeNull();
   });
 });
