@@ -158,20 +158,19 @@ describe("the offer's facts, one source for every public page (#563)", () => {
     return (document.body.textContent ?? "").replace(/\s+/g, " ");
   }
 
-  it("shows the same price, period, trial and teacher cap on the landing page and /pricing", async () => {
+  // #670: the landing page names no price; /pricing shows every fact, and the landing links to it.
+  it("shows the price, period, trial and teacher cap on /pricing, and none of them on the landing page", async () => {
     const facts = [OFFER_PRICE, OFFER_PERIOD, OFFER_TRIAL, `Up to ${OFFER_TEACHERS} teachers`];
 
     const landing = render(<Landing entry={VISITOR} />);
     const landingText = pageText();
-    expect(landingText).toContain(OFFER_SUMMARY);
+    for (const fact of [...facts, OFFER_SUMMARY]) expect(landingText).not.toContain(fact);
+    expect(screen.getAllByRole("link", { name: "Pricing" })[0]).toHaveAttribute("href", "/pricing");
     landing.unmount();
 
     render(await PricingPage());
     const pricingText = pageText();
-    for (const fact of [...facts, "Free for students"]) {
-      expect(landingText).toContain(fact);
-      expect(pricingText).toContain(fact);
-    }
+    for (const fact of [...facts, "Free for students"]) expect(pricingText).toContain(fact);
     expect(pricingMetadata.description).toContain(OFFER_PRICE);
     expect(pricingMetadata.description).toContain(OFFER_TRIAL);
     expect(pricingMetadata.description).toContain(`up to ${OFFER_TEACHERS} teachers`);
