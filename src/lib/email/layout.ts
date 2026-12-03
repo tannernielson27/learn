@@ -187,11 +187,12 @@ function plain(value: EmailText): string {
  * same way the HTML part checks it.
  */
 export function renderEmailText(layout: EmailLayout): string {
-  hrefOf(layout.action);
+  const action = layout.action;
+  if (action) hrefOf(action);
   const blocks = [
     plain(layout.heading),
     ...layout.paragraphs.map(plain),
-    `${layout.action.label}: ${plain(layout.action.href)}`,
+    ...(action ? [`${action.label}: ${plain(action.href)}`] : []),
     ...(layout.code ? [`${layout.code.label} ${plain(layout.code.value)}`] : []),
     ...(layout.notes ?? []).map(plain),
     layout.footer,
