@@ -24,6 +24,8 @@ export interface Person {
   createdAt: string | null;
   lastSignInAt: string | null;
   lastEmail: { kind: string; status: string; at: string | null } | null;
+  /** They started their workspace and teach in it: their row offers free access (#689). */
+  isFounder: boolean;
 }
 
 /** A row as the database sends it: the generated types say string, the truth is string or null. */
@@ -45,6 +47,7 @@ export interface PersonRow {
   last_email_kind: string | null;
   last_email_status: string | null;
   last_email_at: string | null;
+  is_founder?: boolean | null;
   total_count: number | null;
 }
 
@@ -77,6 +80,7 @@ export function toPerson(row: PersonRow): Person {
     lastEmail: row.last_email_kind
       ? { kind: row.last_email_kind, status: row.last_email_status ?? "", at: row.last_email_at }
       : null,
+    isFounder: row.is_founder === true,
   };
 }
 
@@ -130,7 +134,7 @@ export function accessLabel(access: Person["access"]): string {
     : `${grant}${until(access.endsAt)}`;
 }
 
-const EMAIL_KIND_WORDS: Record<string, string> = {
+export const EMAIL_KIND_WORDS: Record<string, string> = {
   sign_in: "Sign-in link",
   sign_in_code: "Sign-in code",
   reset: "Password reset",
@@ -144,7 +148,7 @@ const EMAIL_KIND_WORDS: Record<string, string> = {
   digest: "Owner digest",
 };
 
-const EMAIL_STATUS_WORDS: Record<string, string> = {
+export const EMAIL_STATUS_WORDS: Record<string, string> = {
   queued: "sending",
   sent: "sent",
   delivered: "delivered",
