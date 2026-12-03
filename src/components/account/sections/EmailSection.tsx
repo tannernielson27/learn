@@ -25,7 +25,7 @@ async function readAccount(viewer: AccountSectionProps["viewer"]) {
 export async function EmailSection({ viewer, demo }: AccountSectionProps) {
   const current = (
     <p className="mb-4 text-ink-2">
-      You sign in with <span className="font-medium break-all text-ink-1">{viewer.email}</span>.
+      You sign in with <span className="font-medium break-words text-ink-1">{viewer.email}</span>.
     </p>
   );
   if (demo) {

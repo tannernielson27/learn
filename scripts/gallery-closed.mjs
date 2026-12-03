@@ -50,6 +50,8 @@ const GALLERY_PATHS = [
   "/gallery/ai-import",
   // The class page's layout, from a fixture with no key in it; 404 on production all the same.
   "/gallery/class-page",
+  // #702: the account page's sections from fictional accounts, no key in it; 404 on production.
+  "/gallery/account",
   // One student's progress in that class, from the same kind of fixture.
   "/gallery/class-student",
   // #563: the teacher's library, from a fixture of quiz and folder names with no key in it.

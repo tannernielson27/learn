@@ -112,6 +112,11 @@ vi.mock("@/app/c/[token]/actions", () => ({
   signUpWithPassword: action(),
 }));
 vi.mock("@/app/account/actions", () => ({ saveDisplayName: action() }));
+// #702: the account page's Workspace section asks `workspace_access()` whether the teacher
+// manages billing; here, they do, so the Billing link is in the words checked too.
+vi.mock("@/lib/billing/requestAccess", () => ({
+  readWorkspaceAccessOnce: async () => ({ canManage: true }),
+}));
 
 const supabase = {
   auth: {
@@ -119,8 +124,6 @@ const supabase = {
     // #704: the account page's Email section reads the account's pending change and identities.
     getUser: async () => ({ data: { user: { id: USER, identities: [{ provider: "email" }] } } }),
   },
-  // #702: the Workspace section asks what access the workspace has.
-  rpc: async () => ({ data: null, error: null }),
 };
 const signedIn = () => ({
   supabase,
