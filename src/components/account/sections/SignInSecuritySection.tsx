@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { connectGoogle, disconnectGoogle } from "@/app/auth/google/actions";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import { signOutDevice, signOutOtherDevices } from "@/app/account/deviceActions";
+import { readCurrentSessionId, readSignedInDevices } from "@/lib/account/devices";
 import { ACCOUNT_PATH, choosePasswordPath } from "@/lib/auth/accountPaths";
 import {
   canDisconnectGoogle,
@@ -9,6 +11,7 @@ import {
 } from "@/lib/auth/googleSignIn";
 import type { AccountSectionProps } from "../accountSection";
 import { AccountSubBlock } from "../AccountSubBlock";
+import { SignedInDevices } from "../SignedInDevices";
 import { ConnectedAccounts } from "../ConnectedAccounts";
 
 interface GoogleConnection {
@@ -38,11 +41,19 @@ async function readGoogleConnection(
 }
 
 /**
- * Sign-in and security: the password, and Connected accounts (Google, #710). Devices join as one
- * more sub-block (`AccountSubBlock`) in this file.
+ * Sign-in and security: the password, Connected accounts (Google, #710) and the signed-in devices
+ * (#705), each a sub-block (`AccountSubBlock`).
  */
 export async function SignInSecuritySection({ viewer, demo }: AccountSectionProps) {
+  const { supabase } = viewer;
   const google = await readGoogleConnection(viewer, demo);
+  // The shared demo account reads nothing: it sees one line that it is shared.
+  const devices = await readSignedInDevices({
+    isDemo: demo,
+    currentSessionId: demo ? null : await readCurrentSessionId(() => supabase.auth.getClaims()),
+    listSessions: () => supabase.rpc("list_my_sessions"),
+  });
+
   return (
     <>
       <AccountSubBlock id="password" title="Password">
@@ -67,6 +78,9 @@ export async function SignInSecuritySection({ viewer, demo }: AccountSectionProp
           />
         </AccountSubBlock>
       ) : null}
+      <AccountSubBlock id="devices" title="Signed-in devices">
+        <SignedInDevices view={devices} endDevice={signOutDevice} endOthers={signOutOtherDevices} />
+      </AccountSubBlock>
     </>
   );
 }

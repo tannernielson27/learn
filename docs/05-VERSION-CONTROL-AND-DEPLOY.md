@@ -234,6 +234,7 @@ Everything in `supabase/migrations/` today, in filename order — this is the re
 | 83  | `20261207000300_audit_events`                   | append-only audit log, the owner's per-person actions and History, owner digest (#688)   | **not applied**            |
 | 84  | `20261207000400_owner_grants`                   | free access and Program from the People page, through #664's functions; audited (#689)   | **not applied**            |
 | 85  | `20261208000100_account_profile`                | school, program type, student band and time zone on profiles, own row only (#703)        | **not applied**            |
+| 86  | `20261208000200_account_devices`                | your own signed-in devices; sign out one of them, never the current one (#705)           | **not applied**            |
 | 87  | `20261208000300_email_preferences`              | per-account email switches; optional mail skipped when off; one-click unsubscribe (#707) | **not applied**            |
 
 Rows 81–84 are reserved for S18 (ADR 0021): main took 20261206000100 and row 80 for #692, so the S18 migrations moved to 20261207.
