@@ -5,7 +5,8 @@
 //     pnpm golive:check -- --url http://127.0.0.1:3000 --local
 //
 // Read-only: SELECTs through the Supabase CLI (`supabase db query`, which uses your CLI login for
-// a hosted project), GETs to the site and to PostgREST, and `gh` for the backup workflow. It never
+// a hosted project), GETs to the site and to PostgREST, `gh` for the backup workflow, and, with
+// STRIPE_SECRET_KEY in the environment (never .env.local), two Stripe lists (#669). It never
 // writes and never prints a secret. The judgements live in src/lib/golive, where they are tested;
 // this file only wires them to the real processes. Node runs it directly (type stripping).
 
@@ -13,6 +14,7 @@ import { execFile } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import Stripe from "stripe";
 import {
   checkedSupabase,
   defaultSupabaseUrl,
@@ -23,11 +25,27 @@ import {
 import { exitCode, formatReport } from "../src/lib/golive/report.ts";
 import { redact, runGoLiveCheck } from "../src/lib/golive/run.ts";
 import { migrationVersions, parseQueryRows, type Query } from "../src/lib/golive/sources.ts";
+import type { StripeCatalogClient } from "../src/lib/golive/stripeCatalog.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const SUPABASE_BIN = createRequire(import.meta.url).resolve("supabase/dist/supabase.js");
 const QUERY_TIMEOUT_MS = 60_000;
 const GH_TIMEOUT_MS = 30_000;
+// The same version as src/lib/billing/stripe.ts (which Node cannot import without a bundler).
+const STRIPE_API_VERSION = "2026-09-30.endive";
+
+/** A Stripe client for the catalog line's two lists (#669). Built only for an accepted key. */
+function stripeClient(key: string): StripeCatalogClient {
+  const stripe = new Stripe(key, {
+    apiVersion: STRIPE_API_VERSION,
+    maxNetworkRetries: 2,
+    timeout: 20_000,
+  });
+  return {
+    prices: { list: (params) => stripe.prices.list(params) },
+    webhookEndpoints: { list: (params) => stripe.webhookEndpoints.list(params) },
+  };
+}
 
 /** Runs a program without a shell, so no argument is ever interpreted. Resolves to stdout. */
 function run(file: string, args: readonly string[], timeout: number): Promise<string> {
@@ -95,12 +113,14 @@ async function main(): Promise<number> {
         options.target.kind === "hosted" && options.managementToken
           ? { ref: options.target.ref, token: options.managementToken }
           : null,
+      stripeKey: options.stripeKey,
     },
     {
       query: queryFor(options.target),
       fetch: (input, init) => fetch(input, init),
       gh: (args) => run("gh", args, GH_TIMEOUT_MS),
       now: () => new Date(),
+      stripe: stripeClient,
     },
   );
   console.log(formatReport(results));

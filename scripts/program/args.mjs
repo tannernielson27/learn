@@ -1,4 +1,6 @@
-// What `scripts/program.mjs` was asked to do (#664, ADR 0020). Pure, so the rules are tested.
+// What `scripts/program.mjs` was asked to do (#664, #666, ADR 0020). Pure, so the rules are tested.
+
+import { programNet } from "./invoice.mjs";
 
 export const USAGE = [
   "Usage:",
@@ -8,13 +10,20 @@ export const USAGE = [
   "  node --env-file=.env.local scripts/program.mjs extend <founder-email> --ends YYYY-MM-DD",
   "  node --env-file=.env.local scripts/program.mjs list",
   "  node --env-file=.env.local scripts/program.mjs revoke <founder-email>",
+  "  node --env-file=.env.local scripts/program.mjs invoice <founder-email> --band S|M|L|XL",
+  "      [--amount <cents>, XL only] [--discount founding,multi_year_2,...] [--po PO-123]",
+  "      [--term-start YYYY-MM-DD] [--send]",
   "",
   "Bands: S 15 teachers, M 40, L 80, XL --cap N (1 to 500).",
+  "Discounts: founding, multi_year_2, multi_year_3, sign_by_5, sign_by_10, pilot, small_program.",
+  "invoice drafts in Stripe; only --send finalizes it and emails it to the school.",
 ].join("\n");
 
 export const BAND_CAPS = { S: 15, M: 40, L: 80 };
 const NOTE_MAX = 500;
 const REF_MAX = 200;
+// Stripe's limit on an invoice custom field's value.
+const PO_MAX = 140;
 // The database decides who a founder is (program_founder_org); this only catches a slip, such as
 // a band where the address should be.
 const LOOKS_LIKE_ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -26,8 +35,9 @@ const FLAGS = {
   contract: ["band", "cap", "starts", "ends", "ref", "note", "replace-subscription"],
   extend: ["ends"],
   revoke: [],
+  invoice: ["band", "amount", "discount", "po", "term-start", "send"],
 };
-const SWITCHES = new Set(["replace-subscription"]);
+const SWITCHES = new Set(["replace-subscription", "send"]);
 
 /** A real calendar day written YYYY-MM-DD. */
 export function isDay(value) {
@@ -58,7 +68,9 @@ function split(command, rest) {
       continue;
     }
     const value = eq === -1 ? rest[++i] : word.slice(eq + 1);
-    if (value === undefined || value.startsWith("--")) return { error: `--${name} needs a value.` };
+    if (value === undefined || value.startsWith("--") || value.trim() === "") {
+      return { error: `--${name} needs a value.` };
+    }
     flags[name] = value.trim();
   }
   if (words.length !== 1) return { error: `${command} takes one founder's address.` };
@@ -100,10 +112,54 @@ function dayOf(flags, name, what) {
   return { day: value };
 }
 
+/** `parseArgs` for `invoice`. */
+function invoiceOf(email, flags) {
+  if (!flags.band) return { error: "Give a band: --band S, M, L or XL." };
+  const band = flags.band.toUpperCase();
+  if (band !== "XL" && !(band in BAND_CAPS)) {
+    return { error: `"${flags.band}" is not a band: S, M, L or XL.` };
+  }
+  let amount = null;
+  if (flags.amount !== undefined) {
+    if (!/^\d+$/.test(flags.amount) || Number(flags.amount) <= 0) {
+      return { error: "--amount is a whole number of US cents, such as 950000 for $9,500." };
+    }
+    amount = Number(flags.amount);
+  }
+  const discounts = flags.discount
+    ? flags.discount
+        .split(",")
+        .map((code) => code.trim().toLowerCase())
+        .filter(Boolean)
+    : [];
+  const priced = programNet({ band, amount, discounts });
+  if (!priced.ok) return { error: priced.error };
+  const po = flags.po || null;
+  if (po && po.length > PO_MAX) return { error: `The PO number is over ${PO_MAX} characters.` };
+  let termStart = null;
+  if (flags["term-start"] !== undefined) {
+    const day = dayOf(flags, "term-start", "the term's first day");
+    if (day.error) return day;
+    termStart = day.day;
+  }
+  return {
+    command: "invoice",
+    email,
+    band,
+    amount,
+    discounts,
+    po,
+    termStart,
+    send: flags.send === true,
+  };
+}
+
 /**
  * - `{ command: "trial", email, band, cap, note }`
  * - `{ command: "contract", email, band, cap, starts, ends, ref, note, replaceSubscription }`
  * - `{ command: "extend", email, ends }`, `{ command: "list" }`, `{ command: "revoke", email }`
+ * - `{ command: "invoice", email, band, amount, discounts, po, termStart, send }`, already
+ *   checked against the discount playbook (`programNet`)
  * - `{ error }` with a sentence for anything else.
  */
 export function parseArgs(argv) {
@@ -119,6 +175,8 @@ export function parseArgs(argv) {
   const { email, flags } = parsed;
 
   if (command === "revoke") return { command, email };
+
+  if (command === "invoice") return invoiceOf(email, flags);
 
   if (command === "extend") {
     const ends = dayOf(flags, "ends", "the contract's new last day");

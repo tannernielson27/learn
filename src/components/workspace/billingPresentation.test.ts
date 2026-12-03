@@ -13,6 +13,8 @@ const TABLE: [BillingFixtureName, "status" | "alert", string | null][] = [
   ["payment-failed", "alert", "portal:primary"],
   ["start-trial", "alert", "trial:primary"],
   ["subscribe", "alert", "subscribe:primary"],
+  ["semester", "status", null],
+  ["semester-individual", "status", null],
   ["colleague", "status", null],
   ["not-configured", "alert", null],
 ];

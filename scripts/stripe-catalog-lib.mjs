@@ -9,8 +9,8 @@
 // for the owner to settle in the dashboard; the run then writes nothing at all and exits non-zero.
 
 /**
- * The two products (ADR 0020). Team keeps #518's metadata, so the live product is found and renamed
- * rather than made again.
+ * The three products (ADR 0020). Team keeps #518's metadata, so the live product is found and
+ * renamed rather than made again. Program (#666) is sold by the owner and only ever invoiced.
  */
 export const CATALOG_PRODUCTS = [
   {
@@ -25,13 +25,25 @@ export const CATALOG_PRODUCTS = [
     description: "LeaRN for one workspace, up to 10 teachers.",
     metadata: { learn_catalog: "workspace" },
   },
+  {
+    plan: "program",
+    name: "LeaRN Program",
+    description: "LeaRN for a nursing program, invoiced yearly (ADR 0020).",
+    metadata: { learn_catalog: "program" },
+  },
 ];
 
 /**
- * The six prices (ADR 0020), US cents. `interval: null` is a one-time price: the semester pass,
- * whose five months the app grants. `cadence` matches PRICE_LOOKUP_KEYS in
- * src/lib/billing/stripeConfig.ts, which the test holds to this list. A price's terms never change:
- * new terms are a new lookup key.
+ * The nine prices (ADR 0020), US cents. `interval: null` is a one-time price: the semester pass,
+ * whose five months the app grants, and the three Program prices. `cadence` matches
+ * PRICE_LOOKUP_KEYS in src/lib/billing/stripeConfig.ts for every price but the `invoiceOnly`
+ * ones, which the test holds to this list. A price's terms never change: new terms are a new
+ * lookup key.
+ *
+ * Program (#666) is one-time, not recurring: a recurring price can only bill through a
+ * subscription, and a school pays a yearly invoice (net 30, bank transfer or check, often against
+ * a purchase order) that the owner drafts with `program invoice` and sends by hand. A one-time
+ * price can sit on an invoice item, and nothing renews on its own; renewal is the owner's call.
  */
 export const CATALOG_PRICES = [
   price("individual", "month", "learn_individual_monthly_v1", 1499, "month", "monthly"),
@@ -40,7 +52,17 @@ export const CATALOG_PRICES = [
   price("team", "month", "learn_monthly_v1", 3999, "month", "monthly"),
   price("team", "year", "learn_team_annual_v1", 39900, "year", "annual"),
   price("team", "semester", "learn_team_semester_v1", 19900, null, "semester"),
+  programPrice("S", "learn_program_s_v1", 180000),
+  programPrice("M", "learn_program_m_v1", 360000),
+  programPrice("L", "learn_program_l_v1", 600000),
 ];
+
+/** The Program price of each listed band, by lookup key. XL is quoted and has none. */
+export const PROGRAM_PRICE_LOOKUP_KEYS = Object.freeze(
+  Object.fromEntries(
+    CATALOG_PRICES.filter((want) => want.invoiceOnly).map((want) => [want.band, want.lookupKey]),
+  ),
+);
 
 function price(product, cadence, lookupKey, unitAmount, interval, label) {
   const name = CATALOG_PRODUCTS.find((candidate) => candidate.plan === product).name;
@@ -53,6 +75,19 @@ function price(product, cadence, lookupKey, unitAmount, interval, label) {
     interval,
     intervalCount: 1,
     nickname: `${name} ${label}`,
+    /** @type {"S" | "M" | "L" | null} the Program band, for an invoice-only price */
+    band: null,
+    invoiceOnly: false,
+  };
+}
+
+/** A yearly Program price: one-time, for an invoice item only. */
+/** @param {"S" | "M" | "L"} band */
+function programPrice(band, lookupKey, unitAmount) {
+  return {
+    ...price("program", "year", lookupKey, unitAmount, null, `band ${band} yearly (invoice)`),
+    band,
+    invoiceOnly: true,
   };
 }
 
@@ -71,8 +106,8 @@ export const PORTAL_FEATURES = {
 export const USAGE = `Usage: pnpm stripe:catalog [-- --live]
 
 Reads STRIPE_SECRET_KEY from the environment (pnpm stripe:catalog loads .env.local if it exists;
-or: node --env-file=.env.local scripts/stripe-catalog.mjs). Finds or creates two products
-(${CATALOG_PRODUCTS.map((product) => product.name).join(", ")}), six prices by lookup key
+or: node --env-file=.env.local scripts/stripe-catalog.mjs). Finds or creates three products
+(${CATALOG_PRODUCTS.map((product) => product.name).join(", ")}), nine prices by lookup key
 (${CATALOG_PRICES.map((price) => price.lookupKey).join(", ")}),
 and the Customer Portal configuration. Running it again changes nothing.
 
@@ -214,7 +249,7 @@ export function portalProblems(configuration) {
 const SKIPPED = "not created until the mismatch is settled";
 
 /**
- * Finds or creates the two products, the six prices and the portal configuration. Everything is
+ * Finds or creates the three products, the nine prices and the portal configuration. Everything is
  * read first; if any price or product mismatches, nothing at all is written, and every line that
  * would have been a write says so (`skipped`).
  * @param {any} stripe a Stripe client, or a test double with the same few methods
