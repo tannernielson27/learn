@@ -340,7 +340,7 @@ const STRIPE_DETAIL: Record<StripeSetup, { status: CheckStatus; detail: string }
   misconfigured: {
     status: "fail",
     detail:
-      "a value of the wrong shape (a publishable key, a webhook secret that is not whsec_, a bad lookup key) or a NEXT_PUBLIC_STRIPE_ copy",
+      "a value of the wrong shape (a publishable key, a webhook secret that is not whsec_) or a NEXT_PUBLIC_STRIPE_ copy",
   },
   live_refused: {
     status: "fail",
@@ -375,19 +375,34 @@ function stripeCheck(reading: Exclude<HealthReading, { kind: "unreadable" }>): C
     );
   }
   const { status, detail } = STRIPE_DETAIL[state];
-  // The lookup key has a default (`learn_monthly_v1`) and enforcement is off unless set, so only
-  // the two secrets can be missing.
+  // Enforcement is off unless set, so only the two secrets can be missing. The prices' lookup keys
+  // are code since #660, not a variable.
   const unset = BILLING_ENV.filter(
-    ({ name }) =>
-      name !== "STRIPE_PRICE_LOOKUP_KEY" &&
-      name !== "BILLING_ENFORCED" &&
-      reading.body.billingEnv?.[name] === false,
+    ({ name }) => name !== "BILLING_ENFORCED" && reading.body.billingEnv?.[name] === false,
   );
   const missing =
     status === "fail" && unset.length > 0
       ? `; unset: ${unset.map(({ name, docs }) => `${name} (${docs})`).join(", ")}`
       : "";
-  return line("stripe", STRIPE_TITLE, status, `${detail}${missing}`);
+  return line("stripe", STRIPE_TITLE, status, `${detail}${missing}${pricesReported(reading.body)}`);
+}
+
+/** The deployment's lookup-key map (#660), for the owner to compare with the Stripe catalog. */
+function pricesReported(body: DetailedHealth): string {
+  // The body is what the site sent, so its shape is checked rather than trusted.
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null;
+  const prices: unknown = body.stripePrices;
+  if (!isRecord(prices)) return "";
+  const plans = Object.entries(prices)
+    .filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]))
+    .map(
+      ([plan, cadences]) =>
+        `${plan} ${Object.entries(cadences)
+          .map(([cadence, key]) => `${cadence} ${String(key)}`)
+          .join(", ")}`,
+    );
+  return plans.length > 0 ? `; prices: ${plans.join("; ")}` : "";
 }
 
 /** What no script can see: each names the docs/05 step that settles it. */

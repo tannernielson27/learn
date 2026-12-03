@@ -8,7 +8,7 @@
  * The Sentry DSNs are not here: error reporting is optional (owner decision, 2026-10-13), and the
  * app does nothing with Sentry until a DSN is set (docs/05 §7.9).
  */
-import type { StripeSetup } from "../billing/stripeConfig.ts";
+import type { Cadence, Plan, StripeSetup } from "../billing/stripeConfig.ts";
 
 export const REQUIRED_ENV = [
   { name: "NEXT_PUBLIC_SUPABASE_URL", docs: "§7.3 step 6" },
@@ -31,7 +31,6 @@ export type RequiredEnvName = (typeof REQUIRED_ENV)[number]["name"];
 export const BILLING_ENV = [
   { name: "STRIPE_SECRET_KEY", docs: "§7.15 step 7" },
   { name: "STRIPE_WEBHOOK_SECRET", docs: "§7.15 step 6" },
-  { name: "STRIPE_PRICE_LOOKUP_KEY", docs: "§7.15 step 7" },
   // Optional and off by default (#521): reported as on only for the exact value "true".
   { name: "BILLING_ENFORCED", docs: "§7.15 step 11" },
 ] as const;
@@ -78,4 +77,9 @@ export interface DetailedHealth extends PublicHealth {
   billingEnv?: Record<BillingEnvName, boolean>;
   /** How the Stripe variables stand together (`readStripeConfig`); never a key. */
   stripe?: StripeSetup;
+  /**
+   * The lookup key of each price Checkout can ask for (`PRICE_LOOKUP_KEYS`, #660): code, not a
+   * variable, and not secret. Older deployments do not send it.
+   */
+  stripePrices?: Readonly<Record<Plan, Readonly<Record<Cadence, string>>>>;
 }

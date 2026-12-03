@@ -12,6 +12,7 @@ import {
   type HealthReading,
 } from "./checks.ts";
 import { REQUIRED_ENV, type DetailedHealth, type PublicHealth } from "./envVars.ts";
+import { PRICE_LOOKUP_KEYS } from "../billing/stripeConfig.ts";
 
 const REF = "abcdefghijklmnopqrst";
 
@@ -337,10 +338,9 @@ describe("healthChecks: the sign-up CAPTCHA's Turnstile keys (#359)", () => {
 });
 
 describe("healthChecks: billing's Stripe variables (#518)", () => {
-  const billingEnv = (secret: boolean, webhook: boolean, lookup = false) => ({
+  const billingEnv = (secret: boolean, webhook: boolean) => ({
     STRIPE_SECRET_KEY: secret,
     STRIPE_WEBHOOK_SECRET: webhook,
-    STRIPE_PRICE_LOOKUP_KEY: lookup,
     BILLING_ENFORCED: false,
   });
 
@@ -357,12 +357,38 @@ describe("healthChecks: billing's Stripe variables (#518)", () => {
 
   it("fails a half-set pair and names the missing secret, never the lookup key", () => {
     const result = byId(
-      detailed({ stripe: "incomplete", billingEnv: billingEnv(true, false, false) }),
+      detailed({ stripe: "incomplete", billingEnv: billingEnv(true, false) }),
     ).stripe;
     expect(result.status).toBe("fail");
     expect(result.detail).toContain("STRIPE_WEBHOOK_SECRET (§7.15 step 6)");
     expect(result.detail).not.toContain("STRIPE_PRICE_LOOKUP_KEY");
     expect(result.detail).not.toContain("STRIPE_SECRET_KEY");
+  });
+
+  it("reports the lookup keys the deployment's Checkout asks for (#660)", () => {
+    const result = byId(
+      detailed({
+        stripe: "live",
+        billingEnv: billingEnv(true, true),
+        stripePrices: PRICE_LOOKUP_KEYS,
+      }),
+    ).stripe;
+    expect(result.status).toBe("pass");
+    expect(result.detail).toBe(
+      "a live key and its webhook secret are set; prices: individual month learn_individual_monthly_v1, year learn_individual_annual_v1, semester learn_individual_semester_v1; team month learn_monthly_v1, year learn_team_annual_v1, semester learn_team_semester_v1",
+    );
+    // An older deployment sends no map, and the line says only what it did before.
+    expect(
+      byId(detailed({ stripe: "live", billingEnv: billingEnv(true, true) })).stripe.detail,
+    ).toBe("a live key and its webhook secret are set");
+  });
+
+  it("ignores a prices report of the wrong shape", () => {
+    for (const stripePrices of ["learn_monthly_v1", null, { team: "learn_monthly_v1" }]) {
+      const body = { stripe: "live", billingEnv: billingEnv(true, true), stripePrices };
+      const result = byId(detailed(body as unknown as Partial<DetailedHealth>)).stripe;
+      expect(result.detail).toBe("a live key and its webhook secret are set");
+    }
   });
 
   it.each(["misconfigured", "live_refused"] as const)("fails %s", (stripe) => {

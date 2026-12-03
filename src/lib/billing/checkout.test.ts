@@ -13,7 +13,7 @@ import {
   type StripeBilling,
 } from "./checkout";
 import type { BillingAllowance } from "./sessionLimit";
-import type { StripeConfig } from "./stripeConfig";
+import { PRICE_LOOKUP_KEYS, type StripeConfig } from "./stripeConfig";
 import type { WorkspaceBillingRow } from "./sync";
 import {
   CUSTOMER,
@@ -40,7 +40,6 @@ const ORIGIN = "https://learnursing.app";
 const CONFIG: StripeConfig = {
   secretKey: "sk_test_fake",
   webhookSecret: "whsec_fake",
-  priceLookupKey: "learn_monthly_v1",
   livemode: false,
 };
 const FOUNDER: BillingCaller = { userId: PROFILE, email: "founder@school.test", orgId: ORG };
@@ -353,6 +352,23 @@ describe("startCheckout", () => {
     const down = setup({ allow: "unavailable" });
     expect(await startCheckout(FOUNDER, down.deps)).toEqual({ ok: false, reason: "failed" });
     expect([...limited.checkouts, ...down.checkouts]).toEqual([]);
+  });
+
+  it("opens a Team monthly Checkout from the lookup-key map, whatever the environment says", async () => {
+    const t = setup();
+    vi.stubEnv("STRIPE_PRICE_LOOKUP_KEY", "learn_team_annual_v1");
+    try {
+      expect(await startCheckout(FOUNDER, t.deps)).toMatchObject({ ok: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(t.stripe.prices.list).toHaveBeenCalledTimes(1);
+    expect(t.stripe.prices.list).toHaveBeenCalledWith({
+      lookup_keys: [PRICE_LOOKUP_KEYS.team.month],
+      active: true,
+      limit: 1,
+    });
+    expect(PRICE_LOOKUP_KEYS.team.month).toBe("learn_monthly_v1");
   });
 
   it("fails plainly when no price has the lookup key", async () => {

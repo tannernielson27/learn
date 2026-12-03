@@ -3,10 +3,7 @@ import type { ReactNode } from "react";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import { buttonClasses } from "@/components/ui/Button";
-import { TextLink } from "@/components/ui/TextLink";
 import type { LandingEntry } from "@/lib/auth/landing";
-import { PRICING_PATH } from "@/lib/site/links";
-import { OFFER_FACTS, OFFER_PERIOD, OFFER_PRICE, OFFER_SUMMARY } from "@/lib/site/offer";
 import { JoinCodeForm } from "./JoinCodeForm";
 import { LiveClass } from "./LiveClass";
 
@@ -71,10 +68,13 @@ export interface LandingProps {
  * The public front page (#264, redesigned for #563 in the "editorial" direction): warm paper,
  * near-black ink, the serif at display size, and clinical blue only on what can be pressed.
  *
- * Two readers. A teacher reads the headline, the live session beside it and the price, with
- * Start your free trial (or their own home, signed in) and Sign in. A student in class gets the
- * join code form in the first screen of a phone, with no account. Below, four numbered sections:
- * how a live session works, every format, assignments and practice, and the price.
+ * Two readers. A teacher reads the headline and the live session beside it, with Start your free
+ * trial (or their own home, signed in) and Sign in. A student in class gets the join code form in
+ * the first screen of a phone, with no account. Below, three numbered sections: how a live
+ * session works, every format, and assignments and practice.
+ *
+ * #670: the page names no price, plan or trial length. Prices live on /pricing, which the site
+ * header and the site footer both link to.
  *
  * Static apart from `entry`. The drawing of a live session carries the question's words and
  * nothing of its key (`liveClassDemo.ts`).
@@ -106,7 +106,6 @@ export function Landing({ entry }: LandingProps) {
                 </Link>
               ) : null}
             </div>
-            <p className="mt-3 max-w-md text-sm text-ink-2">{OFFER_SUMMARY}</p>
             {/* The student's door: in the first screen of a phone, set apart under a rule. */}
             <div className="mt-6 max-w-md border-t border-rule-strong pt-4 sm:mt-10 sm:pt-5">
               <JoinCodeForm />
@@ -166,36 +165,6 @@ export function Landing({ entry }: LandingProps) {
             ))}
           </dl>
         </Section>
-
-        <Section
-          number="04"
-          id="price"
-          title="Pricing"
-          lead="For nursing faculty teaching for the Next Generation NCLEX. One subscription covers the whole workspace, and students never pay."
-          band
-        >
-          <div className="grid gap-8 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-end">
-            <p className="display-hero">
-              {OFFER_PRICE}
-              <span className="block pt-3 font-ui text-lg tracking-normal text-ink-2">
-                {OFFER_PERIOD}
-              </span>
-            </p>
-            <ul className="flex flex-col divide-y divide-line border-y border-line">
-              {OFFER_FACTS.map((fact) => (
-                <li key={fact} className="py-3 text-ink-1">
-                  {fact}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
-            <Link href={entry.href} className={PRIMARY}>
-              {entry.label}
-            </Link>
-            <TextLink href={PRICING_PATH}>See pricing</TextLink>
-          </div>
-        </Section>
       </main>
       {/* #269: the teacher and question guides are public. #522: one footer for every public page. */}
       <SiteFooter />
@@ -205,25 +174,23 @@ export function Landing({ entry }: LandingProps) {
 
 /**
  * One numbered section (#563): a near-black rule, the number and the heading in the narrow left
- * column from 1024px, and the content in the wide one. `band` sets it on the deeper paper.
+ * column from 1024px, and the content in the wide one.
  */
 function Section({
   number,
   id,
   title,
   lead,
-  band = false,
   children,
 }: {
   number: string;
   id: string;
   title: string;
   lead?: string;
-  band?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section aria-labelledby={`${id}-heading`} className={band ? "bg-surface-band" : undefined}>
+    <section aria-labelledby={`${id}-heading`}>
       <div className="mx-auto w-full max-w-site px-4 py-14 sm:px-6 sm:py-20 lg:px-10">
         <div className="grid gap-8 border-t border-rule-strong pt-6 lg:grid-cols-12 lg:gap-10">
           <div className="lg:col-span-4">

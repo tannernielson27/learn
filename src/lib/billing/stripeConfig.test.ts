@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PRICE_LOOKUP_KEY, readStripeConfig, stripeKeyMode } from "./stripeConfig";
+import {
+  CADENCES,
+  PLANS,
+  PRICE_LOOKUP_KEYS,
+  priceLookupKey,
+  readStripeConfig,
+  stripeKeyMode,
+} from "./stripeConfig";
 
 // Shapes only, and kept short so no secret scanner mistakes them for real keys.
 const TEST_KEY = "sk_test_fake";
@@ -19,6 +26,41 @@ describe("stripeKeyMode", () => {
   });
 });
 
+describe("PRICE_LOOKUP_KEYS", () => {
+  it("names one Stripe price per plan and cadence (ADR 0020)", () => {
+    expect(PLANS).toEqual(["individual", "team"]);
+    expect(CADENCES).toEqual(["month", "year", "semester"]);
+    expect(PRICE_LOOKUP_KEYS).toEqual({
+      individual: {
+        month: "learn_individual_monthly_v1",
+        year: "learn_individual_annual_v1",
+        semester: "learn_individual_semester_v1",
+      },
+      team: {
+        month: "learn_monthly_v1",
+        year: "learn_team_annual_v1",
+        semester: "learn_team_semester_v1",
+      },
+    });
+  });
+
+  it("keeps Team monthly on the price that exists live since #518", () => {
+    expect(priceLookupKey("team", "month")).toBe("learn_monthly_v1");
+    expect(priceLookupKey("individual", "year")).toBe("learn_individual_annual_v1");
+  });
+
+  it("has six distinct keys of the shape the catalog makes", () => {
+    const keys = PLANS.flatMap((plan) => CADENCES.map((cadence) => priceLookupKey(plan, cadence)));
+    expect(new Set(keys).size).toBe(6);
+    for (const key of keys) expect(key).toMatch(/^learn_[a-z_]+_v\d+$/);
+  });
+
+  it("cannot be changed at run time", () => {
+    expect(Object.isFrozen(PRICE_LOOKUP_KEYS)).toBe(true);
+    expect(Object.isFrozen(PRICE_LOOKUP_KEYS.team)).toBe(true);
+  });
+});
+
 describe("readStripeConfig", () => {
   it("is off with neither variable, so CI and previews without keys build and pass", () => {
     expect(readStripeConfig({})).toEqual({ setup: "off", config: null });
@@ -33,7 +75,7 @@ describe("readStripeConfig", () => {
     expect(readStripeConfig({ STRIPE_WEBHOOK_SECRET: WHSEC }).setup).toBe("incomplete");
   });
 
-  it("runs with a test key anywhere, defaulting the lookup key", () => {
+  it("runs with a test key anywhere", () => {
     for (const VERCEL_ENV of [undefined, "preview", "production"]) {
       const reading = readStripeConfig({
         STRIPE_SECRET_KEY: ` ${TEST_KEY} `,
@@ -45,7 +87,6 @@ describe("readStripeConfig", () => {
         config: {
           secretKey: TEST_KEY,
           webhookSecret: WHSEC,
-          priceLookupKey: DEFAULT_PRICE_LOOKUP_KEY,
           livemode: false,
         },
       });
@@ -63,11 +104,10 @@ describe("readStripeConfig", () => {
       const reading = readStripeConfig({
         STRIPE_SECRET_KEY: key,
         STRIPE_WEBHOOK_SECRET: WHSEC,
-        STRIPE_PRICE_LOOKUP_KEY: "learn_monthly_v2",
         VERCEL_ENV: "production",
       });
       expect(reading.setup).toBe("live");
-      expect(reading.config).toMatchObject({ livemode: true, priceLookupKey: "learn_monthly_v2" });
+      expect(reading.config).toEqual({ secretKey: key, webhookSecret: WHSEC, livemode: true });
     }
   });
 
@@ -76,11 +116,19 @@ describe("readStripeConfig", () => {
     for (const env of [
       { ...base, STRIPE_SECRET_KEY: "pk_test_publishable" },
       { ...base, STRIPE_WEBHOOK_SECRET: "not-a-whsec" },
-      { ...base, STRIPE_PRICE_LOOKUP_KEY: "Learn Monthly" },
       { ...base, NEXT_PUBLIC_STRIPE_SECRET_KEY: TEST_KEY },
       { NEXT_PUBLIC_STRIPE_WEBHOOK_SECRET: WHSEC },
     ]) {
       expect(readStripeConfig(env)).toEqual({ setup: "misconfigured", config: null });
+    }
+  });
+
+  it("no longer reads STRIPE_PRICE_LOOKUP_KEY: a leftover value changes nothing", () => {
+    const base = { STRIPE_SECRET_KEY: TEST_KEY, STRIPE_WEBHOOK_SECRET: WHSEC };
+    for (const STRIPE_PRICE_LOOKUP_KEY of ["learn_monthly_v2", "Learn Monthly", ""]) {
+      expect(readStripeConfig({ ...base, STRIPE_PRICE_LOOKUP_KEY })).toEqual(
+        readStripeConfig(base),
+      );
     }
   });
 });
