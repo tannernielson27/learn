@@ -144,6 +144,16 @@ describe("renderEmailDocument", () => {
   });
 });
 
+describe("an email with nothing to click (#665)", () => {
+  it("has no button and no visible link when the layout has no action", () => {
+    const html = renderEmailDocument({ ...layout, action: undefined });
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("Or copy this link");
+    expect(html).toContain("It is due Thursday at 17:00 MDT.");
+    expect(html).toContain("A note under the button.");
+  });
+});
+
 describe("renderEmailBody", () => {
   it("is the document's body alone, for a preview inside a page", () => {
     const body = renderEmailBody(layout);

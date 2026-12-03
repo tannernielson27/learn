@@ -20,7 +20,14 @@ const STATES = [
   ["not-subscribed-colleague", "The person who started your workspace manages billing.", null],
   ["subscription-ended", "Your subscription has ended.", "Subscribe"],
   ["subscription-ended-colleague", "The person who started your workspace manages billing.", null],
+  // #665: a semester pass or a Program trial in its last 7 days.
+  ["semester-ending", "Your semester pass ends in 3 days.", "Subscribe"],
+  ["semester-ending-colleague", "Your semester pass ends in 3 days.", null],
+  ["program-trial-ending", "Your Program trial ends in 3 days.", "Contact us"],
+  ["program-trial-ending-colleague", "Your Program trial ends in 3 days.", null],
 ] as const;
+
+const HREF: Record<string, string> = { "Contact us": "mailto:support@learnursing.app" };
 
 for (const [state, text, link] of STATES) {
   test(`the billing banner, ${state}: layout, accessibility and a screen`, async ({
@@ -34,7 +41,10 @@ for (const [state, text, link] of STATES) {
     await expect(banner).toContainText(text);
     if (link) {
       const control = banner.getByRole("link", { name: link, exact: true });
-      await expect(control).toHaveAttribute("href", "/author/workspace#billing-heading");
+      await expect(control).toHaveAttribute(
+        "href",
+        HREF[link] ?? "/author/workspace#billing-heading",
+      );
       expect((await control.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
       // Reachable from the keyboard.
       await control.focus();
@@ -42,7 +52,9 @@ for (const [state, text, link] of STATES) {
     } else {
       await expect(banner.getByRole("link")).toHaveCount(0);
     }
-    await expect(banner).not.toContainText(
+    // "Semester pass" is what the owner sells (#663); "pass" alone never appears.
+    const words = ((await banner.textContent()) ?? "").replace(/semester pass/gi, "");
+    expect(words).not.toMatch(
       /\b(org|organi[sz]ation|founder|member|seat|paywall|beta|grandfather\w*|pass|plan)\b/i,
     );
 

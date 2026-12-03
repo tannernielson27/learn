@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "./database.types";
 
 /**
- * The owner's per-person database calls (#688, migration 20261206000300_audit_events). Service
+ * The owner's per-person database calls (#688, migration 20261207000300_audit_events). Service
  * role only: each function is granted to `service_role` and nobody else, and each checks the owner
  * id it is given against `private.platform_owners` again.
  *

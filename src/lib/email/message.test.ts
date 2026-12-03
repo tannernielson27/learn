@@ -29,6 +29,13 @@ describe("validateMessage", () => {
     expect(input.to).toBe(MESSAGE.to);
   });
 
+  it("keeps a reply-to address, normalised, and adds none when there is none (#665)", () => {
+    expect(validateMessage({ ...MESSAGE, replyTo: " Support@LeaRNursing.app " }).replyTo).toBe(
+      "support@learnursing.app",
+    );
+    expect("replyTo" in validateMessage(MESSAGE)).toBe(false);
+  });
+
   it("names the field that is wrong, never its value", () => {
     const error = invalid({ ...MESSAGE, to: "someone at example dot com" });
     expect(error.message).toMatch(/\bto\b/);
@@ -46,6 +53,7 @@ describe("validateMessage", () => {
     ["an idempotency key with a line break", { idempotencyKey: "reminder:a\r\nX-Evil: 1" }],
     ["an idempotency key with a space", { idempotencyKey: "reminder a" }],
     ["an address list instead of one address", { to: "a@b.co, c@d.co" }],
+    ["a reply-to that is not one address", { replyTo: "support, a@b.co" }],
   ])("refuses %s", (_name, change) => {
     invalid({ ...MESSAGE, ...change });
   });

@@ -36,6 +36,20 @@ describe("createMailpitMailer", () => {
     });
   });
 
+  it("sets Reply-To when the message has one (#665)", async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ ID: "abc" }), { status: 200 }),
+    ) as typeof fetch;
+    await createMailpitMailer(
+      { baseUrl: "http://127.0.0.1:55324", sender: SENDER },
+      fetchImpl,
+    ).send({ ...MESSAGE, replyTo: "support@learnursing.app" });
+    const body = JSON.parse(String(vi.mocked(fetchImpl).mock.calls[0][1]?.body)) as {
+      ReplyTo?: object;
+    };
+    expect(body.ReplyTo).toEqual([{ Email: "support@learnursing.app" }]);
+  });
+
   it("omits the sender name when there is none", async () => {
     const fetchImpl = vi.fn(
       async () => new Response(JSON.stringify({ ID: "abc" }), { status: 200 }),
