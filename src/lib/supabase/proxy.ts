@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "./database.types";
+import { forwardedUserAgent } from "@/lib/account/forwardedUserAgent";
 import { readSupabasePublicEnv } from "./env";
 import { homeForAccount } from "./signedInHome";
 
@@ -34,6 +35,8 @@ export async function updateSession(request: NextRequest): Promise<SessionUpdate
   }
 
   const supabase = createServerClient<Database>(env.url, env.publishableKey, {
+    // A refresh here records the browser's device on the session, not the server's (#705).
+    global: { headers: forwardedUserAgent(request.headers.get("user-agent")) },
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (cookiesToSet, headers) => {
