@@ -1,6 +1,6 @@
 # ADR 0020 — Three plans: Individual and Team bought at Checkout, Program sold by the owner and invoiced
 
-- **Status:** Proposed, 2026-12-02 (S17: Plans, issue #658). Awaiting the owner's approval of the wording; the decisions themselves are the owner's, made 2026-12-02, and final. Supersedes in part ADR 0016: "flat $39.99 for up to 10 teachers", "no plan changes" and "no promotion codes". Everything else in ADR 0016 stands.
+- **Status:** Accepted, 2026-12-03 (S17: Plans, issue #658; wording approved by the owner and merged in #671, released 2026-12-03). The decisions themselves are the owner's, made 2026-12-02. Supersedes in part ADR 0016: "flat $39.99 for up to 10 teachers", "no plan changes" and "no promotion codes". Everything else in ADR 0016 stands.
 - **Deciders:** product owner (the decisions of 2026-12-02 below, all final), Claude (the defaults marked "added" below).
 
 ## Context
