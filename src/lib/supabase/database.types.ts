@@ -2460,8 +2460,8 @@ export type Database = {
       };
       log_optional_email_send: {
         Args: {
-          p_caused_by?: string;
           p_category: string;
+          p_caused_by?: string;
           p_kind: string;
           p_profile_id?: string;
           p_recipient_email: string;
