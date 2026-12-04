@@ -66,6 +66,21 @@ describe("createResendMailer", () => {
     expect(body.reply_to).toBe("support@learnursing.app");
   });
 
+  it("sends the unsubscribe headers when the message has them, and none otherwise (#707)", async () => {
+    const fetchImpl = respond(200, { id: "x" });
+    const headers = {
+      "List-Unsubscribe": "<https://learnursing.app/email/unsubscribe/one-click?t=v1.a.b>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    } as const;
+    await createResendMailer(CONFIG, fetchImpl).send({ ...MESSAGE, headers });
+    await createResendMailer(CONFIG, fetchImpl).send(MESSAGE);
+    const bodies = vi
+      .mocked(fetchImpl)
+      .mock.calls.map((call) => JSON.parse(String(call[1]?.body)) as { headers?: unknown });
+    expect(bodies[0]!.headers).toEqual(headers);
+    expect(bodies[1]).not.toHaveProperty("headers");
+  });
+
   it("does not change the message it was given", async () => {
     const message = Object.freeze({ ...MESSAGE });
     await createResendMailer(CONFIG, respond(200, { id: "x" })).send(message);

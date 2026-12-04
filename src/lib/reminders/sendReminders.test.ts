@@ -3,6 +3,7 @@ import { EmailError, type EmailMessage, type Mailer } from "@/lib/email";
 import { createMemoryMailer } from "@/lib/email/memory";
 import { createMemoryEmailLog, type MemoryEmailLog } from "@/lib/email/memoryLog";
 import { createLoggedEmailSender, type LoggedEmailSender } from "@/lib/email/send";
+import { createUnsubscribeLinker } from "@/lib/email/unsubscribe";
 import {
   MAX_BACKOFF_SECONDS,
   reminderIdempotencyKey,
@@ -273,6 +274,42 @@ describe("sendDueReminders", () => {
     expect(state.get("outbox-1")).toBe("failed");
     expect(mailer.sent().map((m) => m.to)).toEqual([ADDRESSES[1]]);
     expect(log.rows().map((r) => r.status)).toEqual(["suppressed", "sent"]);
+  });
+
+  it("gives up on a student who switched reminders off, sending nothing (#707)", async () => {
+    const { store, state } = fakeStore([row(1), row(2)]);
+    const mailer = createMemoryMailer();
+    const log = createMemoryEmailLog({
+      optedOut: [{ profileId: S1, category: "assignment_reminders" }],
+    });
+    const result = await sendDueReminders(store, withLog(mailer, log), OPTIONS);
+
+    expect(result).toMatchObject({ sent: 1, failed: 1, retrying: 0, deferred: 0 });
+    expect(store.fail).toHaveBeenCalledWith("outbox-1", "opted_out", null);
+    expect(state.get("outbox-1")).toBe("failed");
+    expect(mailer.sent().map((m) => m.to)).toEqual([ADDRESSES[1]]);
+    expect(log.rows().map((r) => [r.status, r.errorKind])).toEqual([
+      ["suppressed", "opted_out"],
+      ["sent", null],
+    ]);
+  });
+
+  it("puts the unsubscribe link in the reminder and the one-click headers on it (#707)", async () => {
+    const { store } = fakeStore([row(1)]);
+    const mailer = createMemoryMailer();
+    const send = createLoggedEmailSender({
+      mailer,
+      log: createMemoryEmailLog(),
+      unsubscribe: createUnsubscribeLinker({ secret: "k".repeat(64), origin: OPTIONS.origin }),
+    });
+    await sendDueReminders(store, send, OPTIONS);
+
+    const [sent] = mailer.sent();
+    expect(sent!.text).toMatch(
+      /Turn off assignment reminders: https:\/\/learn\.example\/email\/unsubscribe\?t=v1\./,
+    );
+    expect(sent!.html).toContain("Turn off assignment reminders");
+    expect(sent!.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
   });
 
   it("retries later, sending nothing, when the email log cannot be written", async () => {

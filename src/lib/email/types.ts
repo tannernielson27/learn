@@ -15,6 +15,18 @@ export interface EmailMessage {
    * support@learnursing.app, never the noreply sender).
    */
   readonly replyTo?: string;
+  /**
+   * The unsubscribe headers of an optional email (#707): set by `sendLoggedEmail`, never by a
+   * template. No other header can be added.
+   */
+  readonly headers?: EmailUnsubscribeHeaders;
+}
+
+/** RFC 2369 and RFC 8058: the only extra headers an email may carry (#707). */
+export interface EmailUnsubscribeHeaders {
+  /** `<https://.../email/unsubscribe/one-click?t=...>` */
+  readonly "List-Unsubscribe": string;
+  readonly "List-Unsubscribe-Post": "List-Unsubscribe=One-Click";
 }
 
 export interface SentEmail {

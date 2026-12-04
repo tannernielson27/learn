@@ -22,6 +22,17 @@ const messageSchema = z.object({
     .max(IDEMPOTENCY_KEY_MAX)
     .regex(/^[\w:.-]+$/),
   replyTo: z.string().trim().toLowerCase().max(254).pipe(z.email()).optional(),
+  // #707: the two unsubscribe headers and nothing else; one web address in angle brackets, with
+  // nothing that could end or split a header.
+  headers: z
+    .strictObject({
+      "List-Unsubscribe": z
+        .string()
+        .max(1000)
+        .regex(/^<https?:\/\/[^\s<>]+>$/),
+      "List-Unsubscribe-Post": z.literal("List-Unsubscribe=One-Click"),
+    })
+    .optional(),
 });
 
 /**

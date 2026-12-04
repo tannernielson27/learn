@@ -42,16 +42,21 @@ function fixtureProfile(role: SignedInViewer["role"]) {
 }
 
 /**
- * Answers `workspace_access()` and the viewer's own profile row from the fixture; the account
- * page reads nothing else.
+ * Answers `workspace_access()`, the viewer's own profile row (#703) and the email switches (#707),
+ * as a person who turned assignment reminders off; the account page reads nothing else.
  */
 function fixtureClient(owner: boolean, role: SignedInViewer["role"]): SignedInViewer["supabase"] {
   const row = { has_access: true, is_founder: owner, plan: "team", teacher_cap: 5 };
   const profile = { data: fixtureProfile(role), error: null };
   const query = { select: () => query, eq: () => query, maybeSingle: async () => profile };
+  const preferences = {
+    select: () => preferences,
+    eq: () => preferences,
+    maybeSingle: async () => ({ data: { assignment_reminders: false }, error: null }),
+  };
   return {
     rpc: async () => ({ data: [row], error: null }),
-    from: () => query,
+    from: (table: string) => (table === "email_preferences" ? preferences : query),
   } as unknown as SignedInViewer["supabase"];
 }
 

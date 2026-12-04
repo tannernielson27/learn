@@ -178,7 +178,11 @@ insert into uncharged_allowlist (schema_name, table_name, reason) values
   ('public', 'sessions',
    'Live sessions, not authoring content. Hosting inserts and pacing updates (a fixed column '
    'list) are the live path, which has its own limits (#152 view limit, per-step guards) and must '
-   'not spend the author''s save budget mid-class. Delete is revoked.');
+   'not spend the author''s save budget mid-class. Delete is revoked.'),
+  ('public', 'email_preferences',
+   'Not authoring (#707). A person turns their own optional emails on or off: insert and update '
+   'of their own row only, one column per category, no delete. Nothing in it reaches a student or '
+   'another account, and there is nothing to amplify.');
 
 -- ---------------------------------------------------------------------------
 -- The enumeration found something, so an empty result below means something

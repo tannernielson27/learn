@@ -919,6 +919,32 @@ export type Database = {
           },
         ];
       };
+      email_preferences: {
+        Row: {
+          assignment_reminders: boolean;
+          profile_id: string;
+          updated_at: string;
+        };
+        Insert: {
+          assignment_reminders?: boolean;
+          profile_id: string;
+          updated_at?: string;
+        };
+        Update: {
+          assignment_reminders?: boolean;
+          profile_id?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "email_preferences_profile_id_fkey";
+            columns: ["profile_id"];
+            isOneToOne: true;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       item_banks: {
         Row: {
           created_at: string;
@@ -2457,6 +2483,19 @@ export type Database = {
           status: string;
         }[];
       };
+      log_optional_email_send: {
+        Args: {
+          p_category: string;
+          p_caused_by?: string;
+          p_kind: string;
+          p_profile_id?: string;
+          p_recipient_email: string;
+        };
+        Returns: {
+          id: string;
+          status: string;
+        }[];
+      };
       mark_onboarded: { Args: never; Returns: string };
       may_start_trial: {
         Args: { p_org: string; p_profile: string };
@@ -3113,6 +3152,10 @@ export type Database = {
         }[];
       };
       server_clock: { Args: never; Returns: string };
+      set_email_preference: {
+        Args: { p_category: string; p_enabled: boolean; p_profile_id: string };
+        Returns: undefined;
+      };
       set_email_status: {
         Args: { p_error_kind?: string; p_resend_id: string; p_status: string };
         Returns: string;
