@@ -157,12 +157,14 @@ export default async function BankPage({
   // never rejects: a failed read is a line on the page, not its error screen.
   const resultsRead = readQuizResults(supabase, bankId);
   // How many draft questions the whole quiz holds, for Publish all drafts; a failed count offers none.
-  const draftsRead = supabase
-    .from("items")
-    .select("id", { count: "exact", head: true })
-    .eq("bank_id", bankId)
-    .eq("status", "draft")
-    .then(({ count, error }) => (error ? 0 : (count ?? 0)));
+  const draftsRead = (async () => {
+    const { count, error } = await supabase
+      .from("items")
+      .select("id", { count: "exact", head: true })
+      .eq("bank_id", bankId)
+      .eq("status", "draft");
+    return error ? 0 : (count ?? 0);
+  })().catch(() => 0);
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   foldersRead.catch(() => undefined);
   besideFolders.catch(() => undefined);
@@ -200,7 +202,7 @@ export default async function BankPage({
   const { items } = itemPage;
   const aiImport = await aiImportOn.catch(() => false);
   const openImports = await openImportsRead.catch(() => []);
-  const draftCount = archived ? 0 : await Promise.resolve(draftsRead).catch(() => 0);
+  const draftCount = archived ? 0 : await draftsRead;
   const facets = tagFacets(taggedRows, filter);
   const trail = view.kind === "folder" ? folderTrail(folders, view.id) : [];
   // A folder id that is not one of this bank's folders reads as not found.
