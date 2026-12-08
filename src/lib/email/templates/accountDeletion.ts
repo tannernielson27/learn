@@ -1,7 +1,7 @@
 /**
  * The three emails about deleting one's own account (#708): when it is asked for, about 2 days
  * before, and when it is done. Kinds `account_deletion_requested`, `account_deletion_reminder`
- * and `account_deleted`, all required (`REQUIRED_EMAIL_KINDS`): no setting turns them off.
+ * and `account_deleted`, all required (`EMAIL_KIND_POLICY`): no setting turns them off.
  *
  * The only dynamic values are the day and, in the first two, the link to the account page, which
  * the layout escapes. No name is in them: nothing a person typed reaches these emails.

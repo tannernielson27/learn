@@ -28,6 +28,11 @@ export interface ReminderContent {
   /** The student's assignment page. */
   link: string;
   now: Date;
+  /**
+   * The page that switches assignment reminders off (#707), when there is one: `sendLoggedEmail`
+   * passes it, or null when EMAIL_UNSUBSCRIBE_SECRET is not set.
+   */
+  unsubscribeUrl?: string | null;
 }
 
 export interface RenderedReminder {
@@ -149,33 +154,48 @@ function copyFor(content: ReminderContent): Copy {
 
 const FOOTER = "Sent by LeaRN, an NCLEX practice app, because you are in a class that uses it.";
 
-function renderText(copy: Copy, link: string): string {
-  return [copy.heading, "", ...copy.lines, "", `${copy.button}: ${link}`, "", FOOTER, ""].join(
-    "\n",
-  );
+/** The footer link on every reminder that has one (#707). */
+export const REMINDER_UNSUBSCRIBE_LABEL = "Turn off assignment reminders";
+
+function renderText(copy: Copy, link: string, unsubscribeUrl: string | null): string {
+  return [
+    copy.heading,
+    "",
+    ...copy.lines,
+    "",
+    `${copy.button}: ${link}`,
+    "",
+    FOOTER,
+    ...(unsubscribeUrl ? [`${REMINDER_UNSUBSCRIBE_LABEL}: ${unsubscribeUrl}`] : []),
+    "",
+  ].join("\n");
 }
 
 /** The HTML part, in the shared layout. Every string is escaped there, the link included. */
-function layoutFor(copy: Copy, link: string): EmailLayout {
+function layoutFor(copy: Copy, link: string, unsubscribeUrl: string | null): EmailLayout {
   return {
     title: copy.subject,
     heading: copy.heading,
     paragraphs: copy.lines,
     action: { label: copy.button, href: link },
     footer: FOOTER,
+    ...(unsubscribeUrl
+      ? { unsubscribe: { label: REMINDER_UNSUBSCRIBE_LABEL, href: unsubscribeUrl } }
+      : {}),
   };
 }
 
 /** The HTML part's layout, for a preview that renders it inside a page. */
 export function reminderLayout(content: ReminderContent): EmailLayout {
-  return layoutFor(copyFor(content), content.link);
+  return layoutFor(copyFor(content), content.link, content.unsubscribeUrl ?? null);
 }
 
 export function renderReminderEmail(content: ReminderContent): RenderedReminder {
   const copy = copyFor(content);
+  const unsubscribeUrl = content.unsubscribeUrl ?? null;
   return {
     subject: copy.subject,
-    text: renderText(copy, content.link),
-    html: renderEmailDocument(layoutFor(copy, content.link)),
+    text: renderText(copy, content.link, unsubscribeUrl),
+    html: renderEmailDocument(layoutFor(copy, content.link, unsubscribeUrl)),
   };
 }

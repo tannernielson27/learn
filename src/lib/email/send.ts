@@ -29,61 +29,51 @@
  * The idempotency key is the caller's when there is a retry to deduplicate (a reminder, an
  * invitation); otherwise it is `<kind>:<log row id>`, fresh for every send.
  *
+ * Preferences (#707): every kind is classified in `EMAIL_KIND_POLICY` (./kinds.ts). A required
+ * kind (sign-in, security, payment) never asks anyone's preferences. An optional kind is logged
+ * through `log_optional_email_send`, which answers `opted_out` when the account switched that
+ * category off: nothing is sent, the row is `suppressed` with error_kind `opted_out`, and the
+ * answer is `skipped`. Otherwise the email is rendered with its unsubscribe link (the caller
+ * hands over `render`, not a finished body, so an optional email cannot leave without the link)
+ * and sent with `List-Unsubscribe` and `List-Unsubscribe-Post` headers. With no
+ * EMAIL_UNSUBSCRIBE_SECRET there is no link and no header, and the email still sends.
+ *
  * One exception to "no log, no send" (#686): an auth email (a sign-in link, a password reset, a
  * class invite) is the way into the app, and deliverability beats bookkeeping for it. Such a
  * caller passes `{ requireLog: false }`: when the log cannot be written the email is sent anyway
  * through the plain mailer, with no row, and an address-free line says so. An address the log
  * does answer for as suppressed is still refused.
  */
+import { canonicalSiteOrigin } from "@/lib/http/siteOrigin";
 import { createEmailLogStore } from "@/lib/supabase/emailLog";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { getMailer } from "./index";
-import { EmailError, type EmailErrorKind, type Mailer } from "./types";
+import {
+  emailCategoryOf,
+  type EmailCategory,
+  type EmailKind,
+  type OptionalEmailKind,
+  type RequiredEmailKind,
+} from "./kinds";
+import {
+  createUnsubscribeLinker,
+  readUnsubscribeSecret,
+  unsubscribeHeaders,
+  type UnsubscribeLink,
+  type UnsubscribeLinker,
+} from "./unsubscribe";
+import { EmailError, type EmailErrorKind, type EmailMessage, type Mailer } from "./types";
 
-/** What the email is. The same list as `private.email_kind`. */
-export const EMAIL_KINDS = [
-  "sign_in",
-  "sign_in_code",
-  "reset",
-  "class_invite",
-  "welcome",
-  "workspace_invite",
-  "reminder",
-  "access_granted",
-  "access_revoked",
-  "owner_invite",
-  "digest",
-  // #708: Delete your account. Asked, 2 days before, and done.
-  "account_deletion_requested",
-  "account_deletion_reminder",
-  "account_deleted",
-] as const;
+export { EMAIL_KINDS, type EmailKind } from "./kinds";
 
-export type EmailKind = (typeof EMAIL_KINDS)[number];
-
-/**
- * Kinds no email setting may ever turn off (#708): the notices about an account's own deletion.
- * A future "emails you get" preference must leave these out of anything a person can switch off.
- * The do-not-send list still applies: an address that bounced or complained is not mailed again.
- */
-export const REQUIRED_EMAIL_KINDS: ReadonlySet<EmailKind> = new Set<EmailKind>([
-  "account_deletion_requested",
-  "account_deletion_reminder",
-  "account_deleted",
-]);
-
-/** One email to one person, as a caller hands it over. */
-export interface LoggedEmail {
-  kind: EmailKind;
+/** What every email names, required or optional. */
+interface LoggedEmailBase {
   /** The recipient's address. Stored in the log for 180 days, never written to the console. */
   to: string;
   /** The account the email is for, when it is for one. */
   profileId?: string | null;
   /** Whoever made it happen (the inviter, the teacher who granted access), when that is a person. */
   causedBy?: string | null;
-  subject: string;
-  html: string;
-  text: string;
   /**
    * Resend sends the same key at most once in 24 hours. Build it from what the email is about,
    * never the address. Leave it out for a send that should always go: it becomes
@@ -92,6 +82,34 @@ export interface LoggedEmail {
   idempotencyKey?: string;
 }
 
+/** An email that always sends: sign-in, security, payment (`EMAIL_KIND_POLICY`). */
+export interface RequiredLoggedEmail extends LoggedEmailBase {
+  kind: RequiredEmailKind;
+  subject: string;
+  html: string;
+  text: string;
+}
+
+/** Subject and both parts. */
+export interface RenderedLoggedEmail {
+  subject: string;
+  html: string;
+  text: string;
+}
+
+/**
+ * An email a person can switch off. It is rendered only once the send is going ahead, with the
+ * page that switches its category off, or null when there is no unsubscribe secret; the template
+ * puts that link in its footer.
+ */
+export interface OptionalLoggedEmail extends LoggedEmailBase {
+  kind: OptionalEmailKind;
+  render(unsubscribeUrl: string | null): RenderedLoggedEmail;
+}
+
+/** One email to one person, as a caller hands it over. */
+export type LoggedEmail = RequiredLoggedEmail | OptionalLoggedEmail;
+
 /** Why a send did not go: an EmailError kind, or the log could not be written. */
 export type LoggedEmailErrorKind = EmailErrorKind | "log_unavailable";
 
@@ -99,6 +117,8 @@ export type LoggedEmailErrorKind = EmailErrorKind | "log_unavailable";
  * - `sent`: Resend (or the local Mailpit) took it. `resendId` is the provider's id. `logId` is
  *   null only for a `requireLog: false` send that went without a log row.
  * - `suppressed`: the address is on the do-not-send list; nothing was sent.
+ * - `skipped`: an optional email whose category the account switched off (#707); nothing was
+ *   sent, and the log row says `opted_out`.
  * - `failed`: nothing was sent. `retryable` says whether trying again later can help;
  *   `retryAfterSeconds` is Resend's Retry-After when it gave one. `logId` is null only when the
  *   log row could not be written.
@@ -106,6 +126,7 @@ export type LoggedEmailErrorKind = EmailErrorKind | "log_unavailable";
 export type SendLoggedEmailResult =
   | { status: "sent"; logId: string | null; resendId: string }
   | { status: "suppressed"; logId: string }
+  | { status: "skipped"; logId: string }
   | {
       status: "failed";
       logId: string | null;
@@ -116,13 +137,17 @@ export type SendLoggedEmailResult =
 
 /** The log's side of a send. `createEmailLogStore` (src/lib/supabase/emailLog.ts) is the real one. */
 export interface EmailLogStore {
-  /** Writes the row; `suppressed` means send nothing. */
+  /**
+   * Writes the row; `suppressed` and `opted_out` mean send nothing. `category` is set for an
+   * optional kind only, and is what makes `opted_out` possible.
+   */
   start(entry: {
     kind: EmailKind;
     to: string;
     profileId: string | null;
     causedBy: string | null;
-  }): Promise<{ id: string; status: "queued" | "suppressed" }>;
+    category?: EmailCategory;
+  }): Promise<{ id: string; status: "queued" | "suppressed" | "opted_out" }>;
   /** Moves a queued row to sent (with Resend's id) or failed (with the error kind). */
   finish(id: string, outcome: { resendId: string } | { errorKind: string }): Promise<void>;
 }
@@ -130,6 +155,11 @@ export interface EmailLogStore {
 export interface SendLoggedEmailDeps {
   mailer: Mailer;
   log: EmailLogStore;
+  /**
+   * Builds an optional email's unsubscribe link. Defaults to EMAIL_UNSUBSCRIBE_SECRET on this
+   * deployment's canonical origin (`defaultUnsubscribeLinker`).
+   */
+  unsubscribe?: UnsubscribeLinker;
 }
 
 export interface SendLoggedEmailOptions {
@@ -183,14 +213,15 @@ const LOG_UNAVAILABLE: SendLoggedEmailResult = {
  * Nothing can say whether the address is suppressed; an auth email goes anyway, because without it
  * the person cannot get in. The line names the kind and nothing else.
  */
-async function sendUnlogged(mailer: Mailer, email: LoggedEmail): Promise<SendLoggedEmailResult> {
+async function sendUnlogged(
+  mailer: Mailer,
+  email: LoggedEmail,
+  linker: () => UnsubscribeLinker,
+): Promise<SendLoggedEmailResult> {
   console.error("[email] sending without the email log", { kind: email.kind });
   try {
     const sent = await mailer.send({
-      to: email.to,
-      subject: email.subject,
-      html: email.html,
-      text: email.text,
+      ...messageFor(email, linker),
       idempotencyKey: email.idempotencyKey ?? `${email.kind}:unlogged:${crypto.randomUUID()}`,
     });
     return { status: "sent", logId: null, resendId: sent.id };
@@ -200,31 +231,78 @@ async function sendUnlogged(mailer: Mailer, email: LoggedEmail): Promise<SendLog
   }
 }
 
+/** This deployment's unsubscribe links: EMAIL_UNSUBSCRIBE_SECRET on the canonical origin. */
+export function defaultUnsubscribeLinker(): UnsubscribeLinker {
+  return createUnsubscribeLinker({
+    secret: readUnsubscribeSecret(),
+    // No request here: on Vercel the canonical origin never reads one; locally it is localhost.
+    origin: canonicalSiteOrigin(new Headers()),
+  });
+}
+
+function isOptional(email: LoggedEmail): email is OptionalLoggedEmail {
+  return emailCategoryOf(email.kind) !== null;
+}
+
+/**
+ * The message for one email, without its idempotency key. A required email is sent as it was
+ * handed over. An optional one is rendered here with its unsubscribe link and carries the two
+ * headers; with no link (no secret, or no account to unsubscribe) it carries neither.
+ */
+function messageFor(
+  email: LoggedEmail,
+  linker: () => UnsubscribeLinker,
+): Omit<EmailMessage, "idempotencyKey"> {
+  if (!isOptional(email)) {
+    return { to: email.to, subject: email.subject, html: email.html, text: email.text };
+  }
+  const category = emailCategoryOf(email.kind) as EmailCategory;
+  let link: UnsubscribeLink | null = null;
+  if (email.profileId) {
+    try {
+      link = linker()(email.profileId, category);
+    } catch (error) {
+      // A link that cannot be built must not stop the email: it goes without one.
+      logFailure("building an unsubscribe link", error);
+    }
+  }
+  const rendered = email.render(link?.pageUrl ?? null);
+  return {
+    to: email.to,
+    subject: rendered.subject,
+    html: rendered.html,
+    text: rendered.text,
+    ...(link ? { headers: unsubscribeHeaders(link) } : {}),
+  };
+}
+
 /** `sendLoggedEmail` bound to its dependencies. */
 export function createLoggedEmailSender(deps: SendLoggedEmailDeps): LoggedEmailSender {
+  let linker: UnsubscribeLinker | undefined = deps.unsubscribe;
+  const unsubscribe = () => (linker ??= defaultUnsubscribeLinker());
   return async (email, options) => {
-    let entry: { id: string; status: "queued" | "suppressed" };
+    const category = emailCategoryOf(email.kind);
+    let entry: { id: string; status: "queued" | "suppressed" | "opted_out" };
     try {
       entry = await deps.log.start({
         kind: email.kind,
         to: email.to,
         profileId: email.profileId ?? null,
         causedBy: email.causedBy ?? null,
+        ...(category ? { category } : {}),
       });
     } catch (error) {
       logFailure("logging a send", error);
-      if (options?.requireLog === false) return sendUnlogged(deps.mailer, email);
+      if (options?.requireLog === false) return sendUnlogged(deps.mailer, email, unsubscribe);
       return LOG_UNAVAILABLE;
     }
     if (entry.status === "suppressed") return { status: "suppressed", logId: entry.id };
+    if (entry.status === "opted_out") return { status: "skipped", logId: entry.id };
 
     let resendId: string;
     try {
       const sent = await deps.mailer.send({
-        to: email.to,
-        subject: email.subject,
-        html: email.html,
-        text: email.text,
+        ...messageFor(email, unsubscribe),
         idempotencyKey: email.idempotencyKey ?? `${email.kind}:${entry.id}`,
       });
       resendId = sent.id;
@@ -267,7 +345,9 @@ export async function sendLoggedEmail(
     log = createEmailLogStore(createSupabaseServiceClient());
   } catch (error) {
     logFailure("reaching the email log", error);
-    return options?.requireLog === false ? sendUnlogged(mailer, email) : LOG_UNAVAILABLE;
+    return options?.requireLog === false
+      ? sendUnlogged(mailer, email, defaultUnsubscribeLinker)
+      : LOG_UNAVAILABLE;
   }
   return createLoggedEmailSender({ mailer, log })(email, options);
 }

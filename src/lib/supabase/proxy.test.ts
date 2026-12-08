@@ -5,8 +5,12 @@ const getClaims = vi.fn();
 const maybeSingle = vi.fn();
 const eq = vi.fn(() => ({ maybeSingle }));
 const from = vi.fn(() => ({ select: () => ({ eq }) }));
+const clientOptions = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@supabase/ssr", () => ({
-  createServerClient: () => ({ auth: { getClaims }, from }),
+  createServerClient: (_url: string, _key: string, options: unknown) => {
+    clientOptions.current = options;
+    return { auth: { getClaims }, from };
+  },
 }));
 
 const { updateSession } = await import("./proxy");
@@ -37,6 +41,15 @@ describe("updateSession", () => {
       signedIn: true,
       pendingSignUp: true,
     });
+  });
+
+  it("passes the browser's user agent to the auth service, so a refresh names the device (#705)", async () => {
+    getClaims.mockResolvedValue({ data: { claims: { sub: "user-1" } }, error: null });
+    const ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Version/18.1 Safari/604.1";
+    await updateSession(
+      new NextRequest("https://learn.example/author", { headers: { "user-agent": ua } }),
+    );
+    expect(clientOptions.current).toMatchObject({ global: { headers: { "user-agent": ua } } });
   });
 
   it("reports no claims as signed out", async () => {

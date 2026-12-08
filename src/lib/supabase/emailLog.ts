@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { EmailCategory } from "@/lib/email/kinds";
 import type { EmailKind, EmailLogStore } from "@/lib/email/send";
 import type { Database } from "./database.types";
 
@@ -6,7 +7,9 @@ import type { Database } from "./database.types";
  * The email log and the do-not-send list (#684, migration 20261207000100_email_log), against the
  * database. Service role only: every function here is granted to `service_role` and nobody else.
  *
- * `start` and `finish` are what `sendLoggedEmail` calls. The rest are for the Resend webhook
+ * `start` and `finish` are what `sendLoggedEmail` calls. `start` with a category (an optional kind,
+ * #707) goes through `log_optional_email_send` (20261208000300_email_preferences), which also
+ * answers `opted_out` when the account switched that category off. The rest are for the Resend webhook
  * (#685) and the owner page: `setStatus` moves a sent row on by Resend's id and never backwards,
  * `suppress` puts an address on the list, `isSuppressed` asks.
  *
@@ -51,19 +54,30 @@ export function createEmailLogStore(service: Client): EmailLogAdmin {
       to: string;
       profileId: string | null;
       causedBy: string | null;
+      category?: EmailCategory;
     }) {
-      const { data, error } = await service.rpc("log_email_send", {
+      const who = {
         p_kind: entry.kind,
         p_recipient_email: entry.to,
         ...(entry.profileId ? { p_profile_id: entry.profileId } : {}),
         ...(entry.causedBy ? { p_caused_by: entry.causedBy } : {}),
-      });
-      if (error) throw failure("log_email_send", error);
+      };
+      const fn = entry.category ? "log_optional_email_send" : "log_email_send";
+      const { data, error } = entry.category
+        ? await service.rpc("log_optional_email_send", { ...who, p_category: entry.category })
+        : await service.rpc("log_email_send", who);
+      if (error) throw failure(fn, error);
       const row = data?.[0];
-      if (!row || (row.status !== "queued" && row.status !== "suppressed")) {
-        throw failure("log_email_send", { code: "no_row" });
+      const status = row?.status;
+      if (
+        !row ||
+        (status !== "queued" &&
+          status !== "suppressed" &&
+          !(entry.category && status === "opted_out"))
+      ) {
+        throw failure(fn, { code: "no_row" });
       }
-      return { id: row.id, status: row.status };
+      return { id: row.id, status: status as "queued" | "suppressed" | "opted_out" };
     },
 
     async finish(id, outcome) {

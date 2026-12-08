@@ -964,6 +964,32 @@ export type Database = {
           },
         ];
       };
+      email_preferences: {
+        Row: {
+          assignment_reminders: boolean;
+          profile_id: string;
+          updated_at: string;
+        };
+        Insert: {
+          assignment_reminders?: boolean;
+          profile_id: string;
+          updated_at?: string;
+        };
+        Update: {
+          assignment_reminders?: boolean;
+          profile_id?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "email_preferences_profile_id_fkey";
+            columns: ["profile_id"];
+            isOneToOne: true;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       item_banks: {
         Row: {
           created_at: string;
@@ -2264,6 +2290,7 @@ export type Database = {
         Returns: string;
       };
       duplicate_item: { Args: { source_item: string }; Returns: string };
+      end_my_session: { Args: { p_session_id: string }; Returns: string };
       end_session: { Args: { target: string }; Returns: string };
       enqueue_assignment_reminders: {
         Args: never;
@@ -2456,6 +2483,15 @@ export type Database = {
           workspace_name: string;
         }[];
       };
+      list_my_sessions: {
+        Args: never;
+        Returns: {
+          created_at: string;
+          id: string;
+          refreshed_at: string;
+          user_agent: string;
+        }[];
+      };
       list_offer_codes: {
         Args: never;
         Returns: {
@@ -2509,6 +2545,19 @@ export type Database = {
       };
       log_email_send: {
         Args: {
+          p_caused_by?: string;
+          p_kind: string;
+          p_profile_id?: string;
+          p_recipient_email: string;
+        };
+        Returns: {
+          id: string;
+          status: string;
+        }[];
+      };
+      log_optional_email_send: {
+        Args: {
+          p_category: string;
           p_caused_by?: string;
           p_kind: string;
           p_profile_id?: string;
@@ -3186,6 +3235,10 @@ export type Database = {
         }[];
       };
       server_clock: { Args: never; Returns: string };
+      set_email_preference: {
+        Args: { p_category: string; p_enabled: boolean; p_profile_id: string };
+        Returns: undefined;
+      };
       set_email_status: {
         Args: { p_error_kind?: string; p_resend_id: string; p_status: string };
         Returns: string;

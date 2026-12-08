@@ -981,6 +981,28 @@ function grants `exempt`.
   stand-in; `platform_owners`, `audit_events`, `program_grants`, `beta_passes`, `billing` and
   `plans` give the same result with the migration there. Its first real run is CI's `db` job.
 
+## Signed-in devices (#705, S19)
+
+- **Reads:** `public.list_my_sessions()` (`20261208000200_account_devices.sql`), security definer
+  with an empty search_path, executable by `authenticated` only (not anon, public or the service
+  role). It answers `auth.uid()`'s own `auth.sessions` rows that have not passed `not_after`, and
+  only id, created_at, refreshed_at and user_agent: no IP address, factor or tag. The page shows a
+  browser and system name parsed from the user agent (`src/lib/account/deviceLabel.ts`), never the
+  raw string, and no address or place.
+- **Writes:** `public.end_my_session(p_session_id)`, same grants, deletes one session of
+  `auth.uid()` and its refresh tokens. Another account's id reads as `not_found` and nothing is
+  deleted; the session named by the token's `session_id` claim, or any session when the claim is
+  missing, is refused as `current`. The Server Function (`src/app/account/deviceActions.ts`)
+  checks the viewer, refuses the demo account, validates the id as a uuid and sends nothing else.
+  "Sign out everywhere else" is Supabase Auth's `signOut({ scope: "others" })`.
+- **Limit:** a signed-out device keeps its access token until it expires (`jwt_expiry` 3600 s);
+  it cannot refresh. The page says "within the hour".
+- **User agent:** sign-in runs on the server, so the server clients forward the browser's
+  `user-agent` (trimmed, control characters removed, 512 characters at most) to Supabase Auth.
+- **Tested:** pgTAP `account_devices.test.sql` (26 checks) on a local Postgres 16 with stub roles,
+  a stub `auth.users`/`sessions`/`refresh_tokens` and a minimal pgTAP stand-in, replayed twice;
+  its first real run is CI's `db` job. **Not applied** to the hosted project (docs/05 §7.2 row 86).
+
 ## Delete your account (#708)
 
 `20261208000400_account_deletion.sql`, `/account/delete` and `POST /api/cron/account-deletion`.

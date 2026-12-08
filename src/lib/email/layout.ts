@@ -58,6 +58,17 @@ export interface EmailLayout {
   readonly notes?: readonly EmailText[];
   /** Under the card: why this person got the email. */
   readonly footer: string;
+  /**
+   * Under the footer, on an optional email only (#707): the link that switches its category off.
+   * An http(s) address, checked like the button's.
+   */
+  readonly unsubscribe?: EmailUnsubscribeLine;
+}
+
+/** "Turn off assignment reminders" and the page that asks first. */
+export interface EmailUnsubscribeLine {
+  readonly label: string;
+  readonly href: string;
 }
 
 /** System fonts only. Single quotes, because it sits inside a double-quoted style attribute. */
@@ -131,6 +142,20 @@ function codeBlock(code: NonNullable<EmailLayout["code"]>): string {
   );
 }
 
+function plainHref(href: string): string {
+  if (!/^https?:\/\//i.test(href)) {
+    throw new Error("An email link must start with https:// or http://.");
+  }
+  return escapeHtml(href);
+}
+
+function unsubscribeLine(line: EmailUnsubscribeLine): string {
+  return (
+    `<p style="margin: 8px 0 0; max-width: 480px; ${FONT}; font-size: 12px; line-height: 1.5; color: ${C.muted}">` +
+    `<a href="${plainHref(line.href)}" style="color: ${C.muted}; text-decoration: underline">${escapeHtml(line.label)}</a></p>`
+  );
+}
+
 /** The layout table alone, without `<html>` or `<body>`: what a preview page renders. */
 export function renderEmailBody(layout: EmailLayout): string {
   const paragraphs = layout.paragraphs.map(
@@ -153,6 +178,7 @@ export function renderEmailBody(layout: EmailLayout): string {
     "</td></tr>",
     "</table>",
     `<p style="margin: 16px 0 0; max-width: 480px; ${FONT}; font-size: 12px; line-height: 1.5; color: ${C.muted}">${escapeHtml(layout.footer)}</p>`,
+    ...(layout.unsubscribe ? [unsubscribeLine(layout.unsubscribe)] : []),
     "</td></tr>",
     "</table>",
   ].join("\n");
@@ -189,6 +215,7 @@ function plain(value: EmailText): string {
 export function renderEmailText(layout: EmailLayout): string {
   const action = layout.action;
   if (action) hrefOf(action);
+  if (layout.unsubscribe) plainHref(layout.unsubscribe.href);
   const blocks = [
     plain(layout.heading),
     ...layout.paragraphs.map(plain),
@@ -196,6 +223,7 @@ export function renderEmailText(layout: EmailLayout): string {
     ...(layout.code ? [`${layout.code.label} ${plain(layout.code.value)}`] : []),
     ...(layout.notes ?? []).map(plain),
     layout.footer,
+    ...(layout.unsubscribe ? [`${layout.unsubscribe.label}: ${layout.unsubscribe.href}`] : []),
   ];
   return `${blocks.join("\n\n")}\n`;
 }

@@ -18,7 +18,8 @@ export interface ResendConfig {
 export function createResendMailer(config: ResendConfig, fetchImpl: typeof fetch = fetch): Mailer {
   return {
     async send(message: EmailMessage): Promise<SentEmail> {
-      const { to, subject, text, html, idempotencyKey, replyTo } = validateMessage(message);
+      const { to, subject, text, html, idempotencyKey, replyTo, headers } =
+        validateMessage(message);
       const reply = await postJson(
         fetchImpl,
         "Resend",
@@ -35,6 +36,7 @@ export function createResendMailer(config: ResendConfig, fetchImpl: typeof fetch
           text,
           html,
           ...(replyTo ? { reply_to: replyTo } : {}),
+          ...(headers ? { headers } : {}),
         },
       );
       return { id: requireId("Resend", reply, "id") };

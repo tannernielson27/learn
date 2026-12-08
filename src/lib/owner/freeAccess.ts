@@ -439,6 +439,9 @@ export async function sendFreeAccessEmail(
       idempotencyKey: `owner_${kind}:${recipient.profileId}:${nonce}`,
     });
     if (result.status === "sent" || result.status === "suppressed") return result.status;
+    // Billing mail always sends (EMAIL_KIND_POLICY), so it is never opted out of; if it were,
+    // nothing went, as with a suppressed address.
+    if (result.status === "skipped") return "suppressed";
     console.error("[owner] sending the free access email failed", { kind: result.errorKind });
     return "failed";
   } catch (error) {

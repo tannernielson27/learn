@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryMailer } from "./memory";
 import { createMemoryEmailLog } from "./memoryLog";
 import {
-  EMAIL_KINDS,
-  REQUIRED_EMAIL_KINDS,
   createLoggedEmailSender,
   sendLoggedEmail,
   type EmailLogStore,
   type LoggedEmail,
 } from "./send";
+import { EMAIL_KINDS, EMAIL_KIND_POLICY, emailCategoryOf, type RequiredEmailKind } from "./kinds";
+import { createUnsubscribeLinker, verifyUnsubscribeToken } from "./unsubscribe";
 import { EmailError, type Mailer } from "./types";
 
 const ADDRESS = "Nurse.Student@School.edu";
@@ -67,7 +67,13 @@ describe("sendLoggedEmail", () => {
     const mailer = createMemoryMailer();
     const log = createMemoryEmailLog();
     const send = createLoggedEmailSender({ mailer, log });
-    const keyed = { ...EMAIL, kind: "reminder" as const, idempotencyKey: "reminder:a:s:opened" };
+    const keyed: LoggedEmail = {
+      kind: "reminder",
+      to: ADDRESS,
+      profileId: PROFILE,
+      render: () => ({ subject: "Week 5 is open", text: "Hello", html: "<p>Hello</p>" }),
+      idempotencyKey: "reminder:a:s:opened",
+    };
     await send(keyed);
     await send(keyed);
     expect(mailer.sent()).toHaveLength(1);
@@ -304,6 +310,156 @@ describe("sendLoggedEmail with requireLog: false (#686, auth emails)", () => {
   });
 });
 
+describe("sendLoggedEmail and email preferences (#707)", () => {
+  const SECRET = "s".repeat(64);
+  const NOW = new Date("2026-12-03T12:00:00Z");
+  const linker = createUnsubscribeLinker({
+    secret: SECRET,
+    origin: "https://learnursing.app",
+    now: () => NOW,
+  });
+
+  function reminder(overrides: Partial<Extract<LoggedEmail, { kind: "reminder" }>> = {}) {
+    const urls: (string | null)[] = [];
+    const email: LoggedEmail = {
+      kind: "reminder",
+      to: ADDRESS,
+      profileId: PROFILE,
+      idempotencyKey: "reminder:a:s:opened",
+      render: (url) => {
+        urls.push(url);
+        return {
+          subject: "Week 5 is open",
+          text: `Hello\n${url ?? "no link"}`,
+          html: `<p>Hello</p><a href="${url ?? ""}">Turn off</a>`,
+        };
+      },
+      ...overrides,
+    };
+    return { email, urls };
+  }
+
+  it("skips an optional kind the account switched off, logs it, and sends nothing", async () => {
+    const mailer = createMemoryMailer();
+    const log = createMemoryEmailLog({
+      optedOut: [{ profileId: PROFILE, category: "assignment_reminders" }],
+    });
+    const { email, urls } = reminder();
+    const result = await createLoggedEmailSender({ mailer, log, unsubscribe: linker })(email);
+
+    expect(result).toEqual({ status: "skipped", logId: "log-1" });
+    expect(mailer.sent()).toHaveLength(0);
+    expect(urls).toEqual([]);
+    expect(log.rows()[0]).toMatchObject({
+      kind: "reminder",
+      status: "suppressed",
+      errorKind: "opted_out",
+      resendId: null,
+    });
+    expect(log.categoriesChecked()).toEqual(["assignment_reminders"]);
+  });
+
+  it("sends an optional kind that is on, with the footer link and both one-click headers", async () => {
+    const mailer = createMemoryMailer();
+    const log = createMemoryEmailLog();
+    const { email, urls } = reminder();
+    const result = await createLoggedEmailSender({ mailer, log, unsubscribe: linker })(email);
+
+    expect(result).toMatchObject({ status: "sent" });
+    const [sent] = mailer.sent();
+    const pageUrl = urls[0]!;
+    expect(pageUrl).toMatch(/^https:\/\/learnursing\.app\/email\/unsubscribe\?t=v1\./);
+    expect(sent!.html).toContain(pageUrl);
+    expect(sent!.text).toContain(pageUrl);
+    expect(sent!.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(sent!.headers?.["List-Unsubscribe"]).toMatch(
+      /^<https:\/\/learnursing\.app\/email\/unsubscribe\/one-click\?t=v1\.[^>]+>$/,
+    );
+    const token = new URL(pageUrl).searchParams.get("t");
+    expect(verifyUnsubscribeToken(token, { secret: SECRET, now: NOW })).toEqual({
+      ok: true,
+      userId: PROFILE,
+      category: "assignment_reminders",
+    });
+  });
+
+  it("still sends an optional kind when there is no secret, with no link and no headers", async () => {
+    const mailer = createMemoryMailer();
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { email, urls } = reminder();
+    const noSecret = createUnsubscribeLinker({ secret: null, origin: "https://learnursing.app" });
+    const result = await createLoggedEmailSender({
+      mailer,
+      log: createMemoryEmailLog(),
+      unsubscribe: noSecret,
+    })(email);
+
+    expect(result).toMatchObject({ status: "sent" });
+    expect(urls).toEqual([null]);
+    expect(mailer.sent()[0]!.headers).toBeUndefined();
+    warned.mockRestore();
+  });
+
+  it("sends an optional kind for no account without a link: there is nobody to unsubscribe", async () => {
+    const mailer = createMemoryMailer();
+    const { email, urls } = reminder({ profileId: null });
+    await createLoggedEmailSender({ mailer, log: createMemoryEmailLog(), unsubscribe: linker })(
+      email,
+    );
+    expect(urls).toEqual([null]);
+    expect(mailer.sent()[0]!.headers).toBeUndefined();
+  });
+
+  it("sends without a link when building one throws, and logs no token or address", async () => {
+    const mailer = createMemoryMailer();
+    const { email, urls } = reminder();
+    const result = await createLoggedEmailSender({
+      mailer,
+      log: createMemoryEmailLog(),
+      unsubscribe: () => {
+        throw new TypeError("boom");
+      },
+    })(email);
+    expect(result).toMatchObject({ status: "sent" });
+    expect(urls).toEqual([null]);
+    expect(everythingLogged()).not.toContain(ADDRESS);
+  });
+
+  it.each(EMAIL_KINDS.filter((kind): kind is RequiredEmailKind => emailCategoryOf(kind) === null))(
+    "always sends required kind %s, never asks, and never carries the headers",
+    async (kind) => {
+      const mailer = createMemoryMailer();
+      const log = createMemoryEmailLog({
+        optedOut: [{ profileId: PROFILE, category: "assignment_reminders" }],
+      });
+      const result = await createLoggedEmailSender({ mailer, log, unsubscribe: linker })({
+        ...EMAIL,
+        kind,
+      });
+      expect(result).toMatchObject({ status: "sent" });
+      expect(log.categoriesChecked()).toEqual([null]);
+      expect(mailer.sent()[0]!.headers).toBeUndefined();
+      expect(EMAIL_KIND_POLICY[kind].required).toBe(true);
+    },
+  );
+
+  it("renders an optional email with its link on an unlogged send too", async () => {
+    const mailer = createMemoryMailer();
+    const broken: EmailLogStore = {
+      start: () => Promise.reject(new Error("down")),
+      finish: () => Promise.resolve(),
+    };
+    const { email, urls } = reminder();
+    const result = await createLoggedEmailSender({ mailer, log: broken, unsubscribe: linker })(
+      email,
+      { requireLog: false },
+    );
+    expect(result).toMatchObject({ status: "sent", logId: null });
+    expect(urls[0]).toMatch(/\/email\/unsubscribe\?t=/);
+    expect(mailer.sent()[0]!.headers).toBeDefined();
+  });
+});
+
 describe("createMemoryEmailLog", () => {
   it("only finishes a queued row, as the SQL does", async () => {
     const log = createMemoryEmailLog();
@@ -320,12 +476,15 @@ describe("createMemoryEmailLog", () => {
 });
 
 describe("required kinds (#708)", () => {
-  it("are the three account deletion notices, and each is a kind the log knows", () => {
-    expect([...REQUIRED_EMAIL_KINDS].sort()).toEqual([
+  it("always send the three account deletion notices, each a kind the log knows", () => {
+    for (const kind of [
       "account_deleted",
       "account_deletion_reminder",
       "account_deletion_requested",
-    ]);
-    for (const kind of REQUIRED_EMAIL_KINDS) expect(EMAIL_KINDS).toContain(kind);
+    ] as const) {
+      expect(EMAIL_KINDS).toContain(kind);
+      expect(EMAIL_KIND_POLICY[kind]).toEqual({ required: true, reason: "account" });
+      expect(emailCategoryOf(kind)).toBeNull();
+    }
   });
 });
