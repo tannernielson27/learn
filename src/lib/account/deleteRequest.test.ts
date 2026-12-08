@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LoggedEmail } from "@/lib/email/send";
+import type { LoggedEmail, RequiredLoggedEmail } from "@/lib/email/send";
 import type { AccountDeletionStore } from "@/lib/supabase/accountDeletion";
 import {
   cancelAccountDeletion,
@@ -62,7 +62,9 @@ describe("requestAccountDeletion", () => {
       profileId: USER,
       idempotencyKey: `account_deletion_requested:${USER}:2026-12-17`,
     });
-    expect(sent[0]?.text).toContain("https://learn.example/account/delete");
+    expect((sent[0] as RequiredLoggedEmail | undefined)?.text).toContain(
+      "https://learn.example/account/delete",
+    );
   });
 
   it("keeps the request when the email does not go", async () => {

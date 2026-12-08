@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { LoggedEmail, SendLoggedEmailResult } from "@/lib/email/send";
+import type { LoggedEmail, RequiredLoggedEmail, SendLoggedEmailResult } from "@/lib/email/send";
 import { RateLimitUnavailableError } from "@/lib/rateLimit/store";
 import { createMemoryRateLimitStore } from "@/lib/rateLimit/testing/memoryStore";
 import type { AccountDeletionMailStore, QueuedDeletionMail } from "@/lib/supabase/accountDeletion";
@@ -118,7 +118,9 @@ describe("handleDeletionMail", () => {
       profileId: "p1",
       idempotencyKey: "account_deletion_reminder:p1:2026-12-17",
     });
-    expect(sent[0]?.text).toContain("https://learn.example/account/delete");
+    expect((sent[0] as RequiredLoggedEmail | undefined)?.text).toContain(
+      "https://learn.example/account/delete",
+    );
     expect(sent[1]).toMatchObject({ kind: "account_deleted", profileId: null });
     expect(store.record).toHaveBeenCalledWith("m1", "log-1");
     expect(store.record).toHaveBeenCalledWith("m2", "log-2");
