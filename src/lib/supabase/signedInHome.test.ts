@@ -8,6 +8,7 @@ function client(options: {
   profile?: { role: string | null } | null;
   error?: { code: string } | null;
   throws?: boolean;
+  pending?: boolean;
 }) {
   const maybeSingle = vi.fn(async () => ({
     data: options.profile ?? null,
@@ -15,7 +16,14 @@ function client(options: {
   }));
   const eq = vi.fn(() => ({ maybeSingle }));
   const select = vi.fn(() => ({ eq }));
-  const from = vi.fn(() => ({ select }));
+  const deletionRow = vi.fn(async () => ({
+    data: options.pending ? { delete_after: "2026-12-17T15:30:00Z" } : null,
+    error: null,
+  }));
+  const deletions = {
+    select: () => ({ is: () => ({ eq: () => ({ maybeSingle: deletionRow }) }) }),
+  };
+  const from = vi.fn((table: string) => (table === "account_deletions" ? deletions : { select }));
   const getClaims = vi.fn(async () => {
     if (options.throws) throw new Error("network");
     return { data: { claims: { sub: "sub" in options ? options.sub : "user-1" } } };
@@ -40,14 +48,20 @@ describe("signedInTarget (#363)", () => {
     expect(await signedInTarget(client({ profile: null }).supabase, "/author")).toBe("/welcome");
   });
 
-  it("follows a next that was asked for without reading anything", async () => {
+  it("follows a next that was asked for, reading only whether a deletion is pending", async () => {
     const fake = client({ profile: { role: "student" } });
     expect(await signedInTarget(fake.supabase, "/author/banks/1")).toBe("/author/banks/1");
     expect(await signedInTarget(fake.supabase, "/account/password?next=%2Flearn")).toBe(
       "/account/password?next=%2Flearn",
     );
-    expect(fake.getClaims).not.toHaveBeenCalled();
-    expect(fake.from).not.toHaveBeenCalled();
+    expect(fake.from).not.toHaveBeenCalledWith("profiles");
+    expect(fake.from).toHaveBeenCalledWith("account_deletions");
+  });
+
+  it("sends an account waiting to be deleted to the delete screen, wherever it asked (#708)", async () => {
+    const fake = client({ profile: { role: "student" }, pending: true });
+    expect(await signedInTarget(fake.supabase, "/author/banks/1")).toBe("/account/delete");
+    expect(await signedInTarget(fake.supabase, "/author")).toBe("/account/delete");
   });
 
   it("never throws: the default stands when the role cannot be read", async () => {

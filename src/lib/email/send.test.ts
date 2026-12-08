@@ -474,3 +474,17 @@ describe("createMemoryEmailLog", () => {
     expect(log.rows()[0]).toMatchObject({ status: "sent", resendId: "re_1", errorKind: null });
   });
 });
+
+describe("required kinds (#708)", () => {
+  it("always send the three account deletion notices, each a kind the log knows", () => {
+    for (const kind of [
+      "account_deleted",
+      "account_deletion_reminder",
+      "account_deletion_requested",
+    ] as const) {
+      expect(EMAIL_KINDS).toContain(kind);
+      expect(EMAIL_KIND_POLICY[kind]).toEqual({ required: true, reason: "account" });
+      expect(emailCategoryOf(kind)).toBeNull();
+    }
+  });
+});

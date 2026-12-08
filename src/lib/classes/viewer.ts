@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { DELETE_ACCOUNT_PATH } from "@/lib/account/deletion";
 import { WELCOME_PATH } from "@/lib/auth/accountPaths";
 import type { Database } from "@/lib/supabase/database.types";
 import { readVerifiedProfile } from "@/lib/auth/verifiedProfile";
@@ -26,10 +27,19 @@ export type Viewer = { status: "signed_out" } | SignedInViewer;
  * role comes from the viewer's own profile row, which RLS lets them read. For the student home and
  * the class invite page, which answer students, authors and visitors differently. One shared read
  * per request with the page's own check (`readVerifiedProfile`).
+ *
+ * An account waiting to be deleted (#708) is redirected to `/account/delete` unless the caller
+ * passes `allowPendingDeletion`.
  */
-export async function readViewer(): Promise<Viewer> {
-  const { supabase, userId, email, profile } = await readVerifiedProfile();
+export async function readViewer(
+  options: { allowPendingDeletion?: boolean } = {},
+): Promise<Viewer> {
+  const { supabase, userId, email, profile, deletionPendingAfter } = await readVerifiedProfile();
   if (!userId) return { status: "signed_out" };
+  // #708: an account waiting to be deleted is locked. Every page and Server Function that asks
+  // who is looking sends it to the one screen that says when, and offers Cancel deletion. Only
+  // that screen, and the landing page's first link, ask with `allowPendingDeletion`.
+  if (deletionPendingAfter && !options.allowPendingDeletion) redirect(DELETE_ACCOUNT_PATH);
   return {
     status: "signed_in",
     supabase,

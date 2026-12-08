@@ -28,7 +28,7 @@ export const ACCOUNT_SECTIONS: readonly AccountSectionEntry[] = [
     audience: "all",
     component: EmailPreferencesSection,
   },
-  // Your data: download (#706); delete your account (#708) joins it as a second sub-block.
+  // Your data: download (#706), then delete your account (#708).
   { id: "your-data", title: "Your data", audience: "all", component: YourDataSection },
   { id: "workspace", title: "Workspace", audience: "teacher", component: WorkspaceSection },
   // Your classes (#709) goes here, for "student".
