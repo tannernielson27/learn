@@ -134,7 +134,7 @@ const isExtract = (body: Anthropic.MessageCreateParamsNonStreaming) =>
  */
 export const FAKE_DRAFT_RATIONALE = Object.freeze({
   general:
-    "Fake drafted rationale: the keyed answer addresses the most urgent finding first. Written by the test client, not by Claude.",
+    "Fake drafted rationale: the keyed answer addresses the most urgent finding first. Written by the test client, not by the AI.",
   note: null,
 });
 
@@ -156,7 +156,7 @@ export const FAKE_DRAFT_VARIANT = Object.freeze({
       Object.freeze({ text: "Reposition the client on the left side" }),
     ]),
     answer: "Answer: B",
-    rationale: "Fake drafted variant, written by the test client, not by Claude.",
+    rationale: "Fake drafted variant, written by the test client, not by the AI.",
   }),
   note: null,
 });

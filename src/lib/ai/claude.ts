@@ -64,7 +64,7 @@ export class ClaudeCallError extends Error {
     readonly attempts = 1,
     readonly status: number | null = null,
   ) {
-    super(`the Claude call failed (${code}${status === null ? "" : `, HTTP ${status}`})`);
+    super(`the AI call failed (${code}${status === null ? "" : `, HTTP ${status}`})`);
     this.name = "ClaudeCallError";
   }
 }

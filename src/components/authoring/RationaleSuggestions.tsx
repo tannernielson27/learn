@@ -180,7 +180,7 @@ export function useRationaleSuggestions({
       setAsking({
         kind: "said",
         tone: "note",
-        text: `No rationale was suggested. Claude could not explain the answer key as it is: ${result.note}`,
+        text: `No rationale was suggested. The AI could not explain the answer key as it is: ${result.note}`,
       });
       return;
     }
@@ -326,7 +326,7 @@ export function SuggestRationaleControls({
         </p>
       ) : null}
       <p role="status" className="text-sm text-ink-1">
-        {busy ? "Asking Claude for a suggestion…" : asking.kind === "said" ? asking.text : ""}
+        {busy ? "Asking the AI for a suggestion…" : asking.kind === "said" ? asking.text : ""}
       </p>
     </div>
   );

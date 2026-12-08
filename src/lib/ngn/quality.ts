@@ -188,7 +188,7 @@ export const ANSWER_KEY_UNCONFIRMED: ItemWarning = {
   code: "answer_key_unconfirmed",
   path: ["answerKey"],
   message:
-    "Check the answer key Claude wrote, then press Confirm answer key. Until then this question cannot be published.",
+    "Check the answer key the AI wrote, then press Confirm answer key. Until then this question cannot be published.",
 };
 
 /**

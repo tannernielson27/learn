@@ -325,7 +325,7 @@ export const AiImportReviewEntry = memo(function AiImportReviewEntry({
             </Button>
           </div>
           <p id={`${id}-cost`} className="text-sm text-ink-2">
-            Claude reads this question again. It counts towards this month&apos;s AI allowance.
+            The AI reads this question again. It counts towards this month&apos;s AI allowance.
           </p>
         </form>
       ) : null}

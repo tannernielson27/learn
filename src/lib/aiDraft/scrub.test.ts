@@ -24,7 +24,7 @@ describe("a drafting request in Sentry", () => {
     });
     const answer = { general: SUGGESTED, perElement: [{ id: "a", text: SUGGESTED }], note: STEM };
     const event = {
-      message: "the Claude call failed (rejected, HTTP 400)",
+      message: "the AI call failed (rejected, HTTP 400)",
       extra: {
         content: request.content,
         system: request.system,
@@ -43,7 +43,7 @@ describe("a drafting request in Sentry", () => {
     const text = JSON.stringify([scrubEvent(event), ...event.breadcrumbs.map(scrubBreadcrumb)]);
     expect(text).not.toContain("Vandermolen");
     expect(text).not.toContain("heart attack");
-    expect(text).toContain("the Claude call failed");
+    expect(text).toContain("the AI call failed");
     expect(text).toContain("suggested");
   });
 
@@ -55,7 +55,7 @@ describe("a drafting request in Sentry", () => {
     const variant = { type: "multiple_choice", stem: SUGGESTED, options: [{ text: "x *" }] };
     const repair = repairVariantRequest(item, variant, [{ path: ["options"], message: SUGGESTED }]);
     const event = {
-      message: "the Claude call failed (rejected, HTTP 400)",
+      message: "the AI call failed (rejected, HTTP 400)",
       extra: {
         content: variantRequest(item).content,
         system: variantRequest(item).system,
@@ -75,7 +75,7 @@ describe("a drafting request in Sentry", () => {
     const text = JSON.stringify([scrubEvent(event), ...event.breadcrumbs.map(scrubBreadcrumb)]);
     expect(text).not.toContain("Vandermolen");
     expect(text).not.toContain("heart attack");
-    expect(text).toContain("the Claude call failed");
+    expect(text).toContain("the AI call failed");
     expect(text).toContain("drafted");
   });
 });

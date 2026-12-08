@@ -275,7 +275,7 @@ describe("Suggest a rationale", () => {
       suggest: () => new Promise((resolve) => (finish = resolve)),
     });
     await user.click(suggestButton());
-    expect(screen.getByText("Asking Claude for a suggestion…")).toBeInTheDocument();
+    expect(screen.getByText("Asking the AI for a suggestion…")).toBeInTheDocument();
     await user.type(why("A"), "Typed meanwhile.");
     await act(async () => finish(SUGGESTED));
     expect(
