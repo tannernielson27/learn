@@ -32,6 +32,8 @@ import {
   RowResultsPending,
 } from "@/components/authoring/results/RowResults";
 import { Pager } from "@/components/authoring/Pager";
+import { PublishAllDrafts } from "@/components/authoring/PublishDrafts";
+import { SelectAllRows } from "@/components/authoring/SelectAllRows";
 import { TagFilterBar } from "@/components/authoring/TagFilterBar";
 import { startLiveSession } from "@/app/live/actions";
 import { shareBankWithClass, stopSharing } from "@/app/author/practice/actions";
@@ -85,6 +87,7 @@ import {
   renameFolderInBank,
 } from "../../actions";
 import { moveToQuizAction, turnFolderIntoQuizAction } from "../../quizMoveActions";
+import { publishDraftsAction } from "../../publishDraftsActions";
 
 export const metadata: Metadata = { title: "Quiz" };
 
@@ -153,6 +156,13 @@ export default async function BankPage({
   // boundary. Only Needs a look waits for it, because which questions to list depends on it. It
   // never rejects: a failed read is a line on the page, not its error screen.
   const resultsRead = readQuizResults(supabase, bankId);
+  // How many draft questions the whole quiz holds, for Publish all drafts; a failed count offers none.
+  const draftsRead = supabase
+    .from("items")
+    .select("id", { count: "exact", head: true })
+    .eq("bank_id", bankId)
+    .eq("status", "draft")
+    .then(({ count, error }) => (error ? 0 : (count ?? 0)));
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   foldersRead.catch(() => undefined);
   besideFolders.catch(() => undefined);
@@ -190,6 +200,7 @@ export default async function BankPage({
   const { items } = itemPage;
   const aiImport = await aiImportOn.catch(() => false);
   const openImports = await openImportsRead.catch(() => []);
+  const draftCount = archived ? 0 : await Promise.resolve(draftsRead).catch(() => 0);
   const facets = tagFacets(taggedRows, filter);
   const trail = view.kind === "folder" ? folderTrail(folders, view.id) : [];
   // A folder id that is not one of this bank's folders reads as not found.
@@ -274,6 +285,13 @@ export default async function BankPage({
             />
           )}
           <ArchiveViewSwitch bankId={bank.id} view={view} filter={filter} />
+          {/* Every draft question in the quiz, whatever the view or search shows. */}
+          {archived ? null : (
+            <PublishAllDrafts
+              action={publishDraftsAction.bind(null, bank.id)}
+              drafts={draftCount}
+            />
+          )}
         </>
       }
       search={
@@ -298,6 +316,7 @@ export default async function BankPage({
       }
       questions={
         <>
+          {selectionFormId && hasContent ? <SelectAllRows formId={selectionFormId} /> : null}
           <ItemList
             items={items}
             moveFormId={selectionFormId}
@@ -345,6 +364,7 @@ export default async function BankPage({
             archive={canArchive ? archiveSelectedAction.bind(null, bank.id) : undefined}
             archivedHref={bankViewHref(bank.id, view, { ...filter, status: "archived" })}
             hasRows={hasContent}
+            publish={archived ? undefined : publishDraftsAction.bind(null, bank.id)}
           />
         ) : null
       }

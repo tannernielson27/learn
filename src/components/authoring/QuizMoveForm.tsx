@@ -18,6 +18,7 @@ import { folderOptions, NOT_IN_A_FOLDER, UNFILED, type FolderRow } from "@/lib/a
 import { ARCHIVE_ONE } from "@/lib/authoring/archiveSelection";
 import { selectionLabel, type QuizOption } from "@/lib/authoring/quizMove";
 import { useArchiveSelected, type ArchiveSelectedAction } from "./ArchiveSelected";
+import { usePublishDrafts, type PublishDraftsAction } from "./PublishDrafts";
 import type { FolderFormState } from "./FolderNameForm";
 import { StaysBehindList } from "./StaysBehindList";
 import { fieldClasses } from "@/components/ui/fieldClasses";
@@ -46,6 +47,8 @@ export interface QuizMoveFormProps {
    * the lists, but there is nothing left to Archive selected.
    */
   hasRows?: boolean;
+  /** Publishes the selected drafts; without it, the bar offers no Publish selected. */
+  publish?: PublishDraftsAction;
 }
 
 const INITIAL: FolderFormState = { status: "idle" };
@@ -154,6 +157,7 @@ export function QuizMoveForm({
   archive,
   archivedHref,
   hasRows = true,
+  publish,
 }: QuizMoveFormProps) {
   const [folderState, folderAction, folderPending] = useActionState(moveToFolder ?? idle, INITIAL);
   const [quizState, quizAction, quizPending] = useActionState(moveToQuiz ?? idle, INITIAL);
@@ -165,6 +169,7 @@ export function QuizMoveForm({
   const hide = useCallback((state: object) => setHidden((now) => [...now, state]), []);
   const formRef = useRef<HTMLFormElement>(null);
   const archiving = useArchiveSelected(archive, formRef, archivedHref, hasRows, hidden, hide);
+  const publishing = usePublishDrafts(publish);
   const selected = useSelectedCount(formRef);
   const scripted = useScripted();
   const uid = useId();
@@ -221,8 +226,22 @@ export function QuizMoveForm({
   useEffect(() => {
     if (quizState.status === "done") formRef.current?.reset();
   }, [quizState]);
+  // Drafts that stayed keep their checks, so the teacher can see which ones the reasons are about.
+  const published = publishing.state;
+  useEffect(() => {
+    if (published.status === "done" && published.refusals.length === 0) formRef.current?.reset();
+  }, [published]);
 
-  if (!byFolder && !byQuiz && !archive) return null;
+  /** Publish selected: the checked questions; checked case studies and published rows are left. */
+  function publishSelected() {
+    const form = formRef.current;
+    if (!form) return;
+    const data = new FormData();
+    for (const id of new FormData(form).getAll("item")) data.append("item", id);
+    publishing.send(data);
+  }
+
+  if (!byFolder && !byQuiz && !archive && !publish) return null;
 
   const outcomes = [
     byFolder && folderSaid ? (
@@ -232,6 +251,7 @@ export function QuizMoveForm({
       <Outcome key="quiz" id={`${uid}-quiz-error`} state={quizState} problem={problem?.message} />
     ) : null,
     archiving.outcome ? <div key="archive">{archiving.outcome}</div> : null,
+    publishing.outcome ? <div key="publish">{publishing.outcome}</div> : null,
   ].filter(Boolean);
   // Before the script runs (or without it), the move between folders is a plain form the server
   // draws: a row's checkbox and Move post it, and the server says what happened. Only the folder
@@ -245,6 +265,7 @@ export function QuizMoveForm({
     if (folderState.status !== "idle") hide(folderState);
     if (quizState.status !== "idle") hide(quizState);
     archiving.dismiss();
+    publishing.dismiss();
   }
 
   return (
@@ -333,6 +354,11 @@ export function QuizMoveForm({
                 Move to quiz
               </Button>
             </div>
+          ) : null}
+          {scripted && publish && hasRows ? (
+            <Button size="sm" onClick={publishSelected} busy={publishing.pending}>
+              Publish selected
+            </Button>
           ) : null}
           {scripted ? archiving.button : null}
         </div>
