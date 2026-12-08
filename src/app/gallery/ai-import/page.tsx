@@ -85,7 +85,7 @@ export default function AiImportGalleryPage() {
       <p className="eyebrow">Composites</p>
       <h1 className="mt-2 text-2xl font-semibold">AI import review</h1>
       <p className="mt-2 max-w-prose text-ink-2">
-        What a teacher sees after Claude has read a document: each question it found, what to check,
+        What a teacher sees after the AI has read a document: each question it found, what to check,
         and the import held back until nothing needs an answer or a fix. Sample content is
         fictional, and no question here has a key.
       </p>

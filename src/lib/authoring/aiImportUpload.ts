@@ -88,13 +88,13 @@ export const AI_IMPORT_MESSAGES = {
   review_limited: "That is a lot of changes at once. Wait a minute, then try again.",
   cap_reached: "Your workspace has reached this month's AI allowance. Nothing more was charged.",
   claude_failed:
-    "Claude is unavailable right now. Try again later; nothing was charged for the part that failed.",
-  bad_answer: "Claude's answer for part of this file could not be read. Try again.",
-  claude_timeout: "Claude took too long to read part of this file. Try again.",
+    "The AI is unavailable right now. Try again later; nothing was charged for the part that failed.",
+  bad_answer: "The AI's answer for part of this file could not be read. Try again.",
+  claude_timeout: "The AI took too long to read part of this file. Try again.",
   claude_refused:
-    "Claude declined to read part of this file. Check that it holds exam questions, then try again.",
+    "The AI declined to read part of this file. Check that it holds exam questions, then try again.",
   too_long:
-    "Part of this file was too long for Claude to finish. Try again; if it fails again, split the file into smaller files.",
+    "Part of this file was too long for the AI to finish. Try again; if it fails again, split the file into smaller files.",
   part_too_large:
     "Part of this file holds more than can be read at once. Split the file into smaller files and upload them again.",
   unavailable: "Something went wrong on our side. Try again in a minute.",
