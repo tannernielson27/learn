@@ -8,7 +8,7 @@ export const PUBLISH_CHECK_ERRORS = {
   noRationale:
     "Write the rationale before publishing. It goes in the Rationale box, below the answers.",
   keyUnconfirmed:
-    "Claude wrote this answer key. Check it, then press Confirm answer key before publishing.",
+    "The AI wrote this answer key. Check it, then press Confirm answer key before publishing.",
 } as const;
 
 export type PublishCheck = { ok: true; item: Item } | { ok: false; error: string };

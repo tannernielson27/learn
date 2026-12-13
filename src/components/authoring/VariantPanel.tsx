@@ -130,7 +130,7 @@ function ConfirmKey({
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm text-ink-1">
-        Claude wrote this question and its answer key. Check that exactly the keyed answers are
+        The AI wrote this question and its answer key. Check that exactly the keyed answers are
         correct, then confirm the key. It cannot be published until you do.
       </p>
       {confirm ? (

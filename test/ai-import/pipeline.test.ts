@@ -187,7 +187,7 @@ describe("runPipeline", () => {
     expect(drafted).toHaveLength(7);
     for (const question of drafted) {
       expect(question.draft).toBeUndefined();
-      expect(question.reason).toBe("extract failed: the Claude call failed (max_tokens)");
+      expect(question.reason).toBe("extract failed: the AI call failed (max_tokens)");
     }
   });
 
@@ -232,7 +232,7 @@ describe("runPipeline", () => {
       {
         draft: {
           title: "Unfolding Case Study: Pneumonia With Worsening Condition",
-          error: "the Claude call failed (max_tokens)",
+          error: "the AI call failed (max_tokens)",
         },
       },
     ]);

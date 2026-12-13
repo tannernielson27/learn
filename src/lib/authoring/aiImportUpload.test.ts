@@ -104,7 +104,7 @@ describe("messageFor", () => {
     expect(charged.map(([code]) => code).sort()).toEqual(["cap_reached", "claude_failed"]);
     for (const code of ["claude_timeout", "claude_refused", "too_long", "part_too_large"]) {
       expect(messageFor(code)).not.toBe(AI_IMPORT_MESSAGES.unavailable);
-      expect(messageFor(code)).not.toMatch(/Claude is unavailable/);
+      expect(messageFor(code)).not.toMatch(/AI is unavailable/);
     }
     expect(messageFor("part_too_large")).toMatch(/split the file/i);
   });
@@ -137,7 +137,7 @@ describe("describeFile and fileProgress", () => {
     expect(describeFile(ready({ status: "local", reason: null }), "uploading").stage).toBe(
       AI_IMPORT_MESSAGES.unavailable,
     );
-    expect(describeFile(ready({ failed: "Claude is down." }), "parsing").tone).toBe("refused");
+    expect(describeFile(ready({ failed: "The AI is down." }), "parsing").tone).toBe("refused");
     expect(describeFile(ready({ status: "pending" }), "uploading")).toMatchObject({
       stage: AI_IMPORT_MESSAGES.not_uploaded,
       tone: "refused",

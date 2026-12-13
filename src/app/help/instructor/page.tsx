@@ -142,7 +142,7 @@ export default function InstructorGuide() {
 
       <Section id="ai-import">
         <p>
-          Claude copies the questions in your documents into a quiz. An import never writes an
+          The AI copies the questions in your documents into a quiz. An import never writes an
           answer or a rationale. If a quiz has no <Ui>Import with AI</Ui>, it is not turned on for
           your workspace.
         </p>
@@ -250,7 +250,7 @@ export default function InstructorGuide() {
         <Topic id="suggest-rationale" title="Suggest a rationale">
           <p>
             Once the question&apos;s answer is marked and saved, press <Ui>Suggest a rationale</Ui>{" "}
-            beside the <Ui>Rationale</Ui> box. Claude explains the answer you set and never changes
+            beside the <Ui>Rationale</Ui> box. The AI explains the answer you set and never changes
             it. If it cannot explain your answer, it says so instead.
           </p>
           <List>
@@ -271,7 +271,7 @@ export default function InstructorGuide() {
         <Topic id="write-variant" title="Write a variant">
           <p>
             On a question you trust, open <Ui>More</Ui> beside <Ui>Publish</Ui> and press{" "}
-            <Ui>Write a variant</Ui>. Claude writes a new draft question of the same type, testing
+            <Ui>Write a variant</Ui>. The AI writes a new draft question of the same type, testing
             the same thing with a different client and presentation, with its own answer key and
             rationale. The question you started from is never changed.
           </p>
