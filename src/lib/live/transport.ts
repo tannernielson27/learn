@@ -270,8 +270,12 @@ export interface LiveHostTransport {
    * Who has answered which item, counted **now** (#185): the student-paced progress board. Null in
    * the lobby. Asked for on the tally's cadence and for the tally's reason — nothing is pushed per
    * submission (ADR 0002) — and it carries only answered-or-not, never a mark.
+   *
+   * With `position`, only that item's answers are counted (compute pass 2026-12): every row lists
+   * that position or nothing, and `answered` is zero for every other item. Everyone who has joined
+   * is still listed. The control view's not-answered list asks this way, about the item on now.
    */
-  progress(): Promise<SessionProgress | null>;
+  progress(position?: number): Promise<SessionProgress | null>;
   /** Each rejects `LiveSessionError` when the state machine refuses the move. */
   start(): Promise<LiveSessionState>;
   advance(): Promise<LiveSessionState>;

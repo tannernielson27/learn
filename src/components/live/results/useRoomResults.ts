@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { pollWhileVisible } from "@/components/live/pollWhileVisible";
+import { pollOrAskOnce } from "@/components/live/pollWhileVisible";
 import { keepSame } from "@/components/live/sameData";
 import type { Distribution } from "@/lib/live/results";
 
@@ -19,6 +19,10 @@ interface Held {
  * results keeps the held object, so nothing re-renders (#318); a hidden tab asks nothing (#323).
  * Results about an item the room has left are dropped rather than drawn under the next one.
  *
+ * It polls only while `collecting`: paused, or with the answer showing, the database refuses
+ * every answer, so it asks once on getting there and then nothing until the room moves on (compute
+ * pass 2026-12).
+ *
  * The console's results panel and the projector's reveal both read this.
  */
 export function useRoomResults(
@@ -27,6 +31,7 @@ export function useRoomResults(
   revealed: boolean,
   active: boolean,
   intervalMs: number,
+  collecting: boolean,
 ): Distribution | null {
   const [held, setHeld] = useState<Held | null>(null);
 
@@ -40,12 +45,12 @@ export function useRoomResults(
         })
         .catch(() => {});
     };
-    const stop = pollWhileVisible(askNow, intervalMs);
+    const stop = pollOrAskOnce(askNow, intervalMs, collecting);
     return () => {
       watching = false;
       stop();
     };
-  }, [active, ask, position, revealed, intervalMs]);
+  }, [active, ask, position, revealed, intervalMs, collecting]);
 
   return active && held !== null && held.position === position ? held.distribution : null;
 }

@@ -102,7 +102,7 @@ describe("one read of session_responses per host tick (#197)", () => {
     const [aggregate, results] = await Promise.all([host.aggregate(), host.results()]);
 
     expect(reads).toHaveLength(1);
-    expect(reads[0]).toBe("response, points, max_points");
+    expect(reads[0]).toBe("participant_id, response, points, max_points");
     expect(aggregate).toMatchObject({ itemId: FIRST.id, responded: 2, fullMarks: 1, noMarks: 1 });
     expect(results).toMatchObject({ itemId: FIRST.id, kind: "options", responded: 2 });
   });
@@ -165,5 +165,42 @@ describe("one read of session_responses per host tick (#197)", () => {
 
     expect(await host.results()).toMatchObject({ itemId: SECOND.id, responded: 0 });
     expect(reads).toHaveLength(2);
+  });
+
+  it("serves who has answered the item on now from the same read (compute pass 2026-12)", async () => {
+    const { host, reads } = await answeredRoom();
+
+    const [aggregate, results, progress] = await Promise.all([
+      host.aggregate(),
+      host.results(),
+      host.progress(1),
+    ]);
+
+    expect(reads).toHaveLength(1);
+    expect(aggregate).toMatchObject({ responded: 2 });
+    expect(results).toMatchObject({ responded: 2 });
+    expect(progress?.answered).toEqual([2, 0, 0]);
+    expect(progress?.rows.map((row) => [row.displayName, row.positions])).toEqual([
+      ["Ada", [1]],
+      ["Bo", [1]],
+    ]);
+  });
+
+  it("reads one item's answers, not the session's, when asked about another position", async () => {
+    const { host, reads } = await answeredRoom();
+
+    const progress = await host.progress(2);
+
+    expect(reads).toEqual(["participant_id, item_position"]);
+    expect(progress?.answered).toEqual([0, 0, 0]);
+  });
+
+  it("still reads the whole session for the student-paced board", async () => {
+    const { host, reads } = await answeredRoom();
+
+    const progress = await host.progress();
+
+    expect(reads).toEqual(["participant_id, item_position"]);
+    expect(progress?.answered).toEqual([2, 0, 0]);
   });
 });

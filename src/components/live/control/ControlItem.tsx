@@ -80,6 +80,7 @@ export function ControlItem({
           revealed={state.reveal}
           active={room.onAnItem}
           intervalMs={intervalMs}
+          collecting={room.collecting}
         />
       </div>
 

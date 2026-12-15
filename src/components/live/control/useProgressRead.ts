@@ -12,17 +12,19 @@ export interface ProgressRead {
 }
 
 /**
- * Who has answered what, asked for on the tally's cadence while answers are coming in (`active`):
- * the progress read the student-paced board makes, which says answered or not and nothing more.
- * Two indexed reads per tick on the teacher's own connection, no Realtime message (ADR 0002), and
- * none at all in the lobby, after the answer is shown, or on a hidden tab.
+ * Who has answered the question on now, asked for on the tally's cadence while answers are coming
+ * in (`active`): the progress read the student-paced board makes, about this one position only,
+ * which says answered or not and nothing more. Two indexed reads per tick on the teacher's own
+ * connection — and the answers are the ones the tally reads on the same tick, so the transport
+ * reads them once (compute pass 2026-12) — no Realtime message (ADR 0002), and none at all in the
+ * lobby, after the answer is shown, or on a hidden tab.
  *
  * Null until a read taken on *this visit* to the question is back. Leaving the question, or
  * pausing, forgets the read, so coming back to a question never shows the read from an earlier
  * visit: the not-answered list and the early end of the timer both wait for a fresh one.
  */
 export function useProgressRead(
-  ask: () => Promise<SessionProgress | null>,
+  ask: (position: number) => Promise<SessionProgress | null>,
   position: number | null,
   active: boolean,
   intervalMs: number,
@@ -39,7 +41,7 @@ export function useProgressRead(
     if (!active || position === null) return;
     let watching = true;
     const askNow = () => {
-      void ask()
+      void ask(position)
         .then((progress) => {
           if (watching) setHeld(keepSame<ProgressRead>({ position, progress }));
         })

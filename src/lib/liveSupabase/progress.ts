@@ -16,9 +16,24 @@ import { readAllPages } from "@/lib/supabase/sessionReport";
 
 type Client = SupabaseClient<Database>;
 
-interface AnswerRow {
+export interface AnswerRow {
   participant_id: string;
   item_position: number;
+}
+
+/**
+ * One question's worth of progress (compute pass 2026-12): the not-answered list and the early
+ * end of the timer ask only about the question the room is on, so they read only its answers —
+ * at most one row per person, rather than every answer in the session, every three seconds.
+ */
+export interface ProgressAt {
+  /** The one position to read answers for. */
+  position: number;
+  /**
+   * That position's answers when the caller already has them in hand or in flight: the console
+   * reads the same rows for the tally on the same tick and shares them (`hostTransport.ts`).
+   */
+  answers?: Promise<readonly AnswerRow[] | null>;
 }
 
 interface PersonRow {
@@ -58,19 +73,22 @@ async function readRoster(client: Client, sessionId: string): Promise<PersonRow[
  * delete between pages could pull a row back past the cursor, and nothing deletes an answer while
  * its session is live.
  */
-async function readAnswers(client: Client, sessionId: string): Promise<AnswerRow[] | null> {
+async function readAnswers(
+  client: Client,
+  sessionId: string,
+  position: number | null,
+): Promise<AnswerRow[] | null> {
   try {
-    return await readAllPages<AnswerRow>(
-      (from, to) =>
-        client
-          .from("session_responses")
-          .select("participant_id, item_position")
-          .eq("session_id", sessionId)
-          .order("participant_id")
-          .order("item_position")
-          .range(from, to),
-      "progress",
-    );
+    return await readAllPages<AnswerRow>((from, to) => {
+      const query = client
+        .from("session_responses")
+        .select("participant_id, item_position")
+        .eq("session_id", sessionId);
+      return (position === null ? query : query.eq("item_position", position))
+        .order("participant_id")
+        .order("item_position")
+        .range(from, to);
+    }, "progress");
   } catch {
     return null;
   }
@@ -105,15 +123,28 @@ function answeredPerItem(byPerson: Map<string, Set<number>>, itemCount: number):
   return answered;
 }
 
+/**
+ * Who has joined and what each has answered. With `at`, only that position's answers are read (or
+ * taken from `at.answers`), so every row lists that position or nothing and `answered` counts that
+ * item alone; everyone who has joined is still read, because a phone on the HTTP fallback never
+ * shows up in presence and is known from this read only.
+ */
 export async function readProgress(
   client: Client,
   sessionId: string,
   itemCount: number,
+  at?: ProgressAt,
 ): Promise<SessionProgress | null> {
-  const [people, answers] = await Promise.all([
-    readRoster(client, sessionId),
-    readAnswers(client, sessionId),
-  ]);
+  const answered = async (): Promise<readonly AnswerRow[] | null> => {
+    if (at?.answers === undefined) return readAnswers(client, sessionId, at?.position ?? null);
+    try {
+      const given = await at.answers;
+      return given === null ? null : given.filter((row) => row.item_position === at.position);
+    } catch {
+      return null;
+    }
+  };
+  const [people, answers] = await Promise.all([readRoster(client, sessionId), answered()]);
   if (people === null || answers === null) return null;
 
   const byPerson = positionsByPerson(answers, itemCount);

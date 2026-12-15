@@ -8,7 +8,7 @@ const answeredBy = (position: number): SessionProgress => ({
   rows: [{ participantId: "p1", displayName: "Ada", positions: [position] }],
 });
 
-function setup(ask: () => Promise<SessionProgress | null>) {
+function setup(ask: (position: number) => Promise<SessionProgress | null>) {
   return renderHook(
     ({ position, active }: { position: number | null; active: boolean }) =>
       useProgressRead(ask, position, active, 1_000),
@@ -72,5 +72,14 @@ describe("useProgressRead", () => {
     rerender({ position: 1, active: false });
     rerender({ position: 1, active: true });
     expect(result.current).toBeNull();
+  });
+
+  it("asks about the question on now only (compute pass 2026-12)", async () => {
+    const ask = vi.fn(async (position: number) => answeredBy(position));
+    const { rerender } = setup(ask);
+    await act(async () => {});
+    rerender({ position: 2, active: true });
+    await act(async () => {});
+    expect(ask.mock.calls).toEqual([[1], [2]]);
   });
 });

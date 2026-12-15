@@ -270,9 +270,13 @@ export function createInMemoryRoom(options: InMemoryRoomOptions): InMemoryRoom {
   }
 
   /** Who has answered which item, from the answers on record (#185). Never a mark. */
-  function progressNow(): SessionProgress | null {
+  /** With `only`, that one position's answers and nothing else, as `progress(position)` says. */
+  function progressNow(only?: number): SessionProgress | null {
     if (state.status === "lobby") return null;
-    const answered = items.map((_, index) => answers.get(index + 1)?.size ?? 0);
+    const counted = (position: number) => only === undefined || position === only;
+    const answered = items.map((_, index) =>
+      counted(index + 1) ? (answers.get(index + 1)?.size ?? 0) : 0,
+    );
     const rows = [...everyone.values()]
       .sort((a, b) => a.joinedAt - b.joinedAt || a.participantId.localeCompare(b.participantId))
       .map((person) => ({
@@ -280,7 +284,10 @@ export function createInMemoryRoom(options: InMemoryRoomOptions): InMemoryRoom {
         displayName: person.displayName,
         positions: items
           .map((_, index) => index + 1)
-          .filter((position) => answers.get(position)?.has(person.participantId) ?? false),
+          .filter(
+            (position) =>
+              counted(position) && (answers.get(position)?.has(person.participantId) ?? false),
+          ),
       }));
     return { answered, rows };
   }
@@ -473,8 +480,8 @@ export function createInMemoryRoom(options: InMemoryRoomOptions): InMemoryRoom {
         );
       },
 
-      async progress() {
-        return progressNow();
+      async progress(position) {
+        return progressNow(position);
       },
 
       async start() {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pollWhileVisible } from "./pollWhileVisible";
+import { askOnceVisible, pollOrAskOnce, pollWhileVisible } from "./pollWhileVisible";
 
 const INTERVAL = 3_000;
 
@@ -132,5 +132,50 @@ describe("pollWhileVisible (#323)", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(set).not.toHaveBeenCalled();
+  });
+});
+
+describe("askOnceVisible (compute pass 2026-12)", () => {
+  it("asks once at once, and never again", () => {
+    const ask = vi.fn();
+    const stop = askOnceVisible(ask);
+    expect(ask).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    setVisibility("hidden");
+    setVisibility("visible");
+    expect(ask).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("waits for a hidden tab to be shown, then asks once", () => {
+    setVisibility("hidden");
+    const ask = vi.fn();
+    const stop = askOnceVisible(ask);
+    expect(ask).not.toHaveBeenCalled();
+    setVisibility("visible");
+    setVisibility("hidden");
+    setVisibility("visible");
+    expect(ask).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("asks nothing once stopped", () => {
+    setVisibility("hidden");
+    const ask = vi.fn();
+    askOnceVisible(ask)();
+    setVisibility("visible");
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("is the poll or the single ask, as told", () => {
+    const polled = vi.fn();
+    const once = vi.fn();
+    const stopPolled = pollOrAskOnce(polled, INTERVAL, true);
+    const stopOnce = pollOrAskOnce(once, INTERVAL, false);
+    vi.advanceTimersByTime(INTERVAL * 3);
+    expect(polled).toHaveBeenCalledTimes(4);
+    expect(once).toHaveBeenCalledTimes(1);
+    stopPolled();
+    stopOnce();
   });
 });

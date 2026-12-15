@@ -35,3 +35,31 @@ export function pollWhileVisible(ask: () => void, intervalMs: number): () => voi
     pause();
   };
 }
+
+/**
+ * Runs `ask` once, at once if the tab is visible or as soon as it is shown (compute pass 2026-12).
+ *
+ * For the polls above once nothing they count can change any more — the room is paused or its
+ * answer is showing, and the database refuses every answer until it moves on: one last ask so the
+ * final number is right, and then nothing. Call what it returns from the effect's cleanup.
+ */
+export function askOnceVisible(ask: () => void): () => void {
+  let done = false;
+  const follow = () => {
+    if (done || document.visibilityState === "hidden") return;
+    done = true;
+    document.removeEventListener("visibilitychange", follow);
+    ask();
+  };
+  document.addEventListener("visibilitychange", follow);
+  follow();
+  return () => {
+    done = true;
+    document.removeEventListener("visibilitychange", follow);
+  };
+}
+
+/** `pollWhileVisible` while `polling`, and `askOnceVisible` otherwise. */
+export function pollOrAskOnce(ask: () => void, intervalMs: number, polling: boolean): () => void {
+  return polling ? pollWhileVisible(ask, intervalMs) : askOnceVisible(ask);
+}
