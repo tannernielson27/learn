@@ -77,6 +77,11 @@ export interface FakeRoom extends ConformanceRoom {
   resuming(id: string): SupabaseParticipant;
   /** Who a participant is, as their page's server render would have established it. */
   identityOf(id: string): ResumedIdentity;
+  /**
+   * Holds every view reply from now until the returned release is called: each is answered by the
+   * server when it is asked, as ever, and only reaches the phone on release. For reads in flight.
+   */
+  holdViews(): () => void;
 }
 
 /** A row id for `public.items`, which is a uuid and is never the id the item calls itself. */
@@ -151,6 +156,8 @@ export function createFakeRoom(options: FakeRoomOptions): FakeRoom {
     signingKey: () => ({ alg: "HS256" as const, secret: FAKE_JWT_SECRET }),
   };
 
+  let viewHold: Promise<void> | null = null;
+
   /** The three real route handlers, behind a real `Request` and a real `Response`. */
   const call = async (path: string, init: RequestInit, jar: CookieJar): Promise<Response> => {
     stack.touch();
@@ -171,6 +178,7 @@ export function createFakeRoom(options: FakeRoomOptions): FakeRoom {
             : new Response("not found", { status: 404 });
     // Everything the participant's process is handed, as bytes, for the payload test to read.
     stack.record({ kind: "http", label: `POST ${path}`, body: await response.clone().text() });
+    if (path === LIVE_ROUTES.view && viewHold !== null) await viewHold;
     return response;
   };
 
@@ -257,6 +265,17 @@ export function createFakeRoom(options: FakeRoomOptions): FakeRoom {
     orgId: ORG_ID,
     participantWith,
     identityOf,
+
+    holdViews(): () => void {
+      let release = () => {};
+      viewHold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        viewHold = null;
+        release();
+      };
+    },
 
     /** The same browser, opening the page again: the cookie is still in the jar, the code is not. */
     resuming(id: string): SupabaseParticipant {

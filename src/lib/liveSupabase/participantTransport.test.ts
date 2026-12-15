@@ -631,6 +631,110 @@ describe("view calls per rejoin (compute pass 2026-12)", () => {
   });
 });
 
+describe("the rejoin's wait for its subscription (compute pass 2026-12)", () => {
+  const RUNNING = {
+    ...LOBBY,
+    state: at({ status: "running", position: 1, itemCount: 2, reveal: false }),
+  };
+
+  /**
+   * A phone that has heard Realtime say its subscription is up, so a rejoin waits for that word.
+   * The HTTP poll a dropped socket starts lands at the very end of its first period, well after
+   * the wait, so every read counted is the rejoin's.
+   */
+  async function upPhone(tokens?: ReturnType<typeof refusableTokens>) {
+    const live = phone([LOBBY, LOBBY, RUNNING], tokens, { random: () => 0.999 });
+    await live.enter();
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(2));
+    return live;
+  }
+
+  /** Runs `steps` on a faked clock, stepped by hand: `vi.waitFor` would move it itself. */
+  async function onTheClock(steps: () => Promise<void>): Promise<void> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await steps();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("reads once when the subscription says it is back before `SUBSCRIBED` does", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.confirm();
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS + 1);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks() - 2).toBe(1);
+  });
+
+  it("reads once for a reconnect that drops again during the wait", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS - 1_000);
+      live.socket.emit("TIMED_OUT");
+      live.socket.emit("SUBSCRIBED");
+      // The first wait would have run out here; it was given up with its socket.
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(live.asks()).toBe(2);
+      live.socket.confirm();
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks() - 2).toBe(1);
+  });
+
+  it("reads nothing once the phone leaves during the wait", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await live.transport.leave();
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    expect(live.asks()).toBe(2);
+  });
+
+  it("reads nothing once the server refuses the phone during the wait", async () => {
+    const tokens = refusableTokens();
+    const live = await upPhone(tokens);
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(1_000);
+      tokens.refuse("signed_out");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    expect(live.asks()).toBe(2);
+  });
+
+  it("still reads, quietly, for a word from Realtime that comes after the wait ran out", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks()).toBe(3);
+    const shown = live.recorded.views.length;
+
+    // The fallback may have read before the subscription was back (#193): this read looks again.
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(4));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The room had not moved, so the screen is not drawn again.
+    expect(live.recorded.views.length).toBe(shown);
+  });
+});
+
 describe("a phone once the session has ended (compute pass 2026-12)", () => {
   const REVEALED = {
     ...LOBBY,

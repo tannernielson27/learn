@@ -399,6 +399,11 @@ export function createSupabaseParticipant(
   let readyHeard = false;
   /** A rejoin's read of the room, waiting for the subscription behind it to be back. */
   let readOwed = false;
+  /**
+   * Realtime has said how the subscription went since the channel last went down: a `system`
+   * message that came before `SUBSCRIBED` did. Its read was made then, so the rejoin owes none.
+   */
+  let heardSinceDown = false;
   /** Reads it anyway if that word never comes (`REJOIN_READ_WAIT_MS`). */
   let owedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -409,7 +414,7 @@ export function createSupabaseParticipant(
     const mine = generation;
     owedTimer = setTimeout(() => {
       owedTimer = null;
-      if (!readOwed || gone || finished || mine !== generation) return;
+      if (!readOwed || gone || refused || finished || mine !== generation) return;
       readOwed = false;
       void refresh().catch(askAgainIfUnreachable);
     }, REJOIN_READ_WAIT_MS);
@@ -615,9 +620,14 @@ export function createSupabaseParticipant(
   async function refresh(quiet = false, waits?: readonly number[]): Promise<void> {
     const mine = generation;
     if (gone || me === null) return;
+    // An end is final: no read starts after it.
+    if (gone || finished || me === null) return;
     const { payload, newest } = await readView(waits);
-    // An end shown meanwhile is final: a read sent before it is a room that has gone.
-    if (gone || finished || mine !== generation) return;
+    if (gone || mine !== generation) return;
+    if (finished) {
+      lateReveal(payload, newest);
+      return;
+    }
     noteCount(countFrom(payload.count), "view");
     if (!newest) return;
     if (quiet && held !== null && sameView(held, payload)) {
@@ -625,6 +635,22 @@ export function createSupabaseParticipant(
       return;
     }
     announce(payload);
+  }
+
+  /**
+   * A read sent before the end that lands after it. The room it saw has gone, but a reveal in it
+   * for the question this phone holds is the student's result for that question, and the end
+   * screen counts it: the teacher who reveals and ends within one round trip must not leave the
+   * last question out of the tally (as on `main`, where this read was applied before the end's).
+   * Only that reveal is taken; the screen stays on the end.
+   */
+  function lateReveal(payload: ParticipantViewPayload, newest: boolean): void {
+    const standing = held;
+    if (!newest || standing === null || standing.item === null) return;
+    if (payload.revealed === null || payload.revealed.itemId !== standing.item.id) return;
+    const view = restated(payload, standing.state);
+    if (sameView(standing, view)) return;
+    announce(view);
   }
 
   /**
@@ -784,6 +810,7 @@ export function createSupabaseParticipant(
   function refuseForGood(): void {
     if (gone || refused) return;
     refused = true;
+    payOwed();
     stopPolling();
     notifyConnection("refused", false);
     const open = channel;
@@ -836,6 +863,7 @@ export function createSupabaseParticipant(
       const word = postgresChangesWord(payload);
       if (word === null) return;
       readyHeard = true;
+      heardSinceDown = true;
       const owed = payOwed();
       // Asked again if it does not get through, as on `SUBSCRIBED`: a move made in the gap is
       // delivered to nobody, and this read is the only one looking for it. A rejoin's read, held
@@ -884,7 +912,8 @@ export function createSupabaseParticipant(
         if (status === "SUBSCRIBED") {
           const opening = !settled;
           // Owed before `track` is awaited: the `system` message can arrive before it resolves.
-          if (!opening && readyHeard) oweRead();
+          // Not when Realtime has already said so for this subscription: its read is made.
+          if (!opening && readyHeard && !heardSinceDown) oweRead();
           // `then(..., reject)`, not `.then(...)`: a `track` that rejects — the socket dropping in
           // the moment after it subscribed — would otherwise leave this promise pending for ever.
           void opened.track(entry).then(() => {
@@ -908,6 +937,7 @@ export function createSupabaseParticipant(
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           const was = socket;
           socket = "down";
+          heardSinceDown = false;
           payOwed();
           // A socket that was carrying the room until now: HTTP has to show it can before the
           // screen is told the room is reachable again.
@@ -944,6 +974,7 @@ export function createSupabaseParticipant(
     gone = false;
     finished = false;
     readyHeard = false;
+    heardSinceDown = false;
     payOwed();
     announcedReveal = null;
     announcedPaced = new Set();
