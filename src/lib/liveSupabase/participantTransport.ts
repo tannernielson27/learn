@@ -863,7 +863,9 @@ export function createSupabaseParticipant(
       const word = postgresChangesWord(payload);
       if (word === null) return;
       readyHeard = true;
-      heardSinceDown = true;
+      // Only "ok" makes the read below when nothing is owed yet. An "error" heard before
+      // `SUBSCRIBED` must leave the rejoin owing its read, or that rejoin would read nothing.
+      if (word === "ok") heardSinceDown = true;
       const owed = payOwed();
       // Asked again if it does not get through, as on `SUBSCRIBED`: a move made in the gap is
       // delivered to nobody, and this read is the only one looking for it. A rejoin's read, held

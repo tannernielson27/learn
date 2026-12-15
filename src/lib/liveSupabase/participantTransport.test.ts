@@ -672,6 +672,19 @@ describe("the rejoin's wait for its subscription (compute pass 2026-12)", () => 
     expect(live.asks() - 2).toBe(1);
   });
 
+  it("still reads once when the subscription says it failed before `SUBSCRIBED` does", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.confirm({ ...POSTGRES_READY, status: "error", message: "Error 401" });
+      live.socket.emit("SUBSCRIBED");
+      // Nothing was read at the failure, so the rejoin still owes its read: the wait pays it.
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS + 1);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks() - 2).toBe(1);
+  });
+
   it("reads once for a reconnect that drops again during the wait", async () => {
     const live = await upPhone();
     await onTheClock(async () => {
