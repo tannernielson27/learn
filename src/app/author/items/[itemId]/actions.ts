@@ -34,7 +34,7 @@ import { pinnedStepFor } from "@/lib/authoring/caseStudies";
 import { isUuid } from "@/lib/authoring/ids";
 import { withinItemSizeLimit } from "@/lib/authoring/payloadSize";
 import { checkPublishable, PUBLISH_CHECK_ERRORS } from "@/lib/authoring/publishCheck";
-import { checkRateLimit, isRateLimitedError, RATE_LIMIT_ERRORS } from "@/lib/authoring/rateLimit";
+import { isRateLimitedError, RATE_LIMIT_ERRORS } from "@/lib/authoring/rateLimit";
 import { keptDraftedMarks } from "@/lib/authoring/rationaleSuggestion";
 import { requireWriter } from "@/lib/authoring/writer";
 import { nextPublishedVersion } from "@/lib/authoring/versions";
@@ -91,8 +91,8 @@ async function saveDraft<Values>(
   if (!draft.ok) return { ok: false, error: draft.error };
 
   const { supabase } = await requireWriter(`/author/items/${itemId}`);
-  const limit = await checkRateLimit(supabase, "save");
-  if (!limit.ok) return limit;
+  // No pre-check of the save limit: the update below is the check. The items trigger charges it a
+  // `save` (20260921200000) and refuses it with 54000 past the limit, which says LIMITED.
   // A case study step's position decides its clinical judgment step, not the submitted form.
   const pinned = await pinnedStepFor(supabase, itemId);
   const row = toItemRow(toInput(draft.values) as Item);
@@ -151,8 +151,9 @@ async function publish(
   });
   if (!checked.ok) return { ok: false, error: checked.error };
 
-  const limit = await checkRateLimit(supabase, "publish");
-  if (!limit.ok) return limit;
+  // No pre-check of the publish limit: the update below is the check. The items trigger charges a
+  // row set to 'published' a `publish` (20260921200000) and refuses it with 54000 past the limit,
+  // which says LIMITED; nothing is written before it.
   const { data: latest, error: latestError } = await supabase
     .from("item_versions")
     .select("version")

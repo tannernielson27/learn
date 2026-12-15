@@ -56,8 +56,8 @@ export async function startStepItem(
   }
 
   const { supabase } = await requireWriter(`/author/case-studies/${caseStudyId}`);
-  const limit = await checkRateLimit(supabase, "step");
-  if (!limit.ok) return { error: limit.error };
+  // No pre-check of the step limit: start_case_study_step charges a `step` before anything else
+  // (20260921200000) and refuses with 54000 past the limit, which startStep says in the same words.
   const result = await startStep(supabase, {
     caseStudyId,
     position: position as CjmmStep,
