@@ -1,7 +1,8 @@
 // Which links Next prefetches (2026-12 compute pass, C1). A prefetch of a dynamic route with no
 // loading.tsx above it carries the route tree and no page data, yet costs a proxy call and a
 // function call, so those links say `prefetch={false}` (NO_EMPTY_PREFETCH). Links whose target
-// draws a loading skeleton (TeacherNav) or is a static page keep Next's default.
+// draws a loading skeleton (TeacherNav) or is a static page keep Next's default: the landing page
+// and pricing among them since they are prerendered.
 //
 // `next/link` is stood in for by an anchor that records the prefetch it was given, so each test can
 // count, per screen, the distinct targets that would still be prefetched.
@@ -323,7 +324,7 @@ describe("lists, filters and pagers do not prefetch", () => {
     expectNoPrefetch();
   });
 
-  it("the site header and the status pages: sign-in, pricing and home are dynamic routes", () => {
+  it("the site header and the status pages: sign-in is a dynamic route", () => {
     render(
       <>
         <SiteHeader />
@@ -331,9 +332,12 @@ describe("lists, filters and pagers do not prefetch", () => {
       </>,
     );
     expect(links()).toHaveLength(5);
-    // Only the wordmark keeps the default: Wordmark is shared with screens whose home (/learn)
-    // has a loading.tsx, so it is left alone here.
-    expect(prefetched()).toEqual(["/"]);
+    // Sign in is dynamic. Pricing and home are prerendered (2026-12 compute pass), so they and the
+    // wordmark keep the default.
+    expect(prefetched()).toEqual(["/", "/pricing"]);
+    for (const link of screen.getAllByRole("link", { name: "Sign in" })) {
+      expect(link).toHaveAttribute("data-prefetch", "false");
+    }
   });
 });
 
@@ -344,6 +348,18 @@ describe("links that keep Next's prefetch", () => {
     const found = links(nav);
     expect(found).toHaveLength(4);
     for (const link of found) expect(link).toHaveAttribute("data-prefetch", "default");
+  });
+
+  it("the landing page and pricing, prerendered since the 2026-12 compute pass", () => {
+    render(
+      <>
+        <SiteHeader />
+        <StatusLinks />
+      </>,
+    );
+    for (const name of ["Pricing", "Go to the home page"]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("data-prefetch", "default");
+    }
   });
 
   it("static pages: the help guides and the terms and privacy links", () => {

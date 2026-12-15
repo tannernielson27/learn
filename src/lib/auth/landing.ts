@@ -65,3 +65,36 @@ export function signedInHome(role: OrgRole | null): string {
 export function afterSignInPath(target: string, role: OrgRole | null): string {
   return target === DEFAULT_AFTER_SIGN_IN ? signedInHome(role) : target;
 }
+
+/** What the prerendered landing and pricing pages draw first: the visitor's entry. */
+export const VISITOR_ENTRY: LandingEntry = landingEntry({ status: "signed_out" });
+
+/** Where the browser asks for a signed-in visitor's entry (`src/app/api/landing-entry`). */
+export const LANDING_ENTRY_PATH = "/api/landing-entry";
+
+const KNOWN_ENTRIES: readonly LandingEntry[] = [
+  VISITOR_ENTRY,
+  ...(["instructor", "admin", "student", null] as const).map((role) =>
+    landingEntry({ status: "signed_in", role }),
+  ),
+];
+
+const sameLink = (a: unknown, b: LandingLink | undefined): boolean => {
+  if (b === undefined) return a === undefined;
+  if (typeof a !== "object" || a === null) return false;
+  const link = a as Record<string, unknown>;
+  return link.href === b.href && link.label === b.label;
+};
+
+/**
+ * The entry the browser was sent back, if it is one `landingEntry` can name; otherwise null, and
+ * the page keeps the visitor's entry. So whatever comes back, a link only ever goes where it
+ * would have gone when the page was rendered for that visitor on the server.
+ */
+export function parseLandingEntry(value: unknown): LandingEntry | null {
+  if (typeof value !== "object" || value === null) return null;
+  const body = value as Record<string, unknown>;
+  return (
+    KNOWN_ENTRIES.find((entry) => sameLink(body, entry) && sameLink(body.also, entry.also)) ?? null
+  );
+}

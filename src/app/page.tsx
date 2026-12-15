@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Landing } from "@/components/landing/Landing";
-import { readLandingEntry } from "@/lib/auth/visitor";
 
 const TITLE = "LeaRN: live learning for the Next Generation NCLEX";
 const DESCRIPTION =
@@ -18,6 +17,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default async function HomePage() {
-  return <Landing entry={await readLandingEntry()} />;
+/**
+ * Prerendered for a visitor (2026-12 compute pass): no session is read here, so `/` is a static
+ * file and the proxy does not run on it. A signed-in visitor's first link is swapped in the
+ * browser (`VisitorEntryProvider`).
+ */
+export default function HomePage() {
+  return <Landing />;
 }

@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { buttonClasses } from "@/components/ui/Button";
+import { PricingAction } from "@/components/site/PricingAction";
+import { VisitorEntryProvider } from "@/components/site/VisitorEntry";
 import { textLinkClasses } from "@/components/ui/TextLink";
-import { SIGN_UP_PATH } from "@/lib/auth/accountPaths";
-import { readLandingEntry } from "@/lib/auth/visitor";
 import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/site/links";
 import {
   OFFER_CADENCES,
@@ -164,18 +162,14 @@ function ProgramCard() {
  * button and what it commits to sit in the first screen; then Individual and Team with the
  * annual or monthly choice (annual first, owner 2026-12-02), and nursing programs, who ask us; then
  * a few answers. The action is the landing page's own (`landingEntry`), so a signed-in teacher is
- * offered their quizzes rather than a second account.
+ * offered their quizzes rather than a second account. The page is prerendered for a visitor and
+ * the browser swaps that one action for a signed-in teacher (`PricingAction`, 2026-12 compute pass).
  *
  * #563: the site's editorial look. The headline and the action sit side by side from 1024px, the
  * action in a ruled column of its own; the prices and the questions follow, each under a
  * near-black rule. Every amount comes from `@/lib/site/offer`.
  */
-export default async function PricingPage() {
-  const entry = await readLandingEntry();
-  // A signed-in teacher is offered their quizzes, which commits to nothing; only the free trial
-  // button carries its terms.
-  const isTrial = entry.href === SIGN_UP_PATH;
-
+export default function PricingPage() {
   return (
     <article className="flex flex-col gap-16 sm:gap-20">
       <div className="grid gap-10 lg:grid-cols-12 lg:gap-12">
@@ -195,20 +189,9 @@ export default async function PricingPage() {
             Get started
           </h2>
           {/* The action and what it commits to, together: on a phone both sit in the first screen. */}
-          <div>
-            <Link
-              href={entry.href}
-              aria-describedby={isTrial ? "trial-terms" : undefined}
-              className={buttonClasses({ variant: "primary", size: "lg", block: true })}
-            >
-              {entry.label}
-            </Link>
-            {isTrial ? (
-              <p id="trial-terms" className="mt-3 text-sm leading-relaxed text-ink-2">
-                {OFFER_TRIAL_TERMS}
-              </p>
-            ) : null}
-          </div>
+          <VisitorEntryProvider>
+            <PricingAction trialTerms={OFFER_TRIAL_TERMS} />
+          </VisitorEntryProvider>
           <ul className="mt-8 flex flex-col divide-y divide-line border-y border-line">
             {INCLUDED.map((line) => (
               <li key={line} className="py-3 leading-relaxed text-ink-1">

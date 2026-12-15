@@ -1,7 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Landing } from "@/components/landing/Landing";
+import { PricingAction } from "@/components/site/PricingAction";
+import { VisitorEntryProvider } from "@/components/site/VisitorEntry";
 import { findRetiredTerms } from "@/lib/copy/retiredTerms";
 import {
   OFFER_CADENCES,
@@ -14,8 +16,6 @@ import {
   formatAmount,
 } from "@/lib/site/offer";
 
-const readLandingEntry = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/auth/visitor", () => ({ readLandingEntry }));
 // The landing page's join code form posts to a Server Action that redirects.
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 
@@ -24,11 +24,16 @@ import PricingPage, { metadata as pricingMetadata } from "./pricing/page";
 import PrivacyPage, { metadata as privacyMetadata } from "./privacy/page";
 import TermsPage, { metadata as termsMetadata } from "./terms/page";
 
-const VISITOR = {
-  href: "/sign-up",
-  label: "Start your free trial",
-  also: { href: "/sign-in", label: "Sign in" },
-};
+const TEACHER = { href: "/author", label: "Go to your quizzes" };
+
+/** Pricing's action as a signed-in teacher sees it once the browser has asked who they are. */
+function SignedInAction() {
+  return (
+    <VisitorEntryProvider initial={TEACHER}>
+      <PricingAction trialTerms={OFFER_TRIAL_TERMS} />
+    </VisitorEntryProvider>
+  );
+}
 
 /** Words the glossary keeps out of billing copy (docs/glossary.md, ADR 0016). */
 const BILLING_WORDS = /\b(?:plan|plans|plan tier|paywall|seat|seats|upgrade|founder|org)\b/i;
@@ -66,11 +71,6 @@ describe("the public pages' layout (#522)", () => {
 });
 
 describe("/pricing (#522, #667)", () => {
-  beforeEach(() => {
-    readLandingEntry.mockReset();
-    readLandingEntry.mockResolvedValue(VISITOR);
-  });
-
   function card(name: string) {
     return screen.getByRole("region", { name });
   }
@@ -148,8 +148,7 @@ describe("/pricing (#522, #667)", () => {
     );
     unmount();
 
-    readLandingEntry.mockResolvedValue({ href: "/author", label: "Go to your quizzes" });
-    render(await PricingPage());
+    render(<SignedInAction />);
     expect(screen.queryByRole("link", { name: "Start your free trial" })).toBeNull();
     expect(screen.getByRole("link", { name: "Go to your quizzes" })).toHaveAttribute(
       "href",
@@ -167,8 +166,7 @@ describe("/pricing (#522, #667)", () => {
     expect(terms.parentElement?.nextElementSibling?.tagName).toBe("UL");
     unmount();
 
-    readLandingEntry.mockResolvedValue({ href: "/author", label: "Go to your quizzes" });
-    render(await PricingPage());
+    render(<SignedInAction />);
     expect(screen.getByRole("link", { name: "Go to your quizzes" })).not.toHaveAttribute(
       "aria-describedby",
     );
@@ -206,11 +204,6 @@ describe("/pricing (#522, #667)", () => {
 });
 
 describe("the offer's facts, one source for every public page (#563, #667)", () => {
-  beforeEach(() => {
-    readLandingEntry.mockReset();
-    readLandingEntry.mockResolvedValue(VISITOR);
-  });
-
   function pageText(): string {
     return (document.body.textContent ?? "").replace(/\s+/g, " ");
   }
@@ -224,7 +217,7 @@ describe("the offer's facts, one source for every public page (#563, #667)", () 
   it("shows the prices, trial and teacher limits on /pricing, and none of them on the landing page", async () => {
     const facts = [...AMOUNTS, OFFER_TRIAL, ...OFFER_TIERS.map((tier) => tier.teacherLine)];
 
-    const landing = render(<Landing entry={VISITOR} />);
+    const landing = render(<Landing />);
     const landingText = pageText();
     for (const fact of [...AMOUNTS, OFFER_TRIAL, OFFER_SUMMARY]) {
       expect(landingText).not.toContain(fact);

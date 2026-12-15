@@ -156,8 +156,6 @@ describe("decideGate", () => {
 describe("needsSessionWork", () => {
   it("matches what the old matcher matched and nothing else", () => {
     for (const path of [
-      "/",
-      "/pricing",
       "/author",
       "/author/quizzes",
       "/learn",
@@ -175,7 +173,10 @@ describe("needsSessionWork", () => {
     ]) {
       expect(needsSessionWork(path), path).toBe(true);
     }
+    // The landing page and pricing are prerendered and read no session (2026-12 compute pass).
     for (const path of [
+      "/",
+      "/pricing",
       "/terms",
       "/privacy",
       "/device-gate",

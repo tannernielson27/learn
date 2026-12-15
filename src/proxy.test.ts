@@ -184,21 +184,13 @@ describe("the proxy matcher still covers the gallery", () => {
     expect((await proxy(request("/welcome"))).headers.get("location")).toBeNull();
   });
 
-  it("refreshes the session on the landing page, which reads it to pick a link (#264)", () => {
-    expect(matcher).toContain("/");
-  });
-
-  // #522: the business pages are public. Pricing reads the session to pick its link, as the
-  // landing page does, so the proxy runs there and lets a visitor through; the terms and the
-  // privacy policy are static and the proxy never runs on them at all.
-  it("lets a signed-out visitor reach pricing, and stays off the terms and privacy pages", async () => {
-    expect(matcher).toContain("/pricing");
-    updateSession.mockResolvedValue({ response: NextResponse.next(), signedIn: false });
-    const pricing = await proxy(request("/pricing"));
-    expect(pricing.status).toBe(200);
-    expect(pricing.headers.get("location")).toBeNull();
-
-    for (const path of ["/terms", "/privacy"]) {
+  // 2026-12 compute pass: the landing page and pricing are prerendered for a visitor and read no
+  // session, so the proxy runs on neither on a production host. The terms and the privacy policy
+  // never had it.
+  it("stays off the landing page, pricing, the terms and the privacy policy", () => {
+    expect(matcher).not.toContain("/");
+    expect(matcher).not.toContain("/pricing");
+    for (const path of ["/pricing", "/terms", "/privacy"]) {
       expect(matcher.some((entry) => entry === path || path.startsWith(`${entry}/`))).toBe(false);
       expect(matcher.some((entry) => entry.startsWith(path))).toBe(false);
     }
@@ -411,10 +403,32 @@ describe("the staging device gate in the proxy (ADR 0017)", () => {
     expect(terms.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     expect(updateSession).not.toHaveBeenCalled();
 
-    const pricing = await proxy(staging("/pricing", { cookie }));
-    expect(pricing.status).toBe(200);
+    // The landing page and pricing are still behind the gate on staging, and read no session.
+    for (const path of ["/", "/pricing"]) {
+      const page = await proxy(staging(path, { cookie }));
+      expect(page.status, path).toBe(200);
+      expect(page.headers.get("x-robots-tag"), path).toBe("noindex, nofollow");
+    }
+    expect(updateSession).not.toHaveBeenCalled();
+
+    const signIn = await proxy(staging("/sign-in", { cookie }));
+    expect(signIn.status).toBe(200);
     expect(updateSession).toHaveBeenCalledTimes(1);
     expect(isDeviceActive).toHaveBeenCalledWith("device-1");
+  });
+
+  it("still gates the landing page and pricing for a device with no session", async () => {
+    for (const path of ["/", "/pricing"]) {
+      const response = await proxy(staging(path));
+      expect(response.status, path).toBe(307);
+      const back = path === "/" ? "" : `?next=${encodeURIComponent(path)}`;
+      expect(response.headers.get("location"), path).toBe(
+        `https://${STAGING_HOST}/device-gate${back}`,
+      );
+    }
+    const gate = config.matcher.find((entry) => typeof entry !== "string");
+    const source = new RegExp(`^${gate!.source}$`);
+    for (const path of ["/", "/pricing"]) expect(source.test(path), path).toBe(true);
   });
 
   it("locks a revoked device out", async () => {

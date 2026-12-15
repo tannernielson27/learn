@@ -1,10 +1,11 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { SiteHeader } from "@/components/site/SiteHeader";
+import { VisitorEntryProvider } from "@/components/site/VisitorEntry";
 import { buttonClasses } from "@/components/ui/Button";
 import type { LandingEntry } from "@/lib/auth/landing";
 import { JoinCodeForm } from "./JoinCodeForm";
+import { LandingEntryLinks } from "./LandingEntryLinks";
 import { LiveClass } from "./LiveClass";
 
 // On a phone the two hero actions share one row, so they step down to the body size there.
@@ -60,8 +61,12 @@ const BEYOND = [
 ] as const;
 
 export interface LandingProps {
-  /** Start your free trial and Sign in for a visitor, or the signed-in visitor's own home. */
-  entry: LandingEntry;
+  /**
+   * The first link drawn: Start your free trial and Sign in, for a visitor. The page leaves it out
+   * and is prerendered that way; a signed-in visitor's own home replaces it in the browser
+   * (`VisitorEntryProvider`, 2026-12 compute pass).
+   */
+  entry?: LandingEntry;
 }
 
 /**
@@ -76,13 +81,14 @@ export interface LandingProps {
  * #670: the page names no price, plan or trial length. Prices live on /pricing, which the site
  * header and the site footer both link to.
  *
- * Static apart from `entry`. The drawing of a live session carries the question's words and
+ * Static: only the first link differs for a signed-in visitor, and the browser swaps it. The drawing of a live session carries the question's words and
  * nothing of its key (`liveClassDemo.ts`).
  */
 export function Landing({ entry }: LandingProps) {
   return (
-    <>
-      <SiteHeader signIn={entry.also !== undefined} />
+    <VisitorEntryProvider initial={entry}>
+      {/* Its Sign in goes once the visitor is known to be signed in (`SignedOutOnly`). */}
+      <SiteHeader />
       <main className="flex-1">
         <section
           aria-labelledby="landing-heading"
@@ -97,14 +103,7 @@ export function Landing({ entry }: LandingProps) {
               Students answer on their phones, and every question is scored like the exam.
             </p>
             <div className="mt-6 flex flex-wrap gap-3 sm:mt-8">
-              <Link href={entry.href} className={PRIMARY}>
-                {entry.label}
-              </Link>
-              {entry.also ? (
-                <Link href={entry.also.href} className={SECONDARY}>
-                  {entry.also.label}
-                </Link>
-              ) : null}
+              <LandingEntryLinks primaryClassName={PRIMARY} secondaryClassName={SECONDARY} />
             </div>
             {/* The student's door: in the first screen of a phone, set apart under a rule. */}
             <div className="mt-6 max-w-md border-t border-rule-strong pt-4 sm:mt-10 sm:pt-5">
@@ -168,7 +167,7 @@ export function Landing({ entry }: LandingProps) {
       </main>
       {/* #269: the teacher and question guides are public. #522: one footer for every public page. */}
       <SiteFooter />
-    </>
+    </VisitorEntryProvider>
   );
 }
 
