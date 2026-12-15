@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { landingEntry } from "./landing";
+import { VISITOR_ENTRY, landingEntry, parseLandingEntry } from "./landing";
 
 describe("landingEntry (#264)", () => {
   // #563: the same account, called what it starts (docs/glossary.md, Free trial).
@@ -73,5 +73,29 @@ describe("afterSignInPath (#363)", () => {
     const { safeNextPath } = await import("./nextPath");
     expect(afterSignInPath(safeNextPath("https://evil.example"), "student")).toBe("/learn");
     expect(afterSignInPath(safeNextPath("//evil.example"), null)).toBe("/welcome");
+  });
+});
+
+describe("the landing entry in the browser (2026-12 compute pass)", () => {
+  it("draws the visitor's entry first", () => {
+    expect(VISITOR_ENTRY).toEqual(landingEntry({ status: "signed_out" }));
+  });
+
+  it("takes back only an entry the server could have named", () => {
+    for (const role of ["instructor", "admin", "student", null] as const) {
+      const entry = landingEntry({ status: "signed_in", role });
+      expect(parseLandingEntry(JSON.parse(JSON.stringify(entry)))).toEqual(entry);
+    }
+    expect(parseLandingEntry(VISITOR_ENTRY)).toEqual(VISITOR_ENTRY);
+    for (const body of [
+      null,
+      "nope",
+      {},
+      { href: "https://evil.example", label: "Go to your quizzes" },
+      { href: "/author", label: "Something else" },
+      { href: "/author", label: "Go to your quizzes", also: { href: "/x", label: "y" } },
+    ]) {
+      expect(parseLandingEntry(body), JSON.stringify(body)).toBeNull();
+    }
   });
 });

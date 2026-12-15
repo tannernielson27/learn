@@ -8,9 +8,7 @@ import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 export function StatusLinks() {
   return (
     <p className="flex flex-wrap gap-x-6">
-      <TextLink prefetch={NO_EMPTY_PREFETCH} href="/">
-        Go to the home page
-      </TextLink>
+      <TextLink href="/">Go to the home page</TextLink>
       <TextLink prefetch={NO_EMPTY_PREFETCH} href="/sign-in">
         Sign in
       </TextLink>

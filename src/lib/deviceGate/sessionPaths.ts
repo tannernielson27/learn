@@ -6,13 +6,14 @@
  *
  * Each entry matches itself and anything under it, as `/x/:path*` does; the exact ones match only
  * themselves.
+ *
+ * Not `/` or `/pricing` (2026-12 compute pass): both are prerendered for a visitor and read no
+ * session, so on staging they get the gate and nothing else.
  */
-const EXACT = ["/", "/pricing", "/learn", "/account", "/sign-in", "/sign-up", "/welcome"];
+const EXACT = ["/learn", "/account", "/sign-in", "/sign-up", "/welcome"];
 const WITH_CHILDREN = ["/author", "/learn", "/account", "/c", "/w", "/b", "/auth", "/gallery"];
 
 export const SESSION_MATCHER = [
-  "/",
-  "/pricing",
   "/author/:path*",
   "/learn",
   "/learn/:path*",

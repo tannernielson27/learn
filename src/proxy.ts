@@ -131,16 +131,14 @@ export async function proxy(request: NextRequest) {
 // Only the routes that care about a session, plus the gallery, which is here for the opposite
 // reason: it is turned away above before any session work happens. The student home and the class
 // invite page (#205) read the session in Server Components, which cannot write the refreshed
-// cookies themselves, so the refresh has to happen here. The landing page (#264) is the same: it
-// reads the session to swap Sign in for the visitor's home. `/` matches the root alone. The
-// account pages (#358) read it too, and `redirectForAccess` already counts /account as protected,
+// cookies themselves, so the refresh has to happen here. The account pages (#358) read it too, and `redirectForAccess` already counts /account as protected,
 // which only works if the proxy runs there. Sign-up and the welcome page (#361) are the same pair:
 // /sign-up reads the session to send a signed-in visitor home, and /welcome is protected.
 // A workspace invitation, /w/<token>, reads the session as the class invite does, and is also
 // here so the proxy can send its Referrer-Policy. A beta pass, /b/<token> (#520), is here for
-// both reasons too. Pricing (#522) reads the session for its one link, as the landing page does;
-// it is not protected, so a signed-out visitor is let straight through. The terms and the privacy
-// policy read nothing and are not here.
+// both reasons too. The landing page and pricing are not here (2026-12 compute pass): both are
+// prerendered for a visitor and read no session, and a signed-in visitor's first link is asked
+// for from the browser (/api/landing-entry). The terms and the privacy policy read nothing either.
 // Never `/api/stripe/webhook` (#518): Stripe calls it with no session, and a redirect would lose
 // the event. Nothing under /api is matched by the first block; keep it that way.
 //
@@ -150,8 +148,6 @@ export async function proxy(request: NextRequest) {
 // must stay the same as SESSION_MATCHER in src/lib/deviceGate/sessionPaths.ts (proxy.test.ts).
 export const config = {
   matcher: [
-    "/",
-    "/pricing",
     "/author/:path*",
     "/learn",
     "/learn/:path*",
