@@ -190,3 +190,62 @@ Tests:
 - `supabase/tests/database/live_private_channel.test.sql` already tests who may read the topic: extend it, do not weaken it.
 
 Counts: `postgres_changes` subscriptions per phone (1 to 0) and per host window (2 to 0); messages per state write (unchanged); extra selects per state change per host window (0 to 1).
+
+**Since this section was written, `main` changed under it.** Read the current code first.
+
+- The phone transport now treats the end of a session as final and closes its channel then.
+- A rejoin now makes one view read, when Realtime's `system` message says the `postgres_changes` subscription is back, with a 3-second fallback. With a broadcast there is no such message: replace that wait and its fallback with one read as soon as the channel has joined, on the first join and on every rejoin. The count of one view read per rejoin must hold.
+- The host console now polls only while answers can land, makes one final ask after a pause or reveal, and closes its channel when it has watched the session end.
+
+## B8: static landing and pricing pages (no migration)
+
+Branch `perf/static-landing`. The owner has approved the one visible change: a signed-in visitor sees the signed-out link for a moment before it swaps.
+
+`/` and `/pricing` are rendered by a function on every view, and the proxy runs for both, only so that one link can differ for a signed-in visitor.
+
+- `src/app/page.tsx:21-22` and `src/app/(site)/pricing/page.tsx:174` read the visitor through `cookies()` and `headers()` (`src/lib/auth/visitor.ts`, `readLandingEntry`; `src/lib/supabase/server.ts:12,15`). That makes both routes dynamic.
+- Both paths are in the proxy matcher (`src/proxy.ts:153-154`) and in `src/lib/deviceGate/sessionPaths.ts`.
+
+Changes:
+
+1. Prerender the signed-out version of both pages, so the build output marks `/` and `/pricing` static. Check the whole page for any other request-time read (prices, feature flags, search params) and keep its result correct.
+2. Put the link that differs in a small client component. After hydration, a signed-in visitor gets the same label and destination they get today. A signed-out visitor, and any crawler, must cost no function call and no proxy call: decide "signed in" in the browser (for example from the presence of the session cookie, if script can see it). Only a visitor who looks signed in may make one small request for their entry. Do not change how sign-in sets or clears cookies. If the browser cannot tell without a change to sign-in, stop and report.
+3. Remove both paths from the proxy matcher and from the device gate's session paths, for production hosts. The staging host is matched whole by its own rule: leave that alone, and check the staging gate still covers both pages.
+4. Links to `/` and `/pricing` were set to `NO_EMPTY_PREFETCH` (`src/components/ui/linkPrefetch.ts`) because the targets were dynamic. They are static now: give those links the default prefetch back and update `linkPrefetch.test.tsx`.
+
+Keep: page content, metadata, headings and every other link exactly as they are for a signed-out visitor.
+
+Tests first:
+
+- The two pages render without reading cookies or headers (a test that fails if the page module reaches `readLandingEntry` or the server client).
+- The client component shows the signed-out link first and the signed-in entry after it learns the visitor is signed in; a signed-out visitor makes no request.
+- The proxy matcher no longer lists the two paths; the staging host still gates them.
+
+Counts for the commit body: build route table before and after (`ƒ /` and `ƒ /pricing` become `○`); function and proxy calls per signed-out view of each page, 1 and 1 before, 0 and 0 after.
+
+Add to the report: how the browser decides the visitor is signed in, and anything a visitor with a pending Terms acceptance sees differently.
+
+## B9: assignment autosave pause (no migration)
+
+Branch `perf/assignment-autosave`. The owner has approved the visible change: the "Saved" note appears later.
+
+A student's assignment answer is saved after every 800 ms pause: one function invocation and one RPC each time (`src/lib/assignments/autosave.ts:57`). There is no save when the page is hidden or left (`src/components/assignments/AttemptPlayer.tsx:130-137`).
+
+Changes:
+
+1. Lengthen the pause from 800 ms to 2,500 ms.
+2. Save at once, without waiting for the pause, when the student moves to another question, and before a submit.
+3. Save at once when the page is hidden or left (`pagehide`, and `visibilitychange` to hidden), with a request that survives the page going away (`fetch` with `keepalive`). Check the save route accepts it as it is. An answer in progress must never be lost because the pause was longer.
+4. The status the student sees keeps the same states in the same order. Only its timing changes.
+
+Do not change the save route, the submit path, scoring, rate-limit thresholds or what is stored. Practice and live sessions are out of scope.
+
+Tests first, with fake timers:
+
+- A burst of changes inside 2.5 s makes one save, carrying the last value.
+- Moving to another question saves at once.
+- Hiding or leaving the page saves at once with `keepalive`, and makes no second save for the same value.
+- Unmounting with a change pending still saves it.
+- A failed save is retried as it is today.
+
+Counts for the commit body: saves for one scripted multi-part answer (for example six changes one second apart, then a move to the next question), before and after.
