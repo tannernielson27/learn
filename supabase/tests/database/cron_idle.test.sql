@@ -361,12 +361,14 @@ select is(
 );
 
 delete from cron.job_run_details;
-insert into cron.job_run_details (jobid, command, status, start_time, end_time)
-select 1, 'select 1', 'succeeded', now() - v.age - interval '1 second', now() - v.age
-  from (values (interval '8 days'), (interval '30 days'), (interval '6 days'), (interval '1 hour'))
-         as v(age);
-insert into cron.job_run_details (jobid, command, status, start_time, end_time)
-values (1, 'select 1', 'running', now() - interval '9 days', null);
+-- Run ids are given: this role may write the table but may not draw from cron.runid_seq.
+insert into cron.job_run_details (runid, jobid, command, status, start_time, end_time)
+select v.runid, 1, 'select 1', 'succeeded', now() - v.age - interval '1 second', now() - v.age
+  from (values (900001, interval '8 days'), (900002, interval '30 days'),
+               (900003, interval '6 days'), (900004, interval '1 hour'))
+         as v(runid, age);
+insert into cron.job_run_details (runid, jobid, command, status, start_time, end_time)
+values (900005, 1, 'select 1', 'running', now() - interval '9 days', null);
 
 do $$
 begin
