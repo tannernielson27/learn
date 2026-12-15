@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAutosaver, type SaveResult, type SaveStatus } from "./autosave";
+import {
+  AUTOSAVE_PAUSE_MS,
+  createAutosaver,
+  type SaveOptions,
+  type SaveResult,
+  type SaveStatus,
+} from "./autosave";
 
 type Answer = { choice: string };
 
@@ -7,17 +13,21 @@ function harness(results: SaveResult[] = []) {
   const sent: [string, string][] = [];
   const statuses: SaveStatus[] = [];
   const replies = [...results];
-  const save = vi.fn(async (itemId: string, response: Answer): Promise<SaveResult> => {
-    sent.push([itemId, response.choice]);
-    return replies.shift() ?? { ok: true };
-  });
+  const keepalive: boolean[] = [];
+  const save = vi.fn(
+    async (itemId: string, response: Answer, options?: SaveOptions): Promise<SaveResult> => {
+      sent.push([itemId, response.choice]);
+      keepalive.push(options?.keepalive ?? false);
+      return replies.shift() ?? { ok: true };
+    },
+  );
   const saver = createAutosaver<Answer>({
     save,
     onStatus: (status) => statuses.push(status),
     debounceMs: 800,
     retryMs: [2000, 5000],
   });
-  return { saver, save, sent, statuses };
+  return { saver, save, sent, statuses, keepalive };
 }
 
 beforeEach(() => {
@@ -90,7 +100,7 @@ describe("createAutosaver", () => {
       onStatus: (status) => statuses.push(status),
     });
     saver.change("item-1", { choice: "a" });
-    await vi.advanceTimersByTimeAsync(800);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
     expect(statuses.at(-1)).toBe("retrying");
     saver.dispose();
   });
@@ -105,7 +115,7 @@ describe("createAutosaver", () => {
     });
     saver.change("item-1", { choice: "a" });
     saver.change("item-2", { choice: "b" });
-    await vi.advanceTimersByTimeAsync(800);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
     expect(reasons.at(-1)).toBe("stopped:closed");
     expect(save).toHaveBeenCalledTimes(1);
     saver.change("item-3", { choice: "c" });
@@ -143,7 +153,7 @@ describe("createAutosaver", () => {
       onStatus: () => {},
     });
     saver.change("item-1", { choice: "a" });
-    await vi.advanceTimersByTimeAsync(800);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
     saver.change("item-1", { choice: "b" });
     const flushed = saver.flush();
     release({ ok: true });
@@ -160,5 +170,193 @@ describe("createAutosaver", () => {
     saver.change("item-1", { choice: "b" });
     await vi.advanceTimersByTimeAsync(5000);
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The compute pass (2026-12, B9): a longer pause, and a save at once whenever the answer could
+ * otherwise be left behind: a move to another question, a submit, the page hidden or left.
+ */
+describe("createAutosaver, the 2.5 s pause and saving at once", () => {
+  function defaults(results: SaveResult[] = []) {
+    const sent: [string, string, boolean][] = [];
+    const statuses: SaveStatus[] = [];
+    const replies = [...results];
+    const save = vi.fn(
+      async (itemId: string, response: Answer, options?: SaveOptions): Promise<SaveResult> => {
+        sent.push([itemId, response.choice, options?.keepalive ?? false]);
+        return replies.shift() ?? { ok: true };
+      },
+    );
+    const saver = createAutosaver<Answer>({ save, onStatus: (status) => statuses.push(status) });
+    return { saver, save, sent, statuses };
+  }
+
+  it("waits 2.5 s by default", () => {
+    expect(AUTOSAVE_PAUSE_MS).toBe(2500);
+  });
+
+  it("makes one save, carrying the last value, for a burst of changes inside 2.5 s", async () => {
+    const { saver, sent, statuses } = defaults();
+    for (const choice of ["a", "b", "c"]) {
+      saver.change("item-1", { choice });
+      await vi.advanceTimersByTimeAsync(700);
+    }
+    saver.change("item-1", { choice: "d" });
+    // 2.1 s of changes, then the pause runs from the last one.
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS - 1);
+    expect(sent).toEqual([]);
+    expect(statuses.at(-1)).toBe("saving");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual([["item-1", "d", false]]);
+    expect(statuses.at(-1)).toBe("saved");
+  });
+
+  it("counts six changes a second apart, then a move: six saves before, one now", async () => {
+    // Before: an 800 ms pause, and a move did not save.
+    const before = harness();
+    for (const choice of ["1", "2", "3", "4", "5", "6"]) {
+      before.saver.change("item-1", { choice });
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(before.sent).toHaveLength(6);
+
+    const { saver, sent } = defaults();
+    for (const choice of ["1", "2", "3", "4", "5", "6"]) {
+      saver.change("item-1", { choice });
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    await saver.saveNow();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([["item-1", "6", false]]);
+  });
+
+  it("saves at once on a move to another question, without waiting for the pause", async () => {
+    const { saver, sent, statuses } = defaults();
+    saver.change("item-1", { choice: "a" });
+    await saver.saveNow();
+    expect(sent).toEqual([["item-1", "a", false]]);
+    expect(statuses).toEqual(["saving", "saved"]);
+    // The pause that was waiting is gone: nothing goes out twice.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(sent).toHaveLength(1);
+    // Nothing waiting, nothing sent.
+    await saver.saveNow();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("leaves a retry's pause standing on a move, and retries as before", async () => {
+    const { saver, sent, statuses } = defaults([{ ok: false, refusal: "failed", final: false }]);
+    saver.change("item-1", { choice: "a" });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
+    expect(statuses.at(-1)).toBe("retrying");
+    await saver.saveNow();
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual([
+      ["item-1", "a", false],
+      ["item-1", "a", false],
+    ]);
+    expect(statuses.at(-1)).toBe("saved");
+  });
+
+  it("saves every waiting answer at once with keepalive when the page is hidden or left", async () => {
+    const { saver, sent, statuses } = defaults();
+    saver.change("item-1", { choice: "a" });
+    saver.change("item-2", { choice: "b" });
+    saver.leave();
+    // Sent in the same tick: a page going away runs no more timers or awaits.
+    expect(sent).toEqual([
+      ["item-1", "a", true],
+      ["item-2", "b", true],
+    ]);
+    // visibilitychange then pagehide: the second finds nothing left to send.
+    saver.leave();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toHaveLength(2);
+    expect(statuses).toEqual(["saving", "saving", "saved"]);
+    expect(saver.hasUnsaved()).toBe(false);
+  });
+
+  it("sends nothing on leaving when nothing is waiting", async () => {
+    const { saver, sent } = defaults();
+    saver.change("item-1", { choice: "a" });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
+    saver.leave();
+    expect(sent).toEqual([["item-1", "a", false]]);
+  });
+
+  it("puts a failed keepalive save back and retries it if the page comes back", async () => {
+    const { saver, sent, statuses } = defaults([{ ok: false, refusal: "failed", final: false }]);
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("retrying");
+    expect(saver.hasUnsaved()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual([
+      ["item-1", "a", true],
+      ["item-1", "a", false],
+    ]);
+    expect(statuses.at(-1)).toBe("saved");
+  });
+
+  it("does not put back a failed keepalive save over a newer answer", async () => {
+    const { saver, sent } = defaults([{ ok: false, refusal: "failed", final: false }]);
+    saver.change("item-1", { choice: "old" });
+    saver.leave();
+    saver.change("item-1", { choice: "new" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual([
+      ["item-1", "old", true],
+      ["item-1", "new", false],
+    ]);
+  });
+
+  it("stops on a final refusal from a keepalive save", async () => {
+    const { saver, sent, statuses } = defaults([{ ok: false, refusal: "closed", final: true }]);
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("stopped");
+    saver.change("item-1", { choice: "b" });
+    saver.leave();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("waits for keepalive saves on their way before a submit says all is saved", async () => {
+    let release: (value: SaveResult) => void = () => {};
+    const sent: string[] = [];
+    const saver = createAutosaver<Answer>({
+      save: (_itemId, response) => {
+        sent.push(response.choice);
+        return new Promise<SaveResult>((resolve) => {
+          release = resolve;
+        });
+      },
+      onStatus: () => {},
+    });
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    expect(saver.hasUnsaved()).toBe(true);
+    let done = false;
+    const flushed = saver.flush().then((value) => {
+      done = true;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(false);
+    release({ ok: true });
+    expect(await flushed).toBe(true);
+    expect(sent).toEqual(["a"]);
+  });
+
+  it("still saves a pending change when flushed on unmount, then disposed", async () => {
+    const { saver, sent } = defaults();
+    saver.change("item-1", { choice: "a" });
+    await saver.flush().finally(() => saver.dispose());
+    expect(sent).toEqual([["item-1", "a", false]]);
   });
 });
