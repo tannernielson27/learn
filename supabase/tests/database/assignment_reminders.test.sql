@@ -407,8 +407,10 @@ select is(
 -- The pg_cron entry point, on a project that is not set up
 -- ---------------------------------------------------------------------------
 
+-- Nothing is due here, so since 20261215010000 it answers 'idle' before it looks for either
+-- (cron_idle.test.sql covers the ticks that have work).
 select ok(
-  private.call_reminder_route() in ('no_pg_net', 'no_vault', 'not_configured'),
+  private.call_reminder_route() in ('idle', 'no_pg_net', 'no_vault', 'not_configured'),
   'without pg_net or the Vault secrets, the cron function does nothing and raises nothing'
 );
 
