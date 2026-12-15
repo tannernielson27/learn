@@ -196,7 +196,7 @@ vi.mock("@/lib/authoring/libraryData", async (original) => ({
     folders: state.library.folders,
     quizzes: state.banks,
   }),
-  quizLibraryTrail: async () => state.libraryTrail,
+  libraryTrailOf: async () => state.libraryTrail,
 }));
 vi.mock("@/lib/authoring/quizMoveData", async (original) => ({
   ...(await original<typeof import("@/lib/authoring/quizMoveData")>()),

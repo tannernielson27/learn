@@ -62,7 +62,7 @@ import {
   parseFolderView,
   type FolderView,
 } from "@/lib/authoring/folders";
-import { quizLibraryTrail } from "@/lib/authoring/libraryData";
+import { libraryTrailOf, readQuizRow } from "@/lib/authoring/libraryData";
 import { newQuizName, staysBehind } from "@/lib/authoring/quizMove";
 import { readMoveContext } from "@/lib/authoring/quizMoveData";
 import { isUuid } from "@/lib/authoring/ids";
@@ -139,12 +139,13 @@ export default async function BankPage({
   // perf-audit #13: the quiz row, its folders and the reads that do not depend on the view all
   // start together. Each is a read of this quiz under RLS, so for a quiz this author cannot see
   // they find nothing; the row is still awaited first, so that quiz is a 404 as before.
-  const bankRead = supabase.from("item_banks").select("id, name").eq("id", bankId).maybeSingle();
+  // The row is read once: the breadcrumbs take its library folder rather than reading it again.
+  const bankRead = readQuizRow(supabase, bankId);
   // #411: a quiz offers folders inside it only if it already has one. Without any, every view is
   // the whole quiz, so a stale "Not in a folder" link still lists everything.
   const foldersRead = listFolders(supabase, bankId);
   const besideFolders = Promise.all([
-    quizLibraryTrail(supabase, bankId),
+    bankRead.then((row) => (row ? libraryTrailOf(supabase, row.library_folder_id) : [])),
     listBankShares(supabase, bankId),
     listClasses(supabase),
     readMoveContext(supabase, bankId),
@@ -169,7 +170,7 @@ export default async function BankPage({
   // Awaited below; this only keeps a failure from going unobserved if the page stops first.
   foldersRead.catch(() => undefined);
   besideFolders.catch(() => undefined);
-  const { data: bank } = await bankRead;
+  const bank = await bankRead;
   if (!bank) notFound();
 
   const folders = await foldersRead;

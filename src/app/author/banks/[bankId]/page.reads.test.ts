@@ -11,7 +11,7 @@ const BANK = "00000000-0000-4000-8000-0000000000b1";
 const FOLDER = "00000000-0000-4000-8000-0000000000f1";
 
 let rt = roundTrips();
-let bankRow: { id: string; name: string } | null;
+let bankRow: { id: string; name: string; library_folder_id?: string | null } | null;
 let folders: { id: string; parentId: string | null; name: string }[];
 const listed: unknown[][] = [];
 
@@ -24,11 +24,28 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
+const LIBRARY_FOLDER = "00000000-0000-4000-8000-0000000000e1";
+const columns: Record<string, string[]> = {};
+
 const supabase = {
   from: (table: string) => {
     const builder: Record<string, unknown> = {};
-    for (const step of ["select", "eq"]) builder[step] = () => builder;
+    for (const step of ["eq", "order", "limit"]) builder[step] = () => builder;
+    builder.select = (selected: string) => {
+      (columns[table] ??= []).push(selected);
+      return builder;
+    };
     builder.maybeSingle = () => rt.trip(table, () => ({ data: bankRow, error: null }));
+    // The library's folders, for the quiz's breadcrumbs (`libraryTrailOf` runs for real).
+    if (table === "library_folders") {
+      builder.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
+        rt
+          .trip(table, () => ({
+            data: [{ id: LIBRARY_FOLDER, parent_id: null, name: "Med-Surg", item_banks: [] }],
+            error: null,
+          }))
+          .then(resolve, reject);
+    }
     return builder;
   },
 };
@@ -40,9 +57,6 @@ vi.mock("@/lib/ai/config", () => ({ aiImportEnabled: () => false }));
 vi.mock("@/lib/aiImport/upload/access", () => ({ workspaceEnabled: async () => false }));
 vi.mock("@/lib/authoring/folderData", () => ({
   listFolders: () => rt.trip("folders", () => folders),
-}));
-vi.mock("@/lib/authoring/libraryData", () => ({
-  quizLibraryTrail: () => rt.trip("libraryTrail", []),
 }));
 vi.mock("@/lib/supabase/practiceShares", () => ({
   listBankShares: () => rt.trip("shares", []),
@@ -104,8 +118,9 @@ const render = (query: Record<string, string> = {}) =>
 
 beforeEach(() => {
   rt = roundTrips();
-  bankRow = { id: BANK, name: "Cardiac week" };
+  bankRow = { id: BANK, name: "Cardiac week", library_folder_id: LIBRARY_FOLDER };
   folders = [];
+  for (const table of Object.keys(columns)) delete columns[table];
   listed.length = 0;
 });
 
@@ -114,22 +129,27 @@ describe("the quiz page's round trips (perf-audit #13)", () => {
     const result = await render();
     expect(result.ok).toBe(true);
     expect(rt.waveOf("auth")).toBe(1);
-    for (const read of [
-      "item_banks",
-      "folders",
-      "libraryTrail",
-      "shares",
-      "classes",
-      "moveContext",
-      "results",
-    ]) {
+    for (const read of ["item_banks", "folders", "shares", "classes", "moveContext", "results"]) {
       expect(rt.waveOf(read)).toBe(2);
     }
-    for (const read of ["items", "caseStudies", "taggedRows"]) expect(rt.waveOf(read)).toBe(3);
+    // The breadcrumbs' library folders need the quiz row's folder, so they start beside the list.
+    for (const read of ["items", "caseStudies", "taggedRows", "library_folders"]) {
+      expect(rt.waveOf(read)).toBe(3);
+    }
     expect(result.waves).toBe(3);
     // Each read once: #617's results are one read for the whole quiz, not one per question.
     expect(rt.log).toHaveLength(11);
     expect(rt.log.filter((trip) => trip.name === "results")).toHaveLength(1);
+  });
+
+  it("reads the quiz row once, for the page and its breadcrumbs (compute 2026-12)", async () => {
+    const result = await render();
+    expect(result.ok).toBe(true);
+    // Before: the page read id and name, then the breadcrumbs read the row again for its folder.
+    expect(rt.log.filter((trip) => trip.name === "item_banks")).toHaveLength(1);
+    expect(columns.item_banks).toEqual(["id, name, library_folder_id"]);
+    // The breadcrumbs still name the folder the quiz sits in.
+    expect(JSON.stringify(result.ok && result.value)).toContain("Med-Surg");
   });
 
   it("does not wait on the results to draw the list: they stream in (#617)", async () => {

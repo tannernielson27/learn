@@ -13,6 +13,7 @@ import {
 } from "./bankSearch";
 import type { FolderView } from "./folders";
 import { hasMatch, splitHighlight, type Segment } from "./highlight";
+import { ITEM_ROW_COLUMNS, settledQuizItemRows } from "./quizItemRows";
 import { sharedWarningCounts, type WarningCountStore } from "./sharedWarningCounts";
 import { stemExcerpt } from "./stemExcerpt";
 import { storedWarningCount } from "./storedWarnings";
@@ -67,13 +68,6 @@ export interface ItemPage {
   page: number;
   pageCount: number;
 }
-
-/**
- * The columns a warning count is worked out from: the whole item, key and rationale included. They
- * are read on the server only, and only the count leaves this module.
- */
-const ITEM_ROW_COLUMNS =
-  "id, type, cjmm_step, tags, version, content, answer_key, rationale, scoring";
 
 /**
  * How far Has warnings looks down a filtered list. Warnings cannot be asked of the database, so the
@@ -142,6 +136,7 @@ export async function listItems(
   if (error) throw new AuthoringDataError("Questions could not be loaded.");
   const counts = await warningCounts(
     client,
+    bankId,
     data.map((item) => item.id),
   );
   const rows = data.map((item): ItemSummary => ({
@@ -176,22 +171,44 @@ export async function listItems(
  * Each listed item's quality warning count, worked out here on the server from whole rows under
  * RLS. The rows, key and rationale included, never leave this function; only the counts do.
  */
-async function warningCounts(client: Client, ids: string[]): Promise<Map<string, number>> {
-  return requestWarningCounts(client)(ids);
+async function warningCounts(
+  client: Client,
+  bankId: string,
+  ids: string[],
+): Promise<Map<string, number>> {
+  return requestWarningCounts(client)(bankId, ids);
 }
 
 /**
  * The item list and the tag counts run side by side and mostly list the same items, so one request
  * reads and judges each row once, through a store per client. React's `cache` keeps it for the
- * current server request only; outside a render every call gets a fresh store, as before.
+ * current server request only; outside a render every call gets a fresh store, as before. Where the
+ * same request already reads the whole quiz (the quiz page's results), the rows come from that read
+ * and only the rows it did not return are read by id; if it fails, they are all read by id.
  */
 const requestWarningCounts = cache((client: Client) => {
   const store: WarningCountStore = new Map();
-  return (ids: string[]) =>
+  return (bankId: string, ids: string[]) =>
     sharedWarningCounts(store, ids, async (missing) => {
-      const { data, error } = await client.from("items").select(ITEM_ROW_COLUMNS).in("id", missing);
+      const counts = new Map<string, number>();
+      let rest = missing;
+      // Only a read that has already finished: the list paints before the results, so it never
+      // waits on the larger read.
+      const quiz = settledQuizItemRows(client, bankId);
+      if (quiz) {
+        const rows = new Map(quiz.map((row) => [row.id, row]));
+        rest = [];
+        for (const id of missing) {
+          const row = rows.get(id);
+          if (row) counts.set(id, storedWarningCount(row));
+          else rest.push(id);
+        }
+      }
+      if (rest.length === 0) return counts;
+      const { data, error } = await client.from("items").select(ITEM_ROW_COLUMNS).in("id", rest);
       if (error) throw new AuthoringDataError("Questions could not be loaded.");
-      return new Map(data.map((row) => [row.id, storedWarningCount(row)]));
+      for (const row of data) counts.set(row.id, storedWarningCount(row));
+      return counts;
     });
 });
 
@@ -245,6 +262,7 @@ export async function listTaggedRows(
   if (error || scan.error) throw new AuthoringDataError("Tags could not be loaded.");
   const counts = await warningCounts(
     client,
+    bankId,
     scan.data.map((item) => item.id),
   );
   return data.map((row) => ({

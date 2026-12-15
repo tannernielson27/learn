@@ -115,20 +115,42 @@ export async function readLibrary(client: Client, view: LibraryView): Promise<Li
   };
 }
 
+/** The quiz row the quiz page draws: its name, and the library folder its breadcrumbs start from. */
+export interface QuizRow {
+  id: string;
+  name: string;
+  library_folder_id: string | null;
+}
+
 /**
- * The library folders a quiz sits in, from the top down, for its breadcrumbs. Empty for a quiz in
- * no folder, and for anything that cannot be read: a breadcrumb is never worth failing a page.
+ * The quiz page's one read of its quiz row, under RLS: null for a quiz this author cannot see, or
+ * one that cannot be read. A database without library folders yet reads the row without them, so
+ * the page still draws, with no breadcrumbs, as it did before.
  */
-export async function quizLibraryTrail(client: Client, bankId: string): Promise<FolderRow[]> {
-  const { data: bank, error } = await client
+export async function readQuizRow(client: Client, bankId: string): Promise<QuizRow | null> {
+  const { data, error } = await client
     .from("item_banks")
-    .select("library_folder_id")
+    .select("id, name, library_folder_id")
     .eq("id", bankId)
     .maybeSingle();
-  if (error || !bank?.library_folder_id) return [];
+  if (!isMissingSchemaError(error)) return data ?? null;
+  const plain = await client.from("item_banks").select("id, name").eq("id", bankId).maybeSingle();
+  return plain.data ? { ...plain.data, library_folder_id: null } : null;
+}
+
+/**
+ * The library folders a quiz sits in, from the top down, for its breadcrumbs, from the library
+ * folder on its row (`readQuizRow`), so the row is not read again. Empty for a quiz in no folder,
+ * and for anything that cannot be read: a breadcrumb is never worth failing a page.
+ */
+export async function libraryTrailOf(
+  client: Client,
+  libraryFolderId: string | null,
+): Promise<FolderRow[]> {
+  if (!libraryFolderId) return [];
   const folders = await readFolders(client);
   if (folders.error) return [];
-  return folderTrail(folderRows(folders.data), bank.library_folder_id);
+  return folderTrail(folderRows(folders.data), libraryFolderId);
 }
 
 export interface NewLibraryFolder {
