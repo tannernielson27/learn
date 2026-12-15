@@ -39,6 +39,8 @@ function newRequest() {
 
 let claims: Record<string, unknown> | null;
 let profile: { org_id: string | null; role: string | null; display_name?: string | null } | null;
+/** Each user's own row, by id; a user not here has `profile`. */
+let profilesById: Record<string, NonNullable<typeof profile>> = {};
 /** Columns the database does not have yet: a read naming one fails, as PostgREST's 42703 does. */
 let missing: string[] = [];
 const getClaims = vi.fn(async () => ({ data: claims ? { claims } : null }));
@@ -53,7 +55,7 @@ const createClient = vi.fn(async () => ({
           if (missing.some((name) => columns.includes(name))) {
             return { data: null, error: { code: "42703" } };
           }
-          return { data: profile, error: null };
+          return { data: profilesById[value] ?? profile, error: null };
         },
       }),
     }),
@@ -71,7 +73,7 @@ vi.mock("next/navigation", () => ({
 
 const { authorForRoute, requireAuthor } = await import("@/lib/authoring/session");
 const { readViewer, requireStudent } = await import("@/lib/classes/viewer");
-const { OWN_PROFILE_COLUMNS } = await import("./ownProfile");
+const { OWN_PROFILE_COLUMNS, readOwnProfileRow } = await import("./ownProfile");
 
 const USER = "00000000-0000-4000-8000-0000000000aa";
 const ORG = "00000000-0000-4000-8000-000000000001";
@@ -80,6 +82,7 @@ beforeEach(() => {
   newRequest();
   vi.clearAllMocks();
   missing = [];
+  profilesById = {};
   claims = { sub: USER, email: "person@example.test" };
   profile = { org_id: ORG, role: "instructor", display_name: "Sam Lee" };
 });
@@ -167,5 +170,52 @@ describe("one own-profile read per request (compute pass 2026-12)", () => {
       "id",
       USER,
     );
+  });
+});
+
+describe("the request-scoped cache keeps each row to its own user and request (compute pass 2026-12)", () => {
+  const OTHER = "00000000-0000-4000-8000-0000000000bb";
+
+  it("two users in sequence each get their own profile row", async () => {
+    profilesById = {
+      [USER]: { org_id: ORG, role: "instructor", display_name: "Sam Lee" },
+      [OTHER]: { org_id: ORG, role: "student", display_name: "Kim Park" },
+    };
+    expect(await readViewer()).toMatchObject({ userId: USER, displayName: "Sam Lee" });
+
+    newRequest();
+    claims = { sub: OTHER, email: "other@example.test" };
+    expect(await readViewer()).toMatchObject({
+      userId: OTHER,
+      role: "student",
+      displayName: "Kim Park",
+    });
+    await expect(requireAuthor("/author")).rejects.toThrow("redirect:/learn");
+    expect(profileReads).toHaveBeenCalledTimes(2);
+    expect(profileReads).toHaveBeenLastCalledWith("profiles", OWN_PROFILE_COLUMNS, "id", OTHER);
+  });
+
+  it("two requests by the same user each read the row afresh", async () => {
+    expect(await readViewer()).toMatchObject({ displayName: "Sam Lee" });
+
+    newRequest();
+    profile = { org_id: ORG, role: "instructor", display_name: "Sam Lee-Park" };
+    expect(await readViewer()).toMatchObject({ userId: USER, displayName: "Sam Lee-Park" });
+    expect(profileReads).toHaveBeenCalledTimes(2);
+  });
+
+  it("within one request, the own-profile read is keyed on the user as well as the client", async () => {
+    profilesById = {
+      [USER]: { org_id: ORG, role: "instructor", display_name: "Sam Lee" },
+      [OTHER]: { org_id: ORG, role: "student", display_name: "Kim Park" },
+    };
+    const client = (await createClient()) as never;
+    const [mine, theirs] = await Promise.all([
+      readOwnProfileRow(client, USER),
+      readOwnProfileRow(client, OTHER),
+    ]);
+    expect(mine).toMatchObject({ ok: true, row: { display_name: "Sam Lee" } });
+    expect(theirs).toMatchObject({ ok: true, row: { display_name: "Kim Park" } });
+    expect(profileReads).toHaveBeenCalledTimes(2);
   });
 });

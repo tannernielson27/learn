@@ -82,11 +82,21 @@ const ROWS: Record<string, unknown> = {
   access_grants: [],
 };
 
+/** Who the request's token names: null for a signed-out request. */
+let signedInAs: string | null = USER;
+/** Each user's own profile row, by id; a user not here has the row in `ROWS`. */
+let profilesById: Record<string, unknown> = {};
+
 /** Any query on any table: one trip when awaited, named for the table. */
 function query(table: string) {
   let columns = "";
+  let id: unknown;
+  const row = () =>
+    table === "profiles" && typeof id === "string" && id in profilesById
+      ? profilesById[id]
+      : (ROWS[table] ?? null);
   const answer = () =>
-    rt.trip(`${table}${columns ? `(${columns})` : ""}`, { data: ROWS[table] ?? null, error: null });
+    rt.trip(`${table}${columns ? `(${columns})` : ""}`, () => ({ data: row(), error: null }));
   const builder: Record<string, unknown> = {
     select: (picked: string) => {
       columns = picked;
@@ -97,7 +107,11 @@ function query(table: string) {
     then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
       answer().then(resolve, reject),
   };
-  for (const step of ["eq", "in", "is", "order", "limit", "not", "neq", "gte", "lte"]) {
+  builder.eq = (column: string, value: unknown) => {
+    if (column === "id") id = value;
+    return builder;
+  };
+  for (const step of ["in", "is", "order", "limit", "not", "neq", "gte", "lte"]) {
     builder[step] = () => builder;
   }
   return builder;
@@ -105,7 +119,9 @@ function query(table: string) {
 const supabase = {
   auth: {
     getClaims: () =>
-      rt.trip("claims", { data: { claims: { sub: USER, email: "sam@example.test" } } }),
+      rt.trip("claims", () => ({
+        data: signedInAs ? { claims: { sub: signedInAs, email: "sam@example.test" } } : null,
+      })),
   },
   from: query,
   rpc: (name: string) =>
@@ -151,6 +167,7 @@ vi.mock("@/app/live/actions", () => ({ startLiveSession: action() }));
 
 const { default: AuthorLayout } = await import("./layout");
 const { default: AuthorHomePage } = await import("./page");
+const { readViewer } = await import("@/lib/classes/viewer");
 
 /** One request: the layout and the library home, rendered together. */
 const render = () =>
@@ -168,9 +185,20 @@ const SHELL = ["claims", "profiles", "workspace_access", "is_platform_owner"];
 const shellWaves = () =>
   Math.max(...SHELL.map((name) => rt.log.find((trip) => trip.name.startsWith(name))?.wave ?? 0));
 
+/** The layout alone, as for a request the page itself turns away. */
+const renderLayout = () => rt.run(() => AuthorLayout({ children: null } as never));
+
+function enforceBilling() {
+  vi.stubEnv("BILLING_ENFORCED", "true");
+  vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_shell");
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", "whsec_shell");
+}
+
 beforeEach(() => {
   newRequest();
   rt = roundTrips();
+  signedInAs = USER;
+  profilesById = {};
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -206,5 +234,56 @@ describe("a teacher request's shell reads (compute pass 2026-12)", () => {
     expect(profileReads()).toHaveLength(1);
     expect(result.waves).toBe(3);
     expect(rt.log).toHaveLength(9);
+  });
+});
+
+describe("who the shell reads for (compute pass 2026-12)", () => {
+  it("a signed-out request makes no billing read, no owner check and no profile read", async () => {
+    enforceBilling();
+    signedInAs = null;
+    const result = await renderLayout();
+    expect(result.ok).toBe(true);
+    expect(rt.log.map((trip) => trip.name)).toEqual(["claims"]);
+    expect(rt.waveOf("workspace_access")).toBeUndefined();
+    expect(rt.waveOf("is_platform_owner")).toBeUndefined();
+  });
+
+  it("a student makes no billing read", async () => {
+    enforceBilling();
+    profilesById = { [USER]: { ...PROFILE, role: "student", display_name: "Ana Ruiz" } };
+    const result = await renderLayout();
+    expect(result.ok).toBe(true);
+    expect(rt.waveOf("workspace_access")).toBeUndefined();
+    expect(profileReads()).toHaveLength(1);
+  });
+
+  it("two users in sequence each get their own profile row", async () => {
+    const OTHER = "00000000-0000-4000-8000-0000000000bb";
+    profilesById = {
+      [USER]: { ...PROFILE, display_name: "Sam Lee" },
+      [OTHER]: { ...PROFILE, display_name: "Kim Park" },
+    };
+    expect((await render()).ok).toBe(true);
+    expect(await readViewer()).toMatchObject({ userId: USER, displayName: "Sam Lee" });
+
+    newRequest();
+    rt = roundTrips();
+    signedInAs = OTHER;
+    expect((await render()).ok).toBe(true);
+    expect(profileReads()).toHaveLength(1);
+    expect(await readViewer()).toMatchObject({ userId: OTHER, displayName: "Kim Park" });
+  });
+
+  it("two requests by the same user each read the row afresh", async () => {
+    profilesById = { [USER]: { ...PROFILE, display_name: "Sam Lee" } };
+    expect((await render()).ok).toBe(true);
+    expect(await readViewer()).toMatchObject({ displayName: "Sam Lee" });
+
+    newRequest();
+    rt = roundTrips();
+    profilesById = { [USER]: { ...PROFILE, display_name: "Sam Lee-Park" } };
+    expect((await render()).ok).toBe(true);
+    expect(profileReads()).toHaveLength(1);
+    expect(await readViewer()).toMatchObject({ displayName: "Sam Lee-Park" });
   });
 });
