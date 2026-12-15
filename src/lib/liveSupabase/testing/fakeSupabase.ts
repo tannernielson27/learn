@@ -477,6 +477,12 @@ export class FakeSupabase {
     this.syncPresence(channel.topic);
   }
 
+  /** How many channels on `topic` are open for sockets of `role`, for tests that close them. */
+  openChannels(topic: string, role: FakeIdentity["role"]): number {
+    return [...this.channels].filter((channel) => channel.topic === topic && channel.role === role)
+      .length;
+  }
+
   presenceFor(topic: string): Map<string, Row[]> {
     let held = this.presence.get(topic);
     if (!held) {

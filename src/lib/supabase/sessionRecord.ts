@@ -118,6 +118,14 @@ const CACHE_LIMIT = 500;
  */
 const cached = new Map<string, SessionRecords>();
 
+/**
+ * Reads not yet answered, by session id (compute pass 2026-12). A class's phones ask for the view
+ * in the same instant, so on a cold instance every one of them would miss `cached` and read the
+ * same row; instead they all wait on the first one's read. It is dropped the moment it settles,
+ * whatever the answer, so a read that failed or threw is never handed to a later call.
+ */
+const inFlight = new Map<string, Promise<SessionRecordRead>>();
+
 /** `loadSessionRecord`, remembered for the life of the process. */
 export async function readCachedSessionRecord(
   client: Client,
@@ -125,6 +133,19 @@ export async function readCachedSessionRecord(
 ): Promise<SessionRecordRead> {
   const held = cached.get(sessionId);
   if (held !== undefined) return { ok: true, ...held, found: true };
+  const pending = inFlight.get(sessionId);
+  if (pending !== undefined) return pending;
+  const reading = loadAndKeep(client, sessionId);
+  inFlight.set(sessionId, reading);
+  try {
+    return await reading;
+  } finally {
+    // Only this read's own entry: `forgetSessionRecords` may have dropped it and a newer one begun.
+    if (inFlight.get(sessionId) === reading) inFlight.delete(sessionId);
+  }
+}
+
+async function loadAndKeep(client: Client, sessionId: string): Promise<SessionRecordRead> {
   const read = await loadSessionRecord(client, sessionId);
   if (read.ok && read.found) {
     if (cached.size >= CACHE_LIMIT) {
@@ -136,7 +157,8 @@ export async function readCachedSessionRecord(
   return read;
 }
 
-/** Forgets every record read. For the tests, which share this module. */
+/** Forgets every record read, and every read in flight. For the tests, which share this module. */
 export function forgetSessionRecords(): void {
   cached.clear();
+  inFlight.clear();
 }
