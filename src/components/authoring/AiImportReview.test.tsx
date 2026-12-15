@@ -166,6 +166,8 @@ describe("AiImportReview (#346)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("import-button").textContent).toBe("Import 4 questions"),
     );
+    // Each action's response carries the page drawn again: one server render per click, not two.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("says when another tab changed the question first", async () => {
@@ -209,7 +211,8 @@ describe("AiImportReview (#346)", () => {
       "href",
       `/author/banks/${BANK}?status=draft`,
     );
-    expect(refresh).toHaveBeenCalled();
+    // The action's response carries the page drawn again: one server render, not two.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("keeps the review and says why when the import is refused", async () => {

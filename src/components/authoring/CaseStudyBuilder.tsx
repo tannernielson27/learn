@@ -187,8 +187,8 @@ export function CaseStudyBuilder({
     try {
       const result = await publish();
       if (result.ok) {
+        // The action revalidates this page, so its response carries the page drawn again.
         setNotice({ kind: "published" });
-        router.refresh();
       } else {
         setNotice({ kind: "publishFailed", error: result.error, blockers: result.blockers ?? [] });
       }
