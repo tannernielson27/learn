@@ -13,7 +13,7 @@ import {
 } from "./bankSearch";
 import type { FolderView } from "./folders";
 import { hasMatch, splitHighlight, type Segment } from "./highlight";
-import { ITEM_ROW_COLUMNS, startedQuizItemRows } from "./quizItemRows";
+import { ITEM_ROW_COLUMNS, settledQuizItemRows } from "./quizItemRows";
 import { sharedWarningCounts, type WarningCountStore } from "./sharedWarningCounts";
 import { stemExcerpt } from "./stemExcerpt";
 import { storedWarningCount } from "./storedWarnings";
@@ -192,7 +192,9 @@ const requestWarningCounts = cache((client: Client) => {
     sharedWarningCounts(store, ids, async (missing) => {
       const counts = new Map<string, number>();
       let rest = missing;
-      const quiz = await startedQuizItemRows(client, bankId)?.catch(() => null);
+      // Only a read that has already finished: the list paints before the results, so it never
+      // waits on the larger read.
+      const quiz = settledQuizItemRows(client, bankId);
       if (quiz) {
         const rows = new Map(quiz.map((row) => [row.id, row]));
         rest = [];

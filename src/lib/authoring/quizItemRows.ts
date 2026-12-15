@@ -26,6 +26,12 @@ const requestReads = cache((client: Client) => {
   return new Map<string, Promise<QuizItemRow[]>>();
 });
 
+/** The same request's whole-quiz reads that have already returned their rows, by quiz id. */
+const requestSettled = cache((client: Client) => {
+  void client; // the key: one map per request's client
+  return new Map<string, QuizItemRow[]>();
+});
+
 /**
  * Every question row in the quiz as it is now, archived ones and case study steps included, under
  * RLS. Read once per request: a second ask in the same render gets the same read.
@@ -41,6 +47,7 @@ export function readQuizItemRows(client: Client, bankId: string): Promise<QuizIt
       .eq("bank_id", bankId)
       .limit(QUIZ_ITEMS_LIMIT);
     if (error || !data) throw new Error("could not read the quiz's questions");
+    requestSettled(client).set(bankId, data);
     return data;
   })();
   // Whoever started it awaits it; this only keeps a failure from going unobserved here.
@@ -50,13 +57,11 @@ export function readQuizItemRows(client: Client, bankId: string): Promise<QuizIt
 }
 
 /**
- * The whole-quiz read this request has already started, if any, so a reader of some of its rows
- * can take them from it instead of reading them again. Never starts one: a page that does not read
- * the whole quiz keeps reading only the rows it needs.
+ * The rows of a whole-quiz read this request has already finished, if any, so a reader of some of
+ * its rows can take them from it instead of reading them again. Never starts a read and never
+ * waits on one: a read still in flight, or one that failed, gives `undefined`, and the caller reads
+ * the rows it needs itself, so it is never held up by the larger read.
  */
-export function startedQuizItemRows(
-  client: Client,
-  bankId: string,
-): Promise<QuizItemRow[]> | undefined {
-  return requestReads(client).get(bankId);
+export function settledQuizItemRows(client: Client, bankId: string): QuizItemRow[] | undefined {
+  return requestSettled(client).get(bankId);
 }
