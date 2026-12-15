@@ -400,6 +400,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     if (error) throw new Error("The session could not be read.");
     // A session the host cannot see reads as gone, exactly like the authoring functions.
     if (!data) throw new LiveSessionError("not_open");
+    const before = roomFacts(state);
     code = data.code;
     mode = data.mode;
     itemIds = Array.isArray(data.item_set) ? (data.item_set as string[]) : [];
@@ -417,6 +418,9 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       // #185: a student-paced room says so, and the reducer refuses its per-item moves.
       data.mode,
     );
+    // The room has moved, paused or shown its answer since the shared read began: an ask after
+    // this reads afresh rather than reusing rows from before the change (#726).
+    if (roomFacts(state) !== before) lastRead = null;
   }
 
   /**
@@ -445,6 +449,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       await readSession();
     } catch {
       state = guess;
+      lastRead = null;
     }
     return state;
   }
@@ -538,8 +543,13 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     if (state.position === null || current === null) return null;
     const position = state.position;
     const item = current;
-    // A failed read counts as nobody yet, as it always has: a tally is not worth an error.
-    const marks = (await responsesFor("aggregate", position, item)) ?? [];
+    const read = await responsesFor("aggregate", position, item);
+    // While answers can land, a failed read counts as nobody yet, as it always has: a tally is not
+    // worth an error, and the next tick corrects it. Once they cannot (paused, or the answer
+    // showing), the console asks only until a read lands, so a failure is null: it keeps the count
+    // it holds and asks again (#726).
+    if (read === null && (state.status !== "running" || state.reveal)) return null;
+    const marks = read ?? [];
     let fullMarks = 0;
     let partialMarks = 0;
     let noMarks = 0;

@@ -20,8 +20,8 @@ interface Held {
  * Results about an item the room has left are dropped rather than drawn under the next one.
  *
  * It polls only while `collecting`: paused, or with the answer showing, the database refuses
- * every answer, so it asks once on getting there and then nothing until the room moves on (compute
- * pass 2026-12).
+ * every answer, so it asks once on getting there — again on the cadence until one read lands (#726)
+ * — and then nothing until the room moves on (compute pass 2026-12).
  *
  * The console's results panel and the projector's reveal both read this.
  */
@@ -38,13 +38,14 @@ export function useRoomResults(
   useEffect(() => {
     if (!active) return;
     let watching = true;
-    const askNow = () => {
-      void ask()
+    // Landed when it has results to show: null is a read that failed (#726).
+    const askNow = () =>
+      ask()
         .then((distribution) => {
           if (watching) setHeld(keepSame<Held>({ position, distribution }));
+          return distribution !== null;
         })
-        .catch(() => {});
-    };
+        .catch(() => false);
     const stop = pollOrAskOnce(askNow, intervalMs, collecting);
     return () => {
       watching = false;

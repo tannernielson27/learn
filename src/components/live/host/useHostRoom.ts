@@ -30,7 +30,8 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
  * (#197), so the panel does not double it. It runs only while answers are coming in: a lobby and
  * an ended room ask for nothing, and a paused room or one whose answer is showing — where the
  * database refuses every answer (`record_session_response`) — asks once on getting there, so the
- * last number is right, and then nothing until it moves on (compute pass 2026-12).
+ * last number is right (again on the cadence until one read lands, #726), and then nothing until it
+ * moves on (compute pass 2026-12).
  */
 export const TALLY_INTERVAL_MS = 3_000;
 
@@ -258,21 +259,23 @@ export function useHostRoom({
    * because nothing is pushed while an item is being answered (ADR 0002). An ask that fails is
    * simply not repeated until the next tick: a count that stops moving for three seconds is not
    * worth an error on a projector. A hidden tab asks nothing, and asks at once when it comes
-   * back (#323). Paused or with the answer showing, it asks once and stops (see
-   * `TALLY_INTERVAL_MS`).
+   * back (#323). Paused or with the answer showing, it asks until one read lands and then stops
+   * (see `TALLY_INTERVAL_MS`; #726).
    */
   useEffect(() => {
     if (!onAnItem) return;
     let watching = true;
-    const ask = () => {
+    // Landed when it has a tally: null is a read that failed once answers cannot land (#726).
+    const ask = async () => {
       const console_ = transport.current;
-      if (console_ === null) return;
-      void console_
+      if (console_ === null) return false;
+      return console_
         .aggregate()
         .then((aggregate) => {
           if (watching) hearTally(aggregate);
+          return aggregate !== null;
         })
-        .catch(() => {});
+        .catch(() => false);
     };
     const stop = pollOrAskOnce(ask, tallyIntervalMs, collecting);
     return () => {

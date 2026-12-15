@@ -203,4 +203,32 @@ describe("one read of session_responses per host tick (#197)", () => {
     expect(reads).toEqual(["participant_id, item_position"]);
     expect(progress?.answered).toEqual([2, 0, 0]);
   });
+
+  it("reads afresh for an ask after the room pauses, not the read begun before it (#726)", async () => {
+    const { live, host, reads } = await answeredRoom();
+    // The tick's tally reads, and the results panel has not asked yet.
+    expect(await host.aggregate()).toMatchObject({ responded: 2 });
+    // One more answer lands, and the teacher pauses, all within the share window.
+    const cy = live.participant();
+    await cy.join(live.code, { displayName: "Cy" });
+    await live.settle();
+    await cy.submit(FIRST.id, CONFORMANCE_CORRECT);
+    await live.settle();
+    await host.pause();
+
+    // The final ask after the pause counts Cy, rather than reusing the read from before it.
+    expect(await host.results()).toMatchObject({ responded: 3 });
+    expect(await host.aggregate()).toMatchObject({ responded: 3 });
+    // The tick's read, then one fresh read after the pause that serves both final asks.
+    expect(reads).toHaveLength(2);
+  });
+
+  it("answers null for a failed read once answers cannot land, so the console asks again", async () => {
+    const { host, network } = await answeredRoom();
+    await host.pause();
+    network.down = true;
+    expect(await host.aggregate()).toBeNull();
+    network.down = false;
+    expect(await host.aggregate()).toMatchObject({ responded: 2 });
+  });
 });

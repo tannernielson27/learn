@@ -175,6 +175,127 @@ describe("the control window's reads per minute (compute pass 2026-12)", () => {
   });
 });
 
+/** Makes every read of the answers fail (an error answer) while `down` is set. */
+function breakableAnswers(client: ReturnType<typeof createFakeClient>) {
+  const network = { down: false };
+  const from = client.from.bind(client);
+  client.from = ((table: string) => {
+    const query = from(table as "session_responses");
+    if (table !== "session_responses") return query;
+    return {
+      ...query,
+      select: (columns: string) => {
+        if (!network.down) return query.select(columns);
+        const failed: { eq: () => typeof failed; then: PromiseLike<unknown>["then"] } = {
+          eq: () => failed,
+          then: (onFulfilled, onRejected) =>
+            Promise.resolve({ data: null, error: { message: "down" } }).then(
+              onFulfilled,
+              onRejected,
+            ),
+        };
+        return failed;
+      },
+    };
+  }) as typeof client.from;
+  return network;
+}
+
+/** A started room on item 1 with Ada and Bo in, and Ada's answer counted. */
+async function collectingRoom(watch?: (client: ReturnType<typeof createFakeClient>) => void) {
+  const live = await setup(watch);
+  const ada = live.participant();
+  const bo = live.participant();
+  await act(async () => {
+    await ada.join(live.code, { displayName: "Ada" });
+    await bo.join(live.code, { displayName: "Bo" });
+    await live.settle();
+  });
+  await act(async () => {
+    screen.getByRole("button", { name: "Start" }).click();
+    await live.settle();
+  });
+  await act(async () => {
+    await ada.submit(FIRST.id, CONFORMANCE_CORRECT);
+    await live.settle();
+    vi.advanceTimersByTime(TICK_MS);
+    await live.settle();
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("answer-count")).toHaveTextContent("1 of 2 answered"),
+  );
+  return { live, bo };
+}
+
+async function pause(live: FakeRoom) {
+  await act(async () => {
+    screen.getByRole("button", { name: "Pause" }).click();
+    await live.settle();
+  });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled());
+}
+
+describe("the final tally after a pause (#726)", () => {
+  it("counts an answer that lands just before the pause", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { live, bo } = await collectingRoom();
+    await act(async () => {
+      await bo.submit(FIRST.id, CONFORMANCE_CORRECT);
+      await live.settle();
+    });
+    await pause(live);
+    await waitFor(() =>
+      expect(screen.getByTestId("answer-count")).toHaveTextContent("2 of 2 answered"),
+    );
+    expect(total(await aMinute(live))).toBe(0);
+  });
+
+  it("asks again on the cadence when the final ask fails, and stops once one lands", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let network = { down: false };
+    const { live, bo } = await collectingRoom((client) => {
+      network = breakableAnswers(client);
+    });
+    await act(async () => {
+      await bo.submit(FIRST.id, CONFORMANCE_CORRECT);
+      await live.settle();
+    });
+    network.down = true;
+    await pause(live);
+    await act(async () => {
+      await live.settle();
+    });
+    // The failed ask leaves the count it held rather than a number that was never true.
+    expect(screen.getByTestId("answer-count")).toHaveTextContent("1 of 2 answered");
+
+    network.down = false;
+    await act(async () => {
+      vi.advanceTimersByTime(TICK_MS);
+      await live.settle();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("answer-count")).toHaveTextContent("2 of 2 answered"),
+    );
+    // Healed: nothing more until the room moves on.
+    expect(total(await aMinute(live))).toBe(0);
+  });
+
+  it("polls again at once on resume", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { live } = await collectingRoom();
+    await pause(live);
+    await quiet(live);
+    await act(async () => {
+      screen.getByRole("button", { name: "Resume" }).click();
+      await live.settle();
+    });
+    // No tick has passed: the asks on resume are made at once.
+    expect(live.stack.roundTrips).toContain("select:session_responses");
+    const counts = await aMinute(live);
+    expect(counts).toEqual({ "select:session_responses": 20, "select:participants": 20 });
+  });
+});
+
 describe("the control window's channel after the end (compute pass 2026-12)", () => {
   it("closes once the session has ended and the end screen is up, and the screen stays", async () => {
     let removed = 0;

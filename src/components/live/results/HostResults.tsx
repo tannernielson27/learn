@@ -23,10 +23,10 @@ export interface HostResultsProps {
   /** The tally's cadence (`TALLY_INTERVAL_MS`). */
   intervalMs: number;
   /**
-   * Whether answers can still land (running, answer not shown): it polls only then, and asks once
-   * otherwise. Not paused unless said, so it follows `revealed` when left out.
+   * Whether answers can still land (`HostRoom.collecting`): it polls only then, and otherwise asks
+   * until one read lands.
    */
-  collecting?: boolean;
+  collecting: boolean;
 }
 
 /**
@@ -50,7 +50,7 @@ export function HostResults({
   revealed,
   active,
   intervalMs,
-  collecting = !revealed,
+  collecting,
 }: HostResultsProps) {
   const current = useRoomResults(ask, position, revealed, active, intervalMs, collecting);
   const [hidden, setHidden] = useHiddenResults(sessionId);
