@@ -249,3 +249,20 @@ Tests first, with fake timers:
 - A failed save is retried as it is today.
 
 Counts for the commit body: saves for one scripted multi-part answer (for example six changes one second apart, then a move to the next question), before and after.
+
+## B9b: fix-up for the autosave pull request (#733)
+
+Check out the existing branch `perf/assignment-autosave` (do not branch from `main`). Add one new commit and push without force. A reviewer found the problems below in `src/lib/assignments/autosave.ts`, `src/lib/assignments/saveClient.ts` and `src/components/assignments/AttemptPlayer.tsx`. The server stores the last write it receives and has no version check, and the save route must not change, so the client has to keep the order.
+
+1. **Never two requests in flight for one question.** `leave()` (around `autosave.ts:195-209`) sends a newer value with keepalive while an ordinary save for the same question is still in flight; the two can land in either order. On a leave, send at once only the questions with nothing in flight. A question with a save in flight sends its newer value as soon as that save settles (with keepalive if the page is hidden).
+2. **A stale value is never retried over a newer one.** If the older request fails, `settle` (around line 124) puts the old value back, because the newer one is no longer in the queue. Track the newest value sent or queued per question, and drop a failed older send once a newer one has gone out or is waiting.
+3. **The leave prompt shows wherever `main` showed it.** `beforeunload` must ask to stay whenever any answer is not yet confirmed stored: waiting, in flight (ordinary or keepalive), failing, or the browser offline. Sending with keepalive does not count as stored. This restores `main`'s rule; the owner did not approve a change to the prompt.
+4. **Budget the keepalive sends.** Browsers share one 64 KiB keepalive quota across all in-flight keepalive requests, and the route accepts bodies up to 200,000 bytes. Keep a running total of in-flight keepalive bytes under about 60,000; anything over goes as an ordinary request and stays "not confirmed" for the prompt.
+5. **A keepalive that never settles must not hang a submit.** After a freeze or a back-forward cache restore, a send made on leave may never settle. `flush()` must not wait on it for ever: when the page is active again, treat a keepalive that has not settled within a few seconds as failed and send that question's current value again (rule 2 applies).
+6. **Bursts and the rate limit.** Read the limit inside `save_attempt_response` and the client's list of final refusals. A save refused for rate must stay queued and retry, never be dropped. Report the threshold and whether a leave with many waiting questions can reach it.
+
+Keep: the 2.5 s pause, save at once on a move, the status states and their order, "Saved" only after every send is confirmed, the count of six changes then a move = 1 save.
+
+Tests first, with fake timers: a leave while an ordinary save is in flight (one request at a time for that question, the newer value follows, a failed older send is not put back); a leave while offline (the prompt shows, the answers stay unsaved and are retried on return); several large answers on leave stay under the keepalive budget; a keepalive that never settles does not hang a submit; a rate-limited save retries.
+
+Report in under 200 words: head sha, what changed, the rate-limit finding, anything you could not verify.
