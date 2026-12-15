@@ -8,16 +8,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 // React's `cache` memoizes only inside a server render, for that request. This stands in for one
-// request's scope: a memo per cached function, emptied by `newRequest()`.
+// request's scope: a memo per cached function keyed by its arguments, emptied by `newRequest()`.
 const scopes = new Set<Map<unknown, unknown>>();
+const ids = new WeakMap<object, number>();
+let nextId = 0;
+const keyOf = (args: unknown[]) =>
+  args
+    .map((arg) => {
+      if (typeof arg !== "object" || arg === null) return JSON.stringify(arg);
+      if (!ids.has(arg)) ids.set(arg, (nextId += 1));
+      return `#${ids.get(arg)}`;
+    })
+    .join("|");
 vi.mock("react", async (actual) => ({
   ...(await actual<typeof import("react")>()),
-  cache: <R>(fn: () => R) => {
+  cache: <A extends unknown[], R>(fn: (...args: A) => R) => {
     const memo = new Map<unknown, unknown>();
     scopes.add(memo);
-    return () => {
-      if (!memo.has(fn)) memo.set(fn, fn());
-      return memo.get(fn) as R;
+    return (...args: A) => {
+      const key = keyOf(args);
+      if (!memo.has(key)) memo.set(key, fn(...args));
+      return memo.get(key) as R;
     };
   },
 }));
@@ -28,6 +39,10 @@ function newRequest() {
 
 let claims: Record<string, unknown> | null;
 let profile: { org_id: string | null; role: string | null; display_name?: string | null } | null;
+/** Each user's own row, by id; a user not here has `profile`. */
+let profilesById: Record<string, NonNullable<typeof profile>> = {};
+/** Columns the database does not have yet: a read naming one fails, as PostgREST's 42703 does. */
+let missing: string[] = [];
 const getClaims = vi.fn(async () => ({ data: claims ? { claims } : null }));
 const profileReads = vi.fn();
 const createClient = vi.fn(async () => ({
@@ -37,7 +52,10 @@ const createClient = vi.fn(async () => ({
       eq: (column: string, value: string) => ({
         maybeSingle: async () => {
           profileReads(table, columns, column, value);
-          return { data: profile, error: null };
+          if (missing.some((name) => columns.includes(name))) {
+            return { data: null, error: { code: "42703" } };
+          }
+          return { data: profilesById[value] ?? profile, error: null };
         },
       }),
     }),
@@ -55,6 +73,7 @@ vi.mock("next/navigation", () => ({
 
 const { authorForRoute, requireAuthor } = await import("@/lib/authoring/session");
 const { readViewer, requireStudent } = await import("@/lib/classes/viewer");
+const { OWN_PROFILE_COLUMNS, readOwnProfileRow } = await import("./ownProfile");
 
 const USER = "00000000-0000-4000-8000-0000000000aa";
 const ORG = "00000000-0000-4000-8000-000000000001";
@@ -62,6 +81,8 @@ const ORG = "00000000-0000-4000-8000-000000000001";
 beforeEach(() => {
   newRequest();
   vi.clearAllMocks();
+  missing = [];
+  profilesById = {};
   claims = { sub: USER, email: "person@example.test" };
   profile = { org_id: ORG, role: "instructor", display_name: "Sam Lee" };
 });
@@ -130,5 +151,71 @@ describe("the page still refuses, after the layout read the same request (perf-a
     await readViewer();
     await expect(requireAuthor("/author")).rejects.toThrow("redirect:/welcome");
     await expect(requireStudent()).rejects.toThrow("redirect:/welcome");
+  });
+});
+
+describe("one own-profile read per request (compute pass 2026-12)", () => {
+  it("reads the row once with every column the welcome and the account profile need", async () => {
+    await Promise.all([readViewer(), requireAuthor("/author")]);
+    expect(profileReads).toHaveBeenCalledTimes(1);
+    expect(profileReads).toHaveBeenCalledWith("profiles", OWN_PROFILE_COLUMNS, "id", USER);
+  });
+
+  it("still answers the session check from its own columns when a later column is missing", async () => {
+    missing = ["profile_prompted_at"];
+    expect(await requireAuthor("/author")).toMatchObject({ userId: USER, orgId: ORG });
+    expect(profileReads).toHaveBeenLastCalledWith(
+      "profiles",
+      "org_id, role, display_name",
+      "id",
+      USER,
+    );
+  });
+});
+
+describe("the request-scoped cache keeps each row to its own user and request (compute pass 2026-12)", () => {
+  const OTHER = "00000000-0000-4000-8000-0000000000bb";
+
+  it("two users in sequence each get their own profile row", async () => {
+    profilesById = {
+      [USER]: { org_id: ORG, role: "instructor", display_name: "Sam Lee" },
+      [OTHER]: { org_id: ORG, role: "student", display_name: "Kim Park" },
+    };
+    expect(await readViewer()).toMatchObject({ userId: USER, displayName: "Sam Lee" });
+
+    newRequest();
+    claims = { sub: OTHER, email: "other@example.test" };
+    expect(await readViewer()).toMatchObject({
+      userId: OTHER,
+      role: "student",
+      displayName: "Kim Park",
+    });
+    await expect(requireAuthor("/author")).rejects.toThrow("redirect:/learn");
+    expect(profileReads).toHaveBeenCalledTimes(2);
+    expect(profileReads).toHaveBeenLastCalledWith("profiles", OWN_PROFILE_COLUMNS, "id", OTHER);
+  });
+
+  it("two requests by the same user each read the row afresh", async () => {
+    expect(await readViewer()).toMatchObject({ displayName: "Sam Lee" });
+
+    newRequest();
+    profile = { org_id: ORG, role: "instructor", display_name: "Sam Lee-Park" };
+    expect(await readViewer()).toMatchObject({ userId: USER, displayName: "Sam Lee-Park" });
+    expect(profileReads).toHaveBeenCalledTimes(2);
+  });
+
+  it("within one request, the own-profile read is keyed on the user as well as the client", async () => {
+    profilesById = {
+      [USER]: { org_id: ORG, role: "instructor", display_name: "Sam Lee" },
+      [OTHER]: { org_id: ORG, role: "student", display_name: "Kim Park" },
+    };
+    const client = (await createClient()) as never;
+    const [mine, theirs] = await Promise.all([
+      readOwnProfileRow(client, USER),
+      readOwnProfileRow(client, OTHER),
+    ]);
+    expect(mine).toMatchObject({ ok: true, row: { display_name: "Sam Lee" } });
+    expect(theirs).toMatchObject({ ok: true, row: { display_name: "Kim Park" } });
+    expect(profileReads).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { readOwnProfileRow } from "@/lib/auth/ownProfile";
 import type { Database } from "@/lib/supabase/database.types";
 
 type Client = SupabaseClient<Database>;
@@ -59,6 +60,24 @@ export function showTeacherWelcome(state: TeacherWelcomeState | null): boolean {
   return state !== null && state.selfRegistered && state.onboardedAt === null;
 }
 
+/** The welcome's columns of the caller's own profile, or null when the read failed. */
+async function readWelcomeProfile(
+  client: Client,
+  userId: string,
+): Promise<{
+  data: { onboarded_at: string | null; display_name: string | null } | null;
+  error: unknown;
+}> {
+  // The request's one own-profile read; if it failed, these columns are read on their own.
+  const own = await readOwnProfileRow(client, userId);
+  if (own.ok) return { data: own.row, error: null };
+  return client
+    .from("profiles")
+    .select("onboarded_at, display_name")
+    .eq("id", userId)
+    .maybeSingle();
+}
+
 /**
  * Reads what `showTeacherWelcome` needs: the caller's own profile row and their own org row, both
  * under RLS. Null when either read fails or finds nothing, so the page shows no welcome rather
@@ -75,7 +94,8 @@ export async function readTeacherWelcomeState(
   orgId: string,
 ): Promise<TeacherWelcomeState | null> {
   const [profile, org, accepted] = await Promise.all([
-    client.from("profiles").select("onboarded_at, display_name").eq("id", userId).maybeSingle(),
+    // The request's one own-profile read; if it failed, these columns are read on their own.
+    readWelcomeProfile(client, userId),
     client.from("orgs").select("self_registered").eq("id", orgId).maybeSingle(),
     // The column is named: `token_hash` has no grant, so `select("*")` would be refused.
     client.from("org_invites").select("id").eq("accepted_by", userId).limit(1),

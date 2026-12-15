@@ -144,6 +144,13 @@ const supabase = {
 vi.mock("@/lib/authoring/session", () => ({
   requireAuthor: async () => ({ supabase, orgId: ORG, userId: USER, email: "ada@school.edu" }),
 }));
+// The layout starts the menu's owner check from the verified token, beside the viewer's profile.
+vi.mock("@/lib/auth/verifiedProfile", () => ({
+  readVerifiedClaims: async () =>
+    state.role === null
+      ? { supabase, userId: null, email: "" }
+      : { supabase, userId: USER, email: "ada@school.edu" },
+}));
 vi.mock("@/lib/classes/viewer", () => ({
   readViewer: async () =>
     state.role === null

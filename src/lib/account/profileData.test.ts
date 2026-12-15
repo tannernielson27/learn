@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OWN_PROFILE_COLUMNS } from "@/lib/auth/ownProfile";
 import { PROFILE_COLUMNS, readAccountProfile, writeOwnProfile } from "./profileData";
 import { EMPTY_PROFILE } from "./profileOptions";
 
@@ -43,7 +44,9 @@ describe("readAccountProfile", () => {
       promptedAt: null,
     });
     expect(from).toHaveBeenCalledWith("profiles");
-    expect(select).toHaveBeenCalledWith(PROFILE_COLUMNS);
+    // The request's one own-profile read, which names these columns among the others.
+    expect(select).toHaveBeenCalledWith(OWN_PROFILE_COLUMNS);
+    expect(OWN_PROFILE_COLUMNS).toContain(PROFILE_COLUMNS);
     expect(eq).toHaveBeenCalledWith("id", ME);
   });
 
