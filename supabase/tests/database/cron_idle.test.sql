@@ -6,6 +6,8 @@
 --   3. Each kind of work the route does makes the tick go on: a reminder the claim would take, an
 --      attempt the submit at close would record, and a reminder the enqueue would add. What the
 --      route would not act on keeps the tick idle.
+--   3d. The guard looks one minute ahead (an attempt or a retry due 30 seconds after the tick is
+--      work), counts a closing_soon reminder, and fails open: a guard that raises still posts.
 --   4. The rate-limit sweep is scheduled hourly.
 --   5. The run-log prune deletes only rows that finished more than 7 days ago.
 --
@@ -14,7 +16,7 @@
 -- now() is fixed for the transaction, so "earlier" is made by moving timestamps with triggers off.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(50);
 
 -- Start from no assignments and an empty outbox (rolled back at the end).
 delete from public.assignments;
@@ -225,6 +227,103 @@ reset role;
 delete from private.email_outbox;
 delete from public.class_members where profile_id = '00000000-0000-0000-0000-00000c1d1ed1';
 select is(private.reminder_route_has_work(), false, 'nothing is owed to a student who left the class');
+
+-- ---------------------------------------------------------------------------
+-- 3d. The look-ahead, a closing_soon reminder, and failing open
+-- ---------------------------------------------------------------------------
+
+-- The route reads the clock a few seconds after the tick, so the guard counts work due within a
+-- minute of it. A second student joins the class (the first has left it).
+delete from public.assignments;
+delete from private.email_outbox;
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-00000c1d1ed2', 'idle-bea@example.test', 'authenticated', 'authenticated');
+update public.profiles
+   set org_id = (select org_id from public.profiles where id = '00000000-0000-0000-0000-00000c1d1ea1'),
+       role = 'student'
+ where id = '00000000-0000-0000-0000-00000c1d1ed2';
+insert into public.class_members (class_id, profile_id) values
+  ('00000000-0000-0000-0000-00000c1d1ec1', '00000000-0000-0000-0000-00000c1d1ed2');
+
+-- Closes 30 seconds after the tick, with an open attempt. Opened three days ago and created just
+-- now, so no reminder is owed for it: only the attempt can count.
+select pg_temp.assign('00000000-0000-0000-0000-00000c1d1eb5', '-1 hour', '1 day');
+set local session_replication_role = replica;
+update public.assignments
+   set opens_at = now() - interval '3 days', closes_at = now() + interval '30 seconds'
+ where id = '00000000-0000-0000-0000-00000c1d1eb5';
+set local session_replication_role = origin;
+insert into public.assignment_attempts (org_id, assignment_id, student_id, number)
+  select a.org_id, a.id, '00000000-0000-0000-0000-00000c1d1ed2', 1
+    from public.assignments a where a.id = '00000000-0000-0000-0000-00000c1d1eb5';
+select is(
+  (select count(*)::int from public.expired_open_attempts(null, null, 50)),
+  0,
+  'an attempt whose assignment closes in 30 seconds has not expired at the tick'
+);
+select is(private.reminder_route_has_work(), true,
+  'but it will have when the route runs, so it is work');
+select isnt(pg_temp.tick(), 'idle', 'so the tick goes on to the post');
+delete from public.assignments;
+
+-- A retry due 30 seconds after the tick, for an assignment with nothing owed.
+select pg_temp.assign('00000000-0000-0000-0000-00000c1d1eb6', '-2 days', '3 days');
+select is(private.reminder_route_has_work(), false, 'an assignment with nothing owed keeps it idle');
+insert into private.email_outbox (id, assignment_id, student_id, kind, status, next_attempt_at)
+values ('00000000-0000-0000-0000-00000c1d1e02', '00000000-0000-0000-0000-00000c1d1eb6',
+        '00000000-0000-0000-0000-00000c1d1ed2', 'opened', 'pending', now() + interval '30 seconds');
+select is(private.reminder_route_has_work(), true,
+  'a pending reminder due 30 seconds after the tick is work');
+select isnt(pg_temp.tick(), 'idle', 'so the tick goes on to the post');
+delete from public.assignments;
+
+-- Open for three days, closes in 12 hours, created three days ago: Bea is owed "closes soon".
+select pg_temp.assign('00000000-0000-0000-0000-00000c1d1eb7', '-1 hour', '1 day');
+set local session_replication_role = replica;
+update public.assignments
+   set opens_at = now() - interval '3 days', closes_at = now() + interval '12 hours',
+       created_at = now() - interval '3 days'
+ where id = '00000000-0000-0000-0000-00000c1d1eb7';
+set local session_replication_role = origin;
+select is(private.reminder_route_has_work(), true, 'a closing_soon reminder that is owed is work');
+select isnt(pg_temp.tick(), 'idle', 'so the tick goes on to the post');
+set local role service_role;
+select is(
+  (select row(opened, closing_soon)::text from public.enqueue_assignment_reminders()),
+  row(0, 1)::text,
+  'which is the closing_soon row the enqueue adds'
+);
+reset role;
+delete from private.email_outbox;
+
+-- Bea submits: nothing is owed to her.
+insert into public.assignment_attempts (org_id, assignment_id, student_id, number, submitted_at, score, max_score)
+  select a.org_id, a.id, '00000000-0000-0000-0000-00000c1d1ed2', 1, now(), 1, 1
+    from public.assignments a where a.id = '00000000-0000-0000-0000-00000c1d1eb7';
+select is(private.reminder_route_has_work(), false,
+  'a student who has already submitted is owed no closing_soon reminder');
+
+-- A pending row that is no longer owed, with its next try a day away: the claim would only drop it.
+insert into private.email_outbox (id, assignment_id, student_id, kind, status, next_attempt_at)
+values ('00000000-0000-0000-0000-00000c1d1e03', '00000000-0000-0000-0000-00000c1d1eb7',
+        '00000000-0000-0000-0000-00000c1d1ed2', 'closing_soon', 'pending', now() + interval '1 day');
+select is(private.reminder_route_has_work(), false,
+  'a pending reminder no longer owed and not due for a day is not work');
+select is(pg_temp.tick(), 'idle', 'and the tick stays idle');
+
+-- Fails open: with the guard replaced by one that raises (rolled back at the end), the same idle
+-- state still posts.
+create or replace function private.reminder_route_has_work()
+returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  raise exception 'guard broke';
+end;
+$$;
+select throws_ok('select private.reminder_route_has_work()', 'P0001', 'guard broke',
+  'the replaced guard raises');
+select isnt(pg_temp.tick(), 'idle', 'a guard that raises does not stop the tick: it posts anyway');
 
 -- ---------------------------------------------------------------------------
 -- 4. The rate-limit sweep, hourly

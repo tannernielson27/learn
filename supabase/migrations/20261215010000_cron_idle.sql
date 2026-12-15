@@ -14,8 +14,11 @@
 -- `private.reminder_route_has_work()` asks, inside the database, whether the route could have any
 -- work, and the tick posts only when it could. The guard is a superset of the route's real work:
 -- each check mirrors one of the functions the route calls, uses the same predicate, and leans
--- towards "yes" wherever the function could act. When it answers yes the tick behaves exactly as
--- before, so every reminder and every submit at close still happens in the same tick as today.
+-- towards "yes" wherever the function could act. It looks one minute ahead, because the route
+-- reads the clock a few seconds after the tick: work due by then counts as work now. When it
+-- answers yes the tick behaves exactly as before, so every reminder and every submit at close
+-- still happens in the same tick as today. If the guard itself fails, the tick raises a warning
+-- and posts anyway, as it would have before this migration.
 -- What a reminder says, who gets one and when are untouched: no reminder function changes here.
 --
 -- The guard runs first, before the pg_net and Vault checks, so an idle tick answers 'idle' on any
@@ -51,40 +54,58 @@
 -- 1. The guard
 -- ---------------------------------------------------------------------------
 
--- True when the reminder route could have work this tick. Each check mirrors one function the
--- route calls; keep them in step if one of those functions changes.
+-- True when the reminder route could have work this tick, or within a minute of it. Each check
+-- mirrors one function the route calls; keep them in step if one of those functions changes.
+--
+-- The look-ahead: the guard reads now() at the tick, but the route reads its own now() when its
+-- request lands, a few seconds later. Work that comes due in between (an assignment that closes
+-- on the quarter-hour, a retry due just after the tick) would otherwise wait a whole tick. So
+-- every time comparison is widened by one minute (`ahead`) in the direction that answers yes,
+-- and the guard stays a superset of what the route finds at any moment in [now(), ahead]. The
+-- functions the route calls read now() themselves, so their predicates are inlined here, not
+-- called.
 create function private.reminder_route_has_work()
 returns boolean
 language sql stable security definer set search_path = ''
 as $$
+  with t as (select now() + interval '1 minute' as ahead)
   select
     -- Mirrors public.claim_assignment_reminders (20260924060000): a pending row it would claim
     -- (due, and not under a live lease), one its give-up step would mark (every try used, not
     -- under a live lease), or any pending row whose lease has expired.
     exists (
       select 1
-        from private.email_outbox o
+        from private.email_outbox o, t
        where o.status = 'pending'
          and (
-           ((o.claimed_until is null or o.claimed_until < now())
-             and (o.next_attempt_at <= now() or o.tries >= private.reminder_max_tries()))
-           or o.claimed_until < now()
+           ((o.claimed_until is null or o.claimed_until < t.ahead)
+             and (o.next_attempt_at <= t.ahead or o.tries >= private.reminder_max_tries()))
+           or o.claimed_until < t.ahead
          )
     )
-    -- Mirrors public.expired_open_attempts (20260924030800) by calling it, unnarrowed as the
-    -- route's submit at close calls it: an open attempt whose window and grace have closed.
+    -- Mirrors public.expired_open_attempts (20260924030800), unnarrowed as the route's submit at
+    -- close calls it: an open attempt whose window has closed or closes within the look-ahead.
+    -- Its 2-second grace is left out, which only widens the check.
     or exists (
-      select 1 from public.expired_open_attempts(null, null, 1)
+      select 1
+        from public.assignment_attempts a
+        join public.assignments s on s.id = a.assignment_id
+        cross join t
+       where a.submitted_at is null
+         and s.closes_at < t.ahead
     )
-    -- Mirrors public.enqueue_assignment_reminders (20260924060000): the same rows its `owed` step
-    -- selects, through the same private.reminder_owed, that its insert would add because the
-    -- outbox does not hold them yet (its `on conflict on constraint email_outbox_once`).
+    -- Mirrors public.enqueue_assignment_reminders (20260924060000): the rows its `owed` step
+    -- selects that its insert would add because the outbox does not hold them yet (its
+    -- `on conflict on constraint email_outbox_once`). The owed test inlines
+    -- private.reminder_owed (20260924060000) with each now() bound widened over [now(), ahead]:
+    -- a lower bound on a time stays at now(), an upper bound moves to ahead.
     or exists (
       select 1
         from public.assignments a
         join public.class_members m on m.class_id = a.class_id
         cross join (values ('opened'), ('closing_soon')) as k(kind)
-       where a.opens_at <= now()
+        cross join t
+       where a.opens_at <= t.ahead
          and a.closes_at > now()
          and not exists (
            select 1 from private.email_outbox o
@@ -92,9 +113,23 @@ as $$
               and o.student_id = m.profile_id
               and o.kind = k.kind
          )
-         and private.reminder_owed(k.kind, a.class_id, a.id, m.profile_id,
-                                   a.opens_at, a.closes_at, a.created_at)
-    );
+         and private.is_current_member(a.class_id, m.profile_id)
+         and case k.kind
+           when 'opened' then a.opens_at > now() - interval '1 day'
+           when 'closing_soon' then
+             a.closes_at <= t.ahead + interval '24 hours'
+             and a.opens_at <= a.closes_at - interval '24 hours'
+             and a.created_at <= a.closes_at - interval '24 hours'
+             and not exists (
+               select 1 from public.assignment_attempts x
+                where x.assignment_id = a.id
+                  and x.student_id = m.profile_id
+                  and x.submitted_at is not null
+             )
+           else false
+         end
+    )
+  from t;
 $$;
 
 -- pg_cron runs it, through call_reminder_route, as its owner. Nobody else may call it.
@@ -114,8 +149,17 @@ as $$
 declare
   target_url text;
   secret text;
+  has_work boolean;
 begin
-  if not private.reminder_route_has_work() then
+  -- Fails open: if the guard raises, the tick posts as it did before this migration, when a
+  -- failure in one of the route's steps (expired_open_attempts) did not stop the reminders.
+  begin
+    has_work := private.reminder_route_has_work();
+  exception when others then
+    raise warning 'reminder_route_has_work failed (%), posting anyway', sqlstate;
+    has_work := true;
+  end;
+  if not coalesce(has_work, true) then
     return 'idle';
   end if;
 
