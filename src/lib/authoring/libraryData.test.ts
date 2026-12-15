@@ -6,8 +6,9 @@ import {
   createQuizInFolder,
   deleteLibraryFolder,
   moveQuizzes,
-  quizLibraryTrail,
+  libraryTrailOf,
   readLibrary,
+  readQuizRow,
   renameLibraryFolder,
 } from "./libraryData";
 import { createFolder, IN_THE_LIBRARY } from "./folderData";
@@ -175,20 +176,51 @@ describe("readLibrary", () => {
   });
 });
 
-describe("quizLibraryTrail", () => {
-  it("names the folders a quiz sits in, from the top", async () => {
-    const { client } = fakeClient((call) =>
-      call.table === "item_banks" ? { data: { library_folder_id: WEEK_1 } } : { data: FOLDER_ROWS },
+describe("readQuizRow and libraryTrailOf (one read of the quiz row)", () => {
+  it("reads the name and library folder together, and the trail takes the folder from it", async () => {
+    const { client, calls } = fakeClient((call) =>
+      call.table === "item_banks"
+        ? { data: { id: QUIZ_1, name: "Cardiac", library_folder_id: WEEK_1 } }
+        : { data: FOLDER_ROWS },
     );
-    const trail = await quizLibraryTrail(client, QUIZ_1);
-    expect(trail.map((row) => row.name)).toEqual(["Med-Surg", "Week 1"]);
+    const row = await readQuizRow(client, QUIZ_1);
+    expect(row).toEqual({ id: QUIZ_1, name: "Cardiac", library_folder_id: WEEK_1 });
+    const trail = await libraryTrailOf(client, row!.library_folder_id);
+    expect(trail.map((folder) => folder.name)).toEqual(["Med-Surg", "Week 1"]);
+    expect(calls.filter((call) => call.table === "item_banks")).toHaveLength(1);
+    expect(arg(calls[0]!, "select")).toEqual(["id, name, library_folder_id"]);
   });
 
-  it("is empty for a quiz in no folder, and when the column is missing", async () => {
-    const none = fakeClient(() => ({ data: { library_folder_id: null } }));
-    expect(await quizLibraryTrail(none.client, QUIZ_1)).toEqual([]);
-    const missing = fakeClient(() => ({ error: { code: "42703" } }));
-    expect(await quizLibraryTrail(missing.client, QUIZ_1)).toEqual([]);
+  it("is null for a quiz that cannot be seen or read", async () => {
+    expect(await readQuizRow(fakeClient(() => ({ data: null })).client, QUIZ_1)).toBeNull();
+    const failed = fakeClient(() => ({ error: { code: "PGRST301" } }));
+    expect(await readQuizRow(failed.client, QUIZ_1)).toBeNull();
+  });
+
+  it("reads the row without its folder on a database without library folders", async () => {
+    const { client, calls } = fakeClient((call) =>
+      arg(call, "select")?.[0] === "id, name"
+        ? { data: { id: QUIZ_1, name: "Cardiac" } }
+        : { error: { code: "42703" } },
+    );
+    expect(await readQuizRow(client, QUIZ_1)).toEqual({
+      id: QUIZ_1,
+      name: "Cardiac",
+      library_folder_id: null,
+    });
+    expect(calls).toHaveLength(2);
+    const gone = fakeClient((call) =>
+      arg(call, "select")?.[0] === "id, name" ? { data: null } : { error: { code: "42703" } },
+    );
+    expect(await readQuizRow(gone.client, QUIZ_1)).toBeNull();
+  });
+
+  it("has no trail for a quiz in no folder, or when the folders cannot be read", async () => {
+    const { client, calls } = fakeClient(() => ({ data: FOLDER_ROWS }));
+    expect(await libraryTrailOf(client, null)).toEqual([]);
+    expect(calls).toHaveLength(0);
+    const failed = fakeClient(() => ({ error: { code: "PGRST301" } }));
+    expect(await libraryTrailOf(failed.client, WEEK_1)).toEqual([]);
   });
 });
 

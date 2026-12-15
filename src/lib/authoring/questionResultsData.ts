@@ -10,6 +10,7 @@ import {
   type QuestionAnswerRow,
 } from "@/lib/supabase/questionStatsReads";
 import { needsALook, rowResult, type RowResult } from "./questionResults";
+import { QUIZ_ITEMS_LIMIT, readQuizItemRows } from "./quizItemRows";
 
 type Client = SupabaseClient<Database>;
 
@@ -25,23 +26,16 @@ type Client = SupabaseClient<Database>;
  */
 
 /** Every question of a quiz is read for its key; past this a quiz is read this far. */
-export const QUIZ_ITEMS_LIMIT = 2000;
-
-const QUIZ_ITEM_COLUMNS =
-  "id, type, cjmm_step, tags, version, content, answer_key, rationale, scoring";
+export { QUIZ_ITEMS_LIMIT };
 
 /**
  * Every question in the quiz as it is now, archived ones and case study steps included (the marks
  * read counts them all). A row that does not validate is left out: it cannot be scored, so no mark
- * can be said to be on its current key. Each takes its row id, which the marks carry.
+ * can be said to be on its current key. Each takes its row id, which the marks carry. The rows are
+ * read once per request (`readQuizItemRows`): the quiz page's warning counts take theirs from it.
  */
 async function readQuizItems(client: Client, bankId: string): Promise<Item[]> {
-  const { data, error } = await client
-    .from("items")
-    .select(QUIZ_ITEM_COLUMNS)
-    .eq("bank_id", bankId)
-    .limit(QUIZ_ITEMS_LIMIT);
-  if (error || !data) throw new Error("could not read the quiz's questions");
+  const data = await readQuizItemRows(client, bankId);
   return data.flatMap((row) => {
     const read = fromItemRow(row);
     return read.ok ? [{ ...read.value, id: row.id }] : [];
