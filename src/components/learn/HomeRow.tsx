@@ -2,6 +2,7 @@ import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/Icon";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface HomeRowProps {
   href: string;
@@ -24,6 +25,7 @@ export function HomeRow({ href, title, children, end }: HomeRowProps) {
       <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
         <div className="flex min-w-0 flex-col gap-0.5">
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={href}
             className="font-semibold break-words text-ink-1 underline-offset-4 after:absolute after:inset-0 after:rounded-md after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-accent"
           >

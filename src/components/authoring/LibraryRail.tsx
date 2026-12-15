@@ -2,6 +2,7 @@ import { Folder } from "lucide-react";
 import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
 import type { LibraryRailEntry } from "@/lib/authoring/libraryFolders";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface LibraryRailProps {
   entries: readonly LibraryRailEntry[];
@@ -35,6 +36,7 @@ export function LibraryRail({ entries }: LibraryRailProps) {
         {entries.map((entry) => (
           <li key={entry.key} className={entry.depth > 0 ? "lg:pl-6" : undefined}>
             <Link
+              prefetch={NO_EMPTY_PREFETCH}
               href={entry.href}
               aria-current={entry.current ? "page" : undefined}
               className={linkClass}

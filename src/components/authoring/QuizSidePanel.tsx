@@ -5,6 +5,7 @@ import { buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Icon } from "@/components/ui/Icon";
 import { TextLink } from "@/components/ui/TextLink";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface QuizSidePanelProps {
   newQuestionHref: string;
@@ -47,12 +48,12 @@ export function QuizSidePanel({
     <aside aria-label="Quiz tools" className="flex min-w-0 flex-col gap-4">
       <Card padding="sm" className="flex flex-col gap-3">
         <h2 className="text-base font-semibold text-ink-1">Add to this quiz</h2>
-        <Link href={newQuestionHref} className={ADD_CLASSES}>
+        <Link prefetch={NO_EMPTY_PREFETCH} href={newQuestionHref} className={ADD_CLASSES}>
           <Icon icon={Plus} />
           New question
         </Link>
         {aiImportHref ? (
-          <Link href={aiImportHref} className={ADD_CLASSES}>
+          <Link prefetch={NO_EMPTY_PREFETCH} href={aiImportHref} className={ADD_CLASSES}>
             <Icon icon={Sparkles} />
             Import with AI
           </Link>
@@ -62,7 +63,7 @@ export function QuizSidePanel({
             {openImports.map((open) => (
               <li key={open.href} className="flex flex-wrap items-center justify-between gap-x-3">
                 <span className="text-sm text-ink-1">{open.text}</span>
-                <TextLink href={open.href} size="sm">
+                <TextLink prefetch={NO_EMPTY_PREFETCH} href={open.href} size="sm">
                   {open.action}
                 </TextLink>
               </li>

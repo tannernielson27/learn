@@ -13,6 +13,7 @@ import { CaptchaField } from "./CaptchaField";
 import { DisplayNameField } from "./DisplayNameField";
 import { PasswordField } from "./PasswordField";
 import { FormError } from "./FormError";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export type SignUpField = "role" | "displayName" | "email" | "password" | "captcha";
 
@@ -118,7 +119,11 @@ export function SignUpForm({
         >
           Your account is ready
         </h2>
-        <Link href={`/sign-in?next=${encodeURIComponent(state.next)}`} className={LINK}>
+        <Link
+          prefetch={NO_EMPTY_PREFETCH}
+          href={`/sign-in?next=${encodeURIComponent(state.next)}`}
+          className={LINK}
+        >
           Sign in
         </Link>
       </section>
@@ -206,7 +211,11 @@ export function SignUpForm({
       {exists ? (
         <FormError id={errorId}>
           This email already has an account.{" "}
-          <Link href={signInHref} className={textLinkClasses({ kind: "inline" })}>
+          <Link
+            prefetch={NO_EMPTY_PREFETCH}
+            href={signInHref}
+            className={textLinkClasses({ kind: "inline" })}
+          >
             Sign in
           </Link>
         </FormError>

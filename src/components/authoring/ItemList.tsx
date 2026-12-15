@@ -12,6 +12,7 @@ import { ArchiveButton, type ArchiveButtonProps } from "./ArchiveButton";
 import { ArchiveRowButton } from "./ArchiveRowButton";
 import { Highlighted } from "./Highlighted";
 import { SelectForMove } from "./SelectForMove";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface ItemListProps {
   items: readonly ItemSummary[];
@@ -93,6 +94,7 @@ export function ItemList({
             />
           ) : null}
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={`/author/items/${item.id}`}
             className="tap-target flex min-w-0 flex-1 flex-col gap-1 px-2 py-3 transition-colors duration-fast hover:bg-surface-2"
           >
@@ -133,6 +135,7 @@ export function ItemList({
           {/* Only a published item has a version to play, and the scorer only accepts those. */}
           {item.status === "published" ? (
             <Link
+              prefetch={NO_EMPTY_PREFETCH}
               href={`/author/items/${item.id}/play`}
               aria-label={`Play ${item.stemExcerpt || UNTITLED}`}
               className="tap-target flex shrink-0 items-center px-4 text-sm font-medium text-accent-ink transition-colors duration-fast hover:bg-surface-2"

@@ -13,6 +13,7 @@ import type { PracticeBank } from "@/lib/supabase/practice";
 import { ClassTime } from "@/components/assignments/ClassTime";
 import { buttonClasses } from "@/components/ui/Button";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface PickUpCardProps {
   pick: PickUp<AssignmentSummary, PracticeBank>;
@@ -79,6 +80,7 @@ export function PickUpCard({ pick, classes, progress }: PickUpCardProps) {
       </p>
       {body}
       <Link
+        prefetch={NO_EMPTY_PREFETCH}
         href={href}
         aria-describedby={TITLE_ID}
         className={`${buttonClasses({ variant: "primary", block: true })} sm:w-auto sm:self-start`}

@@ -6,6 +6,7 @@ import { EmptyState, type EmptyStateAction } from "@/components/ui/EmptyState";
 import { QuizSearchNoResults, QuizSearchRow } from "./QuizSearch";
 import { SelectForMove } from "./SelectForMove";
 import { StartLiveButton } from "./StartLiveButton";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface BankListProps {
   banks: readonly BankSummary[];
@@ -71,6 +72,7 @@ export function BankList({
               />
             ) : null}
             <Link
+              prefetch={NO_EMPTY_PREFETCH}
               href={`/author/banks/${bank.id}`}
               className="tap-target flex min-w-0 flex-1 flex-col justify-center gap-1 rounded-sm px-2 py-2 transition-colors duration-fast hover:bg-surface-2 sm:flex-row sm:items-center sm:gap-4"
             >

@@ -18,6 +18,7 @@ import {
 import { NEEDS_A_LOOK } from "@/lib/authoring/questionResults";
 import { ITEM_TYPE_LABELS } from "@/lib/ngn/labels";
 import { HAS_WARNINGS, itemCount } from "./TagFilterBar";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface ActiveFiltersProps {
   bankId: string;
@@ -113,6 +114,7 @@ export function ActiveFilters({ bankId, view, filter, matching }: ActiveFiltersP
           {chips.map((chip) => (
             <li key={chip.key} className="max-w-full">
               <Link
+                prefetch={NO_EMPTY_PREFETCH}
                 href={chip.href}
                 aria-label={`Remove filter ${chip.label}`}
                 className={CHIP_CLASSES}
@@ -124,6 +126,7 @@ export function ActiveFilters({ bankId, view, filter, matching }: ActiveFiltersP
           ))}
         </ul>
         <Link
+          prefetch={NO_EMPTY_PREFETCH}
           href={bankViewHref(bankId, view, cleared)}
           className={textLinkClasses({ size: "sm" })}
         >

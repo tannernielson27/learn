@@ -2,6 +2,7 @@ import Link from "next/link";
 import { textLinkClasses } from "@/components/ui/TextLink";
 import { GuardedLink } from "./LeaveGuard";
 import { NOT_IN_A_FOLDER, type FolderRow, type FolderView } from "@/lib/authoring/folders";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface FolderBreadcrumbsProps {
   bankId: string;
@@ -82,7 +83,11 @@ export function Breadcrumbs({
             ) : null}
             {crumb.href ? (
               // A 44px target, though the line reads small (WCAG 2.5.8).
-              <CrumbLink href={crumb.href} className={textLinkClasses({ size: "sm" })}>
+              <CrumbLink
+                prefetch={NO_EMPTY_PREFETCH}
+                href={crumb.href}
+                className={textLinkClasses({ size: "sm" })}
+              >
                 {crumb.label}
               </CrumbLink>
             ) : (

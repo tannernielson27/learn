@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PRESS_CLASSES } from "@/components/ui/Button";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface PagerProps {
   page: number;
@@ -22,14 +23,14 @@ export function Pager({ page, pageCount, hrefFor }: PagerProps) {
       {pastEnd ? (
         <>
           <p className="text-sm text-ink-2">Page {page} is past the end.</p>
-          <Link href={hrefFor(1)} className={linkClass}>
+          <Link prefetch={NO_EMPTY_PREFETCH} href={hrefFor(1)} className={linkClass}>
             First page
           </Link>
         </>
       ) : (
         <>
           {page > 1 ? (
-            <Link href={hrefFor(page - 1)} className={linkClass}>
+            <Link prefetch={NO_EMPTY_PREFETCH} href={hrefFor(page - 1)} className={linkClass}>
               Previous page
             </Link>
           ) : (
@@ -39,7 +40,7 @@ export function Pager({ page, pageCount, hrefFor }: PagerProps) {
             Page {page} of {pageCount}
           </p>
           {page < pageCount ? (
-            <Link href={hrefFor(page + 1)} className={linkClass}>
+            <Link prefetch={NO_EMPTY_PREFETCH} href={hrefFor(page + 1)} className={linkClass}>
               Next page
             </Link>
           ) : (

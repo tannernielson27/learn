@@ -20,6 +20,7 @@ import {
 } from "@/components/auth/AuthFrame";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export const metadata: Metadata = { title: "Create an account" };
 
@@ -66,13 +67,21 @@ export default async function SignUpPage({ searchParams }: PageProps<"/sign-up">
         />
         <p className="mt-6 text-sm text-ink-2">
           Have an account?{" "}
-          <Link href={signInHref} className={textLinkClasses({ size: "sm" })}>
+          <Link
+            prefetch={NO_EMPTY_PREFETCH}
+            href={signInHref}
+            className={textLinkClasses({ size: "sm" })}
+          >
             Sign in
           </Link>
         </p>
         {/* #522: a teacher deciding whether to sign up can see the price first. */}
         <p className="mt-2 text-sm text-ink-2">
-          <Link href={PRICING_PATH} className={textLinkClasses({ size: "sm" })}>
+          <Link
+            prefetch={NO_EMPTY_PREFETCH}
+            href={PRICING_PATH}
+            className={textLinkClasses({ size: "sm" })}
+          >
             See pricing
           </Link>
         </p>
