@@ -168,7 +168,7 @@ export function sweepJobCheck(row: SweepJobRow): CheckResult {
   if (!row.job_active) {
     return fail(`the job exists but is inactive; ${SCHEDULE_SWEEP} switches it back on (§7.8)`);
   }
-  return line("rate-limit-sweep", title, "pass", "scheduled every five minutes, and active");
+  return line("rate-limit-sweep", title, "pass", "scheduled hourly, and active");
 }
 
 export function backupCheck(run: BackupRun | null, now: Date): CheckResult {

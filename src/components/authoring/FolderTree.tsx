@@ -9,6 +9,7 @@ import {
 } from "@/lib/authoring/folders";
 import type { ItemSearch } from "@/lib/authoring/bankSearch";
 import { bankViewHref, NO_FILTER, type TagFilter } from "@/lib/authoring/tagFilter";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface FolderTreeProps {
   bankId: string;
@@ -31,7 +32,12 @@ function TreeLink({
   children: ReactNode;
 }) {
   return (
-    <Link href={href} aria-current={current ? "page" : undefined} className={linkClass}>
+    <Link
+      prefetch={NO_EMPTY_PREFETCH}
+      href={href}
+      aria-current={current ? "page" : undefined}
+      className={linkClass}
+    >
       {children}
     </Link>
   );

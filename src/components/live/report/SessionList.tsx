@@ -5,6 +5,7 @@ import type { SessionStatus } from "@/lib/supabase/sessions";
 import { formatSessionDate } from "./formatDate";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 const STATUS_LABELS: Record<SessionStatus, string> = {
   lobby: "Lobby",
@@ -51,6 +52,7 @@ export function SessionRowLink({
 }) {
   return (
     <Link
+      prefetch={NO_EMPTY_PREFETCH}
       href={session.status === "ended" ? reportPath(session.id) : `/live/${session.id}`}
       className={`tap-target flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-2 py-3 transition-colors duration-fast hover:bg-surface-2 ${className}`.trim()}
     >

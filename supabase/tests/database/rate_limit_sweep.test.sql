@@ -90,8 +90,8 @@ select is(
 select is(
   (select row(j.schedule, j.command, j.active)::text
      from cron.job j where j.jobname = 'learn-rate-limit-sweep'),
-  row('*/5 * * * *', 'select private.sweep_shared_rate_limits()', true)::text,
-  'it runs the sweep every five minutes, and is active'
+  row('11 * * * *', 'select private.sweep_shared_rate_limits()', true)::text,
+  'it runs the sweep once an hour (20261215010000; every five minutes before), and is active'
 );
 
 -- A job someone paused is switched back on by scheduling again, not duplicated.

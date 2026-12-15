@@ -17,6 +17,7 @@ import { fieldClasses } from "@/components/ui/fieldClasses";
 import { Icon } from "@/components/ui/Icon";
 import { Popover } from "@/components/ui/Popover";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface BankSearchFormProps {
   bankId: string;
@@ -158,6 +159,7 @@ export function BankSearchForm({
         </div>
         {isSearching(filter) ? (
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={bankViewHref(bankId, view, { ...filter, ...NO_SEARCH })}
             className={textLinkClasses({ size: "sm" })}
           >

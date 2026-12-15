@@ -11,6 +11,7 @@ import {
   type TagFacets,
   type TagFilter,
 } from "@/lib/authoring/tagFilter";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface TagFilterBarProps {
   bankId: string;
@@ -37,6 +38,7 @@ const chosenClass = "border-accent bg-accent-soft font-medium text-accent-ink ho
 function ChipLink({ chip }: { chip: Chip }) {
   return (
     <Link
+      prefetch={NO_EMPTY_PREFETCH}
       href={chip.href}
       aria-current={chip.selected ? "true" : undefined}
       // Starts with the visible label (or says it removes it), then the count in words.

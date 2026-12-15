@@ -3,6 +3,7 @@ import { classPath } from "@/lib/classes/classes";
 import { studentCountLabel } from "@/lib/classes/classOverview";
 import type { ClassSummary } from "@/lib/supabase/classes";
 import { EmptyState, type EmptyStateAction } from "@/components/ui/EmptyState";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface ClassListProps {
   classes: readonly ClassSummary[];
@@ -21,6 +22,7 @@ export function ClassList({ classes, emptyAction }: ClassListProps) {
       {classes.map((entry) => (
         <li key={entry.id}>
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={classPath(entry.id)}
             className="tap-target flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-2 py-3 transition-colors duration-fast hover:bg-surface-2"
           >

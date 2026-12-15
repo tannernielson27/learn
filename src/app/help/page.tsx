@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { sectionNumber } from "@/components/help/HelpGuide";
 import { TextLink } from "@/components/ui/TextLink";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export const metadata: Metadata = { title: "Help" };
 
@@ -84,7 +85,7 @@ export default function HelpIndex() {
               Assignments and practice need an account and a class. Open the invite link your
               teacher shares, or scan its QR code, then type your name and email address and choose
               a password. Or{" "}
-              <TextLink href="/sign-up" kind="inline">
+              <TextLink prefetch={NO_EMPTY_PREFETCH} href="/sign-up" kind="inline">
                 create an account
               </TextLink>{" "}
               first and type the eight-character class code.

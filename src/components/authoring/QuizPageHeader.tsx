@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Popover } from "@/components/ui/Popover";
 import { LiveClassSelect } from "./LiveClassSelect";
 import { StartLiveButton } from "./StartLiveButton";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 /** The live session options' panel, and the name of the button that opens it. */
 export const LIVE_OPTIONS_ID = "live-session-options";
@@ -71,7 +72,7 @@ export function QuizPageHeader({
         Share for practice
       </a>
       {/* #207: the same quiz, given to a class to take at home. */}
-      <Link href={assignHref} className={buttonClasses()}>
+      <Link prefetch={NO_EMPTY_PREFETCH} href={assignHref} className={buttonClasses()}>
         Assign
       </Link>
       <span className="flex items-center gap-1">

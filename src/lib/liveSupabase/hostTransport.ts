@@ -55,21 +55,29 @@ import { LIVE_SCHEMA, liveTopic, presentRealtimeToken } from "./wire";
 
 const ITEM_COLUMNS = "type, cjmm_step, tags, version, content, answer_key, rationale, scoring";
 
-/** Everything the tally and the results panel are counted from, in one select (#197). */
-const RESPONSE_COLUMNS = "response, points, max_points";
+/**
+ * Everything the tally, the results panel (#197) and the not-answered list (compute pass 2026-12)
+ * are counted from, in one select.
+ */
+const RESPONSE_COLUMNS = "participant_id, response, points, max_points";
 
 /**
- * How long one read of the answers may serve the *other* of the two asks (#197). The console asks
- * for the tally and for the results on the same three-second tick, a few milliseconds apart; a
- * second is ample slack for that and well short of the next tick, so one tick's read is never
- * passed off as the next one's.
+ * How long one read of the answers may serve the *other* asks (#197). The console asks for the
+ * tally, the results and who has answered on the same three-second tick, a few milliseconds
+ * apart; a second is ample slack for that and well short of the next tick, so one tick's read is
+ * never passed off as the next one's.
  */
 const SHARE_WINDOW_MS = 1_000;
 
-type ResponseRow = { response: unknown; points: number; max_points: number };
+type ResponseRow = {
+  participant_id: string;
+  response: unknown;
+  points: number;
+  max_points: number;
+};
 
-/** The two asks that are counted from the same rows. */
-type Ask = "aggregate" | "results";
+/** The asks that are counted from the same rows. */
+type Ask = "aggregate" | "results" | "progress";
 
 /** One read of the answers to one item, and which of the two asks it has served. */
 interface SharedRead {
@@ -392,6 +400,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     if (error) throw new Error("The session could not be read.");
     // A session the host cannot see reads as gone, exactly like the authoring functions.
     if (!data) throw new LiveSessionError("not_open");
+    const before = roomFacts(state);
     code = data.code;
     mode = data.mode;
     itemIds = Array.isArray(data.item_set) ? (data.item_set as string[]) : [];
@@ -409,6 +418,9 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       // #185: a student-paced room says so, and the reducer refuses its per-item moves.
       data.mode,
     );
+    // The room has moved, paused or shown its answer since the shared read began: an ask after
+    // this reads afresh rather than reusing rows from before the change (#726).
+    if (roomFacts(state) !== before) lastRead = null;
   }
 
   /**
@@ -437,6 +449,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       await readSession();
     } catch {
       state = guess;
+      lastRead = null;
     }
     return state;
   }
@@ -530,8 +543,13 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     if (state.position === null || current === null) return null;
     const position = state.position;
     const item = current;
-    // A failed read counts as nobody yet, as it always has: a tally is not worth an error.
-    const marks = (await responsesFor("aggregate", position, item)) ?? [];
+    const read = await responsesFor("aggregate", position, item);
+    // While answers can land, a failed read counts as nobody yet, as it always has: a tally is not
+    // worth an error, and the next tick corrects it. Once they cannot (paused, or the answer
+    // showing), the console asks only until a read lands, so a failure is null: it keeps the count
+    // it holds and asks again (#726).
+    if (read === null && (state.status !== "running" || state.reveal)) return null;
+    const marks = read ?? [];
     let fullMarks = 0;
     let partialMarks = 0;
     let noMarks = 0;
@@ -724,10 +742,27 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     /**
      * The student-paced board (#185). Two reads under the host's own row level security — who
      * joined, and which positions each has answered — and no Realtime message. See `progress.ts`.
+     *
+     * Asked about one position (the not-answered list, compute pass 2026-12), only that item's
+     * answers are read; and when it is the item the room is on, they are the same rows the tally
+     * and the results panel read on the same tick, so that read serves all three. Who has joined is
+     * still read every time: a phone on the HTTP fallback never shows up in presence.
      */
-    async progress(): Promise<SessionProgress | null> {
+    async progress(position?: number): Promise<SessionProgress | null> {
       if (closed || state.status === "lobby") return null;
-      return readProgress(client, sessionId, state.itemCount);
+      if (position === undefined) return readProgress(client, sessionId, state.itemCount);
+      const answers =
+        current !== null && state.position === position
+          ? responsesFor("progress", position, current).then((rows) =>
+              rows === null
+                ? null
+                : rows.map((row) => ({
+                    participant_id: row.participant_id,
+                    item_position: position,
+                  })),
+            )
+          : undefined;
+      return readProgress(client, sessionId, state.itemCount, { position, answers });
     },
 
     start: () => run("start"),

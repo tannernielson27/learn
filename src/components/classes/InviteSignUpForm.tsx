@@ -13,6 +13,7 @@ import { InviteUnavailable } from "./InviteUnavailable";
 import { AUTH_HEADING, AUTH_SUBLINE } from "@/components/auth/AuthFrame";
 import { FormError } from "@/components/auth/FormError";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export type InviteSignUpState =
   | { status: "idle" }
@@ -93,6 +94,7 @@ export function InviteSignUpForm({
         </h1>
         <p className={AUTH_SUBLINE}>You’re in {classTitle}.</p>
         <Link
+          prefetch={NO_EMPTY_PREFETCH}
           href={`/sign-in?next=${encodeURIComponent(STUDENT_HOME)}`}
           className={textLinkClasses()}
         >

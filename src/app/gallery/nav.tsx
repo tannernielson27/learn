@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { hasRenderer } from "@/components/question/rendered";
 import { ITEM_TYPE_LABELS, ITEM_TYPES } from "@/lib/ngn/labels";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 const FOUNDATIONS = [
   { href: "/gallery", label: "Overview" },
@@ -31,6 +32,7 @@ export function GalleryNav() {
           return (
             <li key={item.href} className="shrink-0">
               <Link
+                prefetch={NO_EMPTY_PREFETCH}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={`tap-target flex items-center rounded-sm px-2 text-sm transition-colors duration-fast ${
@@ -52,6 +54,7 @@ export function GalleryNav() {
           return (
             <li key={entry.href} className="shrink-0">
               <Link
+                prefetch={NO_EMPTY_PREFETCH}
                 href={entry.href}
                 aria-current={active ? "page" : undefined}
                 className={`tap-target flex items-center rounded-sm px-2 text-sm whitespace-nowrap transition-colors duration-fast ${
@@ -76,6 +79,7 @@ export function GalleryNav() {
           return (
             <li key={type} className="shrink-0">
               <Link
+                prefetch={NO_EMPTY_PREFETCH}
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={`tap-target flex items-center justify-between gap-2 rounded-sm px-2 text-sm transition-colors duration-fast ${

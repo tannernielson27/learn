@@ -22,12 +22,13 @@ beforeEach(() => {
 });
 
 describe("StepTypeChooser", () => {
-  it("starts the step with the chosen type, then refreshes the case study", async () => {
+  it("starts the step with the chosen type, with no refresh after the action's own render", async () => {
     startStepItem.mockResolvedValue({ error: "" });
     render(<StepTypeChooser caseStudyId={CASE_ID} position={3} />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Multiple choice" }));
     expect(startStepItem).toHaveBeenCalledWith(CASE_ID, 3, "multiple_choice");
-    expect(refresh).toHaveBeenCalled();
+    // startStepItem revalidates this case study's page: its response carries the one render.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("tells the case study a step has started, so it can keep the author's place", async () => {

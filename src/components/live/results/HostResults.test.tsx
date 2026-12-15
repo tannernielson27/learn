@@ -31,6 +31,7 @@ function setup(over: Partial<Parameters<typeof HostResults>[0]> = {}) {
     revealed: false,
     active: true,
     intervalMs: 1_000,
+    collecting: true,
     ...over,
   };
   const view = render(<HostResults {...props} />);
@@ -92,7 +93,7 @@ describe("HostResults (#180)", () => {
     const keyRows = () => document.querySelectorAll("li[data-key]");
     expect(keyRows()).toHaveLength(0);
     expect(screen.queryByText("Correct")).toBeNull();
-    view.rerender(<HostResults {...props} revealed />);
+    view.rerender(<HostResults {...props} revealed collecting={false} />);
     await waitFor(() => expect(keyRows().length).toBeGreaterThan(0));
     expect(screen.getAllByText("Correct").length).toBe(keyRows().length);
   });
@@ -109,7 +110,7 @@ describe("HostResults (#180)", () => {
   it("says the counts are private until the answer is shown", async () => {
     const { view, props } = setup();
     expect(await screen.findByText("Only you see these.")).toBeInTheDocument();
-    view.rerender(<HostResults {...props} revealed />);
+    view.rerender(<HostResults {...props} revealed collecting={false} />);
     expect(screen.queryByText("Only you see these.")).toBeNull();
   });
 
@@ -160,6 +161,7 @@ describe("HostResults (#180)", () => {
         revealed={false}
         active
         intervalMs={1_000}
+        collecting
       />,
     );
     expect(await screen.findByText("0 answers counted")).toBeInTheDocument();
@@ -178,6 +180,7 @@ describe("HostResults (#180)", () => {
         revealed={false}
         active
         intervalMs={1_000}
+        collecting
       />,
     );
     await waitFor(() => expect(ask).toHaveBeenCalled());

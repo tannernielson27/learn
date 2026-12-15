@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { PRICING_PATH } from "@/lib/site/links";
 import { Wordmark } from "./Wordmark";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 const LINK =
   "tap-target inline-flex items-center rounded-md px-3 text-sm font-semibold text-ink-2 " +
@@ -27,13 +28,13 @@ export function SiteHeader({ signIn = true }: SiteHeaderProps) {
         <nav aria-label="Site">
           <ul className="flex items-center gap-1">
             <li>
-              <Link href={PRICING_PATH} className={LINK}>
+              <Link prefetch={NO_EMPTY_PREFETCH} href={PRICING_PATH} className={LINK}>
                 Pricing
               </Link>
             </li>
             {signIn ? (
               <li>
-                <Link href="/sign-in" className={LINK}>
+                <Link prefetch={NO_EMPTY_PREFETCH} href="/sign-in" className={LINK}>
                   Sign in
                 </Link>
               </li>
