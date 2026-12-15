@@ -181,11 +181,11 @@ export function AiImportReview({
         [entry.id]: { version: result.version, status: result.status },
       }));
       if (!matchesFilter({ ...entry, status: result.status }, filter)) say(done);
-      // The duplicate flags may have changed on other cards (#593); read them again.
-      router.refresh();
+      // The duplicate flags may have changed on other cards (#593): the action's response
+      // carries the page drawn again, so no refresh follows.
       return result;
     },
-    [batchId, filter, router, say],
+    [batchId, filter, say],
   );
   const onDrop = useCallback(
     (entry: ReviewListEntry, heading: string) =>
@@ -225,16 +225,15 @@ export function AiImportReview({
       if (!result.ok && result.code === "split_partial") {
         // The case study is split, but some of its questions are still under Dropped: the card
         // is gone either way, so the line under the filters says what to do.
+        // The action's response carries the page drawn again.
         say(result.message);
-        router.refresh();
         return { ok: true };
       }
       if (!result.ok) return result;
       say(`${heading} is now ${result.questions} separate questions.`);
-      router.refresh();
       return { ok: true };
     },
-    [batchId, router, say, splitAction],
+    [batchId, say, splitAction],
   );
 
   if (imported) {
@@ -267,13 +266,14 @@ export function AiImportReview({
         discard={actions.discard}
         dropAll={actions.dropAll}
         onImported={(outcome) => {
+          // The action's response carries the page drawn again: no refresh follows.
           setImported(importedSentence(outcome.questions, outcome.caseStudies, quizName));
-          router.refresh();
         }}
         onDropFailed={(outcome) => {
-          // Part of it may have gone through: show what did, and read the batch again.
+          // Part of it may have gone through: show what did, and read the batch again. A refusal's
+          // response already carries the page drawn again; a request that failed outright does not.
           setOverrides((now) => ({ ...now, ...droppedNow(outcome?.dropped, outcome?.changed) }));
-          router.refresh();
+          if (!outcome) router.refresh();
         }}
         onDroppedAll={({ dropped, left, changed }) => {
           setOverrides((now) => ({ ...now, ...droppedNow(dropped, changed) }));
@@ -282,7 +282,6 @@ export function AiImportReview({
               ? ` ${left} changed in another tab and ${left === 1 ? "was" : "were"} left.`
               : "";
           say(`Dropped ${dropped.length}.${kept}`);
-          router.refresh();
         }}
       />
 

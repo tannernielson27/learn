@@ -134,12 +134,13 @@ describe("keeping the author oriented around preview and publish", () => {
 });
 
 describe("publishing a case study", () => {
-  it("publishes, says so, and refreshes the page", async () => {
+  it("publishes and says so, with no refresh after the action's own render", async () => {
     const { publish, user } = setup();
     await user.click(screen.getByRole("button", { name: "Publish case study" }));
     expect(publish).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Case study published.")).toHaveAttribute("role", "status");
-    expect(refresh).toHaveBeenCalled();
+    // The action revalidates this page, so its response carries the render: one, not two.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("names every blocker when it cannot publish", async () => {

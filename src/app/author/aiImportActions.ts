@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import {
   beginParsing,
   checkUpload,
@@ -63,6 +64,23 @@ export async function finishAiImport(batchId: string) {
 }
 
 /**
+ * The review page drawn again in the same response as the change, so the client needs no
+ * `router.refresh()` and a click costs one server render, not two. Other cards' duplicate flags
+ * and the counts come from the server, worked out again.
+ */
+function revalidateReview() {
+  revalidatePath("/author/banks/[bankId]/ai-import/[batchId]", "page");
+}
+
+/** The result as it was, after the review page is revalidated when `when` holds. */
+function reviewed<R>(result: R, when: (result: R) => boolean): R {
+  if (when(result)) revalidateReview();
+  return result;
+}
+
+const succeeded = (result: { ok: boolean }) => result.ok;
+
+/**
  * Review (#346): the same checks, then the teacher's own session and a version check. The service
  * client is there for the duplicate flags only (#593), which a teacher's session may not write.
  */
@@ -77,22 +95,25 @@ async function reviewDeps(): Promise<ReviewActionDeps> {
 }
 
 export async function dropAiImportEntry(input: EntryActionInput) {
-  return dropEntry(await reviewDeps(), input);
+  return reviewed(await dropEntry(await reviewDeps(), input), succeeded);
 }
 
 export async function restoreAiImportEntry(input: EntryActionInput) {
-  return restoreEntry(await reviewDeps(), input);
+  return reviewed(await restoreEntry(await reviewDeps(), input), succeeded);
 }
 
-/** #593: every entry the page listed as needing an answer or a fix, dropped in one request. */
+/**
+ * #593: every entry the page listed as needing an answer or a fix, dropped in one request. A
+ * refusal may come after some were dropped, so the page is drawn again either way.
+ */
 export async function dropAiImportEntries(input: unknown) {
-  return dropEntries(await reviewDeps(), input);
+  return reviewed(await dropEntries(await reviewDeps(), input), () => true);
 }
 
 /** #593: a staged case study replaced by six separate questions. */
 export async function splitAiImportCaseStudy(input: unknown) {
   const session = await requireWriter("/author");
-  return splitCaseStudy(
+  const result = await splitCaseStudy(
     {
       author: async () => ({ status: "ok", ...session }),
       service: createSupabaseServiceClient,
@@ -100,6 +121,8 @@ export async function splitAiImportCaseStudy(input: unknown) {
     },
     input,
   );
+  // A partial split took the case study's card away too, so the page is drawn again then.
+  return reviewed(result, (r) => r.ok || r.code === "split_partial");
 }
 
 /**
@@ -116,6 +139,7 @@ async function commitDeps(): Promise<CommitDeps> {
 
 export async function importAiImportBatch(input: { batchId: string }) {
   const result = await importBatch(await commitDeps(), input);
+  if (result.ok) revalidateReview();
   return result.ok
     ? { ok: true as const, questions: result.questions, caseStudies: result.caseStudies }
     : result;

@@ -222,7 +222,8 @@ describe("drop the ones that need attention (#593)", () => {
     expect(screen.getByRole("button", { name: "Dropped (3)" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /that needs? attention/ })).toBeNull();
     expect(screen.getByTestId("import-button").textContent).toBe("Import 1 question");
-    expect(refresh).toHaveBeenCalled();
+    // The action's response carries the page drawn again: one server render, not two.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("says how many another tab changed and were left", async () => {
@@ -270,13 +271,14 @@ describe("drop the ones that need attention (#593)", () => {
     await user.click(screen.getByTestId("drop-all-confirm"));
     const dialog = screen.getByRole("dialog", { name: /that needs? attention\?/ });
     expect(await within(dialog).findByText(/^Dropped 1, then it stopped working/)).toBeTruthy();
-    // The card that was dropped says so at once, and the page asks the server for the rest.
+    // The card that was dropped says so at once; the refusal's response carries the page drawn
+    // again, so no refresh follows it.
     expect(within(card("Question 2")).getByTestId("entry-status").textContent).toBe("Dropped");
     expect(screen.getByRole("button", { name: "Dropped (2)" })).toBeTruthy();
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
     // A request that never arrived may still have been carried out: read the batch again.
     await user.click(screen.getByTestId("drop-all-confirm"));
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
   });
 
   it("is not offered when nothing needs attention, or when the page has no such action", () => {
@@ -374,7 +376,8 @@ describe("a case study that needs the teacher (#593)", () => {
     expect((await screen.findByTestId("review-notice")).textContent).toBe(
       "Case study: Pulmonary embolism is now 6 separate questions.",
     );
-    expect(refresh).toHaveBeenCalled();
+    // The action's response carries the page drawn again: one server render, not two.
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("keeps the dialog open and says why when the split is refused", async () => {
