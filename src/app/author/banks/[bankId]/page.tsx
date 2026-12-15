@@ -88,6 +88,7 @@ import {
 } from "../../actions";
 import { moveToQuizAction, turnFolderIntoQuizAction } from "../../quizMoveActions";
 import { publishDraftsAction } from "../../publishDraftsActions";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export const metadata: Metadata = { title: "Quiz" };
 
@@ -275,7 +276,11 @@ export default async function BankPage({
         <>
           {/* #468: one order for the quiz's questions and case studies, on its own screen. */}
           {archived ? null : (
-            <TextLink href={`/author/banks/${bank.id}/order`} size="sm">
+            <TextLink
+              prefetch={NO_EMPTY_PREFETCH}
+              href={`/author/banks/${bank.id}/order`}
+              size="sm"
+            >
               Change order
             </TextLink>
           )}

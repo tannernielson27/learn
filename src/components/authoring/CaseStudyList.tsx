@@ -7,6 +7,7 @@ import { formatEdited } from "@/lib/authoring/format";
 import { ArchiveButton, type ArchiveButtonProps } from "./ArchiveButton";
 import { ArchiveRowButton } from "./ArchiveRowButton";
 import { SelectForMove } from "./SelectForMove";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface CaseStudyListProps {
   caseStudies: readonly CaseStudySummary[];
@@ -57,6 +58,7 @@ export function CaseStudyList({
             />
           ) : null}
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={`/author/case-studies/${caseStudy.id}`}
             className="tap-target flex min-w-0 flex-1 flex-col gap-1 px-2 py-3 transition-colors duration-fast hover:bg-surface-2"
           >

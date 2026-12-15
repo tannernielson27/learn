@@ -13,6 +13,7 @@ import { InviteAnswerView } from "./InviteAnswerView";
 import { AUTH_HEADING, AUTH_HEADING_ALONE, AUTH_SUBLINE } from "@/components/auth/AuthFrame";
 import { FormError } from "@/components/auth/FormError";
 import { textLinkClasses } from "@/components/ui/TextLink";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface AcceptInviteFormProps {
   /** `createAccountAndAccept`, bound to the token; on success it redirects. */
@@ -85,6 +86,7 @@ export function AcceptInviteForm({
             : INVITE_ACCOUNT_EXISTS}
         </p>
         <Link
+          prefetch={NO_EMPTY_PREFETCH}
           href={made ? `/sign-in?next=${encodeURIComponent(DEFAULT_AFTER_SIGN_IN)}` : signInHref}
           className={LINK}
         >
@@ -148,7 +150,7 @@ export function AcceptInviteForm({
       </form>
       <p className="mt-6 border-t border-line pt-4 text-sm text-ink-2">
         Already have a LeaRN account on this address?{" "}
-        <Link href={signInHref} className={LINK}>
+        <Link prefetch={NO_EMPTY_PREFETCH} href={signInHref} className={LINK}>
           Sign in to accept
         </Link>
       </p>

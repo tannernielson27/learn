@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { BankFilter } from "@/lib/authoring/bankSearch";
 import type { FolderView } from "@/lib/authoring/folders";
 import { bankViewHref } from "@/lib/authoring/tagFilter";
+import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
 export interface ArchiveViewSwitchProps {
   bankId: string;
@@ -25,6 +26,7 @@ export function ArchiveViewSwitch({ bankId, view, filter }: ArchiveViewSwitchPro
       <ul className="flex gap-1 rounded-md border border-field-border p-1">
         <li>
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={bankViewHref(bankId, view, current)}
             aria-current={archived ? undefined : "page"}
             className={linkClass}
@@ -34,6 +36,7 @@ export function ArchiveViewSwitch({ bankId, view, filter }: ArchiveViewSwitchPro
         </li>
         <li>
           <Link
+            prefetch={NO_EMPTY_PREFETCH}
             href={bankViewHref(bankId, view, { ...filter, status: "archived" })}
             aria-current={archived ? "page" : undefined}
             className={linkClass}
