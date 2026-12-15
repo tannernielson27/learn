@@ -17,6 +17,13 @@
  * (`flush`), and a page hidden or left sends everything at once with a request that outlives the
  * page (`leave`, `keepalive`).
  *
+ * The server keeps the last write it receives, so the order is kept here: an item never has two
+ * saves on their way at once (a leave skips an item already on its way; its newer answer follows
+ * when that save settles), and a failed older save is dropped once a newer one has gone out or is
+ * waiting. Keepalive bodies in flight stay under the browsers' shared quota, and a keepalive save
+ * that never settles (a frozen or cached page) is given up on when the page is active again, so a
+ * submit cannot hang on it.
+ *
  * No React, so it can be tested with fake timers; `useAutosave` in the player wraps it.
  */
 import type { AttemptRefusal } from "./attemptRefusals";
@@ -30,6 +37,18 @@ export interface SaveOptions {
 
 /** How long a change waits for the next one before it is sent. */
 export const AUTOSAVE_PAUSE_MS = 2500;
+
+/**
+ * Browsers share one 64 KiB quota across every `keepalive` request in flight. The saver keeps the
+ * bodies it has in flight with `keepalive` under this; anything more goes as an ordinary request.
+ */
+export const KEEPALIVE_BUDGET_BYTES = 60_000;
+
+/**
+ * A `keepalive` save not settled this long after it went out, once the page is active again (after
+ * a freeze or a back-forward cache restore it may never settle), is taken as failed and sent again.
+ */
+export const KEEPALIVE_STALE_MS = 5000;
 
 /** idle: nothing changed yet. saving: a change is waiting or on its way. */
 export type SaveStatus = "idle" | "saving" | "saved" | "retrying" | "stopped";
@@ -47,6 +66,10 @@ export interface AutosaveOptions<R> {
   /** The pauses between retries; the last one repeats. */
   retryMs?: readonly number[];
   timers?: Timers;
+  /** The bytes a save of this answer puts on the wire, for the keepalive budget. */
+  sizeOf?: (itemId: string, response: R) => number;
+  keepaliveBudgetBytes?: number;
+  keepaliveStaleMs?: number;
 }
 
 export interface Autosaver<R> {
@@ -61,16 +84,21 @@ export interface Autosaver<R> {
   saveNow(): Promise<void>;
   /**
    * The page is hidden or going away: sends every waiting answer at once, in this same tick, with
-   * `keepalive`. Calling it again with nothing new waiting sends nothing.
+   * `keepalive` (within the budget). A question with a save already on its way is not sent twice:
+   * its newer answer follows as soon as that save settles. Calling it again with nothing new
+   * waiting sends nothing.
    */
   leave(): void;
-  /** Whether anything has not reached the server yet. */
-  hasUnsaved(): boolean;
   /**
-   * Whether leaving now could lose an answer: one waiting, one on its way in an ordinary request,
-   * or saves failing. Answers sent by `leave` outlive the page, so they do not count.
+   * The page is active again (shown, or restored from the back-forward cache): a keepalive save
+   * that has gone stale is taken as failed and the answer sent again.
    */
-  atRisk(): boolean;
+  resume(): void;
+  /**
+   * Whether any answer is not yet confirmed stored: waiting, on its way (with or without
+   * `keepalive`), or failing. Leaving now asks first when it is.
+   */
+  hasUnsaved(): boolean;
   /** Stops every timer; nothing more is sent. */
   dispose(): void;
 }
@@ -80,21 +108,46 @@ const DEFAULT_TIMERS: Timers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/** An answer and when it was made: a higher `version` is a newer change. */
+interface Entry<R> {
+  response: R;
+  version: number;
+}
+
+/** A save on its way. At most one per item, so two can never land out of order. */
+interface Flight {
+  version: number;
+  keepalive: boolean;
+  /** Settled, or given up on as stale. */
+  done: Promise<void>;
+  stale: boolean;
+  abandon: () => void;
+}
+
 export function createAutosaver<R>({
   save,
   onStatus,
   debounceMs = AUTOSAVE_PAUSE_MS,
   retryMs = [2000, 5000, 10000],
   timers = DEFAULT_TIMERS,
+  sizeOf = () => 0,
+  keepaliveBudgetBytes = KEEPALIVE_BUDGET_BYTES,
+  keepaliveStaleMs = KEEPALIVE_STALE_MS,
 }: AutosaveOptions<R>): Autosaver<R> {
-  const queue = new Map<string, R>();
+  /** The newest unsent answer per item, oldest item first. */
+  const queue = new Map<string, Entry<R>>();
+  const inFlight = new Map<string, Flight>();
+  /** The newest version sent per item: an older send that fails is not put back over it. */
+  const sentVersion = new Map<string, number>();
+  let version = 0;
+  let keepaliveBytes = 0;
   let timer: unknown = null;
   let draining: Promise<boolean> | null = null;
-  /** Saves sent by `leave`, still on their way. */
-  const leaving = new Set<Promise<void>>();
   let failures = 0;
   let stopped = false;
   let disposed = false;
+  /** The page is hidden or going away: what follows a settled save goes with `keepalive`. */
+  let away = false;
 
   const clearTimer = () => {
     if (timer !== null) timers.clear(timer);
@@ -109,8 +162,15 @@ export function createAutosaver<R>({
     }, ms);
   };
 
+  /** Puts a failed or stale answer back, unless a newer one for the item is waiting or sent. */
+  const putBack = (itemId: string, entry: Entry<R>) => {
+    if (queue.has(itemId)) return;
+    if ((sentVersion.get(itemId) ?? 0) > entry.version) return;
+    queue.set(itemId, entry);
+  };
+
   /** What a save's answer means for the queue. False when it did not go through. */
-  const settle = (itemId: string, response: R, result: SaveResult): boolean => {
+  const settle = (itemId: string, entry: Entry<R>, result: SaveResult): boolean => {
     if (result.ok) return true;
     if (stopped) return false;
     if (result.final) {
@@ -120,15 +180,18 @@ export function createAutosaver<R>({
       onStatus("stopped", result.refusal);
       return false;
     }
-    // Put it back, unless the student has changed that item again since.
-    if (!queue.has(itemId)) queue.set(itemId, response);
-    failures += 1;
+    // Every other refusal, `rate_limited` among them, stays queued and is tried again.
+    putBack(itemId, entry);
+    // Saves sent together on a leave that fail together are one failure, with one retry.
+    if (timer === null || failures === 0) {
+      failures += 1;
+      if (!disposed) schedule(retryMs[Math.min(failures - 1, retryMs.length - 1)] ?? 10000);
+    }
     onStatus("retrying", result.refusal);
-    if (!disposed) schedule(retryMs[Math.min(failures - 1, retryMs.length - 1)] ?? 10000);
     return false;
   };
 
-  const send = async (itemId: string, response: R, keepalive: boolean): Promise<SaveResult> => {
+  const call = async (itemId: string, response: R, keepalive: boolean): Promise<SaveResult> => {
     try {
       return await save(itemId, response, { keepalive });
     } catch {
@@ -136,36 +199,100 @@ export function createAutosaver<R>({
     }
   };
 
-  /** Sends the oldest waiting answer. False when it did not go through. */
-  const sendNext = async (): Promise<boolean> => {
-    const next = queue.entries().next();
-    if (next.done) return true;
-    const [itemId, response] = next.value;
-    queue.delete(itemId);
-    return settle(itemId, response, await send(itemId, response, false));
+  /** The oldest waiting answer whose item has nothing on its way. */
+  const nextSendable = (): [string, Entry<R>] | null => {
+    for (const waiting of queue) if (!inFlight.has(waiting[0])) return waiting;
+    return null;
   };
 
   /** Everything sent: says so, once nothing is waiting or on its way. */
   const settled = () => {
-    if (!stopped && queue.size === 0 && draining === null && leaving.size === 0) {
+    if (!stopped && queue.size === 0 && draining === null && inFlight.size === 0) {
       failures = 0;
       onStatus("saved");
     }
   };
 
+  /**
+   * Sends one item's waiting answer. Resolves false when it did not go through, and true when it
+   * did or when it went stale (its answer is then waiting again).
+   */
+  const start = (itemId: string, entry: Entry<R>, wantKeepalive: boolean): Promise<boolean> => {
+    queue.delete(itemId);
+    sentVersion.set(itemId, entry.version);
+    const bytes = wantKeepalive ? sizeOf(itemId, entry.response) : 0;
+    const keepalive = wantKeepalive && keepaliveBytes + bytes <= keepaliveBudgetBytes;
+    if (keepalive) keepaliveBytes += bytes;
+
+    let resolve: (ok: boolean) => void = () => {};
+    const outcome = new Promise<boolean>((r) => {
+      resolve = r;
+    });
+    let over = false;
+    let staleTimer: unknown = null;
+    const finish = () => {
+      over = true;
+      if (keepalive) keepaliveBytes -= bytes;
+      if (staleTimer !== null) timers.clear(staleTimer);
+      staleTimer = null;
+      if (inFlight.get(itemId) === flight) inFlight.delete(itemId);
+    };
+    const flight: Flight = {
+      version: entry.version,
+      keepalive,
+      done: outcome.then(() => undefined),
+      stale: false,
+      abandon: () => {
+        if (over) return;
+        finish();
+        // Taken as failed: the answer waits again (rule as for a failure) and goes out at once.
+        if (!stopped) putBack(itemId, entry);
+        resolve(true);
+        if (!stopped && !disposed) void drain();
+      },
+    };
+    inFlight.set(itemId, flight);
+    if (keepalive) {
+      staleTimer = timers.set(() => {
+        staleTimer = null;
+        flight.stale = true;
+        if (!away) flight.abandon();
+      }, keepaliveStaleMs);
+    }
+
+    void call(itemId, entry.response, keepalive).then((result) => {
+      // Given up on as stale: what comes back now says nothing about the newer send.
+      if (over) return;
+      finish();
+      const ok = settle(itemId, entry, result);
+      if (ok && queue.has(itemId) && !stopped && !disposed) {
+        // A newer answer waited for this one: it goes now, with `keepalive` while the page is away.
+        if (away) void start(itemId, queue.get(itemId) as Entry<R>, true);
+        else void drain();
+      } else if (ok) settled();
+      resolve(ok);
+    });
+    return outcome;
+  };
+
   const drain = (): Promise<boolean> => {
     if (draining) return draining;
     draining = (async () => {
-      while (queue.size > 0 && !stopped && !disposed) {
-        if (!(await sendNext())) return false;
+      for (;;) {
+        if (stopped || disposed) return false;
+        const next = nextSendable();
+        if (!next) return true;
+        if (!(await start(next[0], next[1], away))) return false;
       }
-      return queue.size === 0 && !stopped;
     })().finally(() => {
       draining = null;
     });
-    // "Saved" only after `draining` is cleared, so `settled` sees nothing left on its way.
+    // "Saved" only after `draining` is cleared, so `settled` sees nothing left on its way. An
+    // answer freed in the moment between the loop ending and `draining` clearing goes now.
     void draining.then((ok) => {
-      if (ok) settled();
+      if (!ok) return;
+      if (nextSendable() && !stopped && !disposed) void drain();
+      else settled();
     });
     return draining;
   };
@@ -173,7 +300,9 @@ export function createAutosaver<R>({
   return {
     change(itemId, response) {
       if (stopped || disposed) return;
-      queue.set(itemId, response);
+      away = false;
+      version += 1;
+      queue.set(itemId, { response, version });
       onStatus(failures > 0 ? "retrying" : "saving");
       // While a retry is waiting, a new change does not jump it: the retry pause stands.
       if (failures === 0) schedule(debounceMs);
@@ -181,11 +310,19 @@ export function createAutosaver<R>({
     async flush() {
       if (stopped) return false;
       clearTimer();
-      if (draining) await draining;
-      if (leaving.size > 0) await Promise.all(leaving);
-      if (stopped) return false;
-      if (queue.size === 0) return true;
-      return drain();
+      for (;;) {
+        if (stopped) return false;
+        if (queue.size === 0 && inFlight.size === 0 && draining === null) return true;
+        if (draining || nextSendable()) {
+          if (!(await drain())) return false;
+          continue;
+        }
+        // Only saves sent on their own are left, each with nothing else to send for its item
+        // until it settles. One that went stale is given up on and sent again by the drain.
+        const before = failures;
+        await Promise.race([...inFlight.values()].map((flight) => flight.done));
+        if (failures > before) return false;
+      }
     },
     async saveNow() {
       if (stopped || disposed || failures > 0 || queue.size === 0) return;
@@ -193,22 +330,22 @@ export function createAutosaver<R>({
       await drain();
     },
     leave() {
-      if (stopped || disposed || queue.size === 0) return;
+      if (stopped || disposed) return;
+      away = true;
+      if (queue.size === 0) return;
       clearTimer();
-      // All at once, not one after another: a page going away runs nothing after this tick. Each
-      // item is sent once; a newer answer for an item already on its way waits in the queue.
-      const waiting = [...queue.entries()];
-      queue.clear();
-      for (const [itemId, response] of waiting) {
-        const sending: Promise<void> = send(itemId, response, true).then((result) => {
-          leaving.delete(sending);
-          if (settle(itemId, response, result)) settled();
-        });
-        leaving.add(sending);
+      // All at once, not one after another: a page going away runs nothing after this tick. An
+      // item with a save already on its way is skipped: its newer answer follows that save.
+      for (const [itemId, entry] of [...queue]) {
+        if (!inFlight.has(itemId)) void start(itemId, entry, true);
       }
     },
-    hasUnsaved: () => queue.size > 0 || draining !== null || leaving.size > 0,
-    atRisk: () => !stopped && (queue.size > 0 || draining !== null || failures > 0),
+    resume() {
+      away = false;
+      for (const flight of [...inFlight.values()]) if (flight.stale) flight.abandon();
+    },
+    hasUnsaved: () =>
+      !stopped && (queue.size > 0 || draining !== null || inFlight.size > 0 || failures > 0),
     dispose() {
       disposed = true;
       clearTimer();

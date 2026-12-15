@@ -16,6 +16,15 @@ type Fetch = (input: string, init: RequestInit) => Promise<Response>;
  */
 export const KEEPALIVE_BODY_LIMIT = 60_000;
 
+/** The bytes of one save's body, as `postAttemptAnswer` sends it (the autosaver's keepalive budget). */
+export function saveBodyBytes(attemptId: string, itemId: string, response: unknown): number {
+  return new TextEncoder().encode(bodyOf(attemptId, itemId, response)).byteLength;
+}
+
+function bodyOf(attemptId: string, itemId: string, response: unknown): string {
+  return JSON.stringify({ attemptId, itemId, response });
+}
+
 async function refusalOf(response: Response): Promise<AttemptRefusal> {
   try {
     const body = (await response.json()) as { refusal?: unknown };
@@ -36,7 +45,7 @@ export async function postAttemptAnswer(
   options: Partial<SaveOptions> = {},
   send: Fetch = (input, init) => fetch(input, init),
 ): Promise<SaveResult> {
-  const body = JSON.stringify({ attemptId, itemId, response });
+  const body = bodyOf(attemptId, itemId, response);
   const init: RequestInit = {
     method: "POST",
     headers: { "content-type": "application/json" },

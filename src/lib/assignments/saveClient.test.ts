@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { ATTEMPT_SAVE_ROUTE, KEEPALIVE_BODY_LIMIT, postAttemptAnswer } from "./saveClient";
+import {
+  ATTEMPT_SAVE_ROUTE,
+  KEEPALIVE_BODY_LIMIT,
+  postAttemptAnswer,
+  saveBodyBytes,
+} from "./saveClient";
 import { saveAttemptAnswer } from "./saveRoute";
 import { SAVE_ROUTE } from "./saveRoute";
 
@@ -123,5 +128,16 @@ describe("postAttemptAnswer with keepalive (compute pass 2026-12)", () => {
     });
     expect(reply.status).toBe(200);
     expect(rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("saveBodyBytes (compute pass 2026-12, B9b)", () => {
+  it("counts the bytes postAttemptAnswer puts on the wire, for the keepalive budget", async () => {
+    const send = vi.fn<Send>(async () => Response.json({}));
+    const answer = { type: "extended_text", text: "Résumé of findings" };
+    await postAttemptAnswer(ATTEMPT, ITEM, answer, {}, send);
+    const body = send.mock.calls[0]?.[1].body as string;
+    expect(saveBodyBytes(ATTEMPT, ITEM, answer)).toBe(new TextEncoder().encode(body).byteLength);
+    expect(saveBodyBytes(ATTEMPT, ITEM, answer)).toBeGreaterThan(body.length);
   });
 });

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AUTOSAVE_PAUSE_MS,
+  KEEPALIVE_BUDGET_BYTES,
+  KEEPALIVE_STALE_MS,
   createAutosaver,
   type SaveOptions,
   type SaveResult,
@@ -294,6 +296,7 @@ describe("createAutosaver, the 2.5 s pause and saving at once", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(statuses.at(-1)).toBe("retrying");
     expect(saver.hasUnsaved()).toBe(true);
+    saver.resume();
     await vi.advanceTimersByTimeAsync(2000);
     expect(sent).toEqual([
       ["item-1", "a", true],
@@ -358,5 +361,229 @@ describe("createAutosaver, the 2.5 s pause and saving at once", () => {
     saver.change("item-1", { choice: "a" });
     await saver.flush().finally(() => saver.dispose());
     expect(sent).toEqual([["item-1", "a", false]]);
+  });
+});
+
+/**
+ * The fix-up (compute pass 2026-12, B9b): the server keeps the last write it receives, so the
+ * client keeps the order; the leave prompt shows wherever an answer is not confirmed stored;
+ * keepalive bodies stay under the browsers' shared quota; a keepalive that never settles does not
+ * hang a submit; a rate-limited save is retried.
+ */
+describe("createAutosaver keeps the order and the prompt on leaving", () => {
+  type Pending = {
+    itemId: string;
+    choice: string;
+    keepalive: boolean;
+    resolve: (result: SaveResult) => void;
+  };
+
+  /** Every save waits until the test answers it. */
+  function manual(options: { sizeOf?: (itemId: string, response: Answer) => number } = {}) {
+    const pending: Pending[] = [];
+    const sent: [string, string, boolean][] = [];
+    const statuses: SaveStatus[] = [];
+    const saver = createAutosaver<Answer>({
+      save: (itemId, response, { keepalive }) => {
+        sent.push([itemId, response.choice, keepalive]);
+        return new Promise<SaveResult>((resolve) => {
+          pending.push({ itemId, choice: response.choice, keepalive, resolve });
+        });
+      },
+      onStatus: (status) => statuses.push(status),
+      ...options,
+    });
+    /** Answers the oldest unanswered save. */
+    const answer = (result: SaveResult = { ok: true }) => pending.shift()?.resolve(result);
+    const onTheWay = (itemId: string) => pending.filter((each) => each.itemId === itemId).length;
+    return { saver, pending, sent, statuses, answer, onTheWay };
+  }
+
+  const FAILED: SaveResult = { ok: false, refusal: "failed", final: false };
+
+  it("on a leave while an ordinary save is in flight, sends the newer value only after it", async () => {
+    const { saver, sent, answer, onTheWay, statuses } = manual();
+    saver.change("item-1", { choice: "old" });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
+    expect(sent).toEqual([["item-1", "old", false]]);
+    saver.change("item-1", { choice: "new" });
+    saver.leave();
+    // Nothing more for item-1 while its save is on its way.
+    expect(onTheWay("item-1")).toBe(1);
+    expect(sent).toHaveLength(1);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    // The newer value follows at once, with keepalive: the page is away.
+    expect(sent).toEqual([
+      ["item-1", "old", false],
+      ["item-1", "new", true],
+    ]);
+    expect(onTheWay("item-1")).toBe(1);
+    expect(statuses.at(-1)).toBe("saving");
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("saved");
+    expect(saver.hasUnsaved()).toBe(false);
+  });
+
+  it("does not put a failed older send back over the newer value", async () => {
+    const { saver, sent, answer } = manual();
+    saver.change("item-1", { choice: "old" });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_PAUSE_MS);
+    saver.change("item-1", { choice: "new" });
+    saver.leave();
+    answer(FAILED);
+    await vi.advanceTimersByTimeAsync(0);
+    // The newer value was waiting, so the old one is dropped; the retry sends the newer one only.
+    saver.resume();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual([
+      ["item-1", "old", false],
+      ["item-1", "new", false],
+    ]);
+    answer();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("drops a failed older send once a newer one for the item has gone out", async () => {
+    const { saver, sent, answer, pending } = manual();
+    saver.change("item-1", { choice: "old" });
+    saver.leave();
+    // The page is restored and the keepalive never settles: given up on, sent again.
+    saver.resume();
+    await vi.advanceTimersByTimeAsync(5000);
+    saver.change("item-1", { choice: "new" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.map(([, choice]) => choice)).toEqual(["old", "old"]);
+    // The resend is on its way; "new" waits for it, then follows.
+    pending[1]?.resolve({ ok: true });
+    pending.splice(1, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent.at(-1)).toEqual(["item-1", "new", false]);
+    // The stale first send fails late: nothing is put back.
+    answer(FAILED);
+    answer();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toHaveLength(3);
+    expect(saver.hasUnsaved()).toBe(false);
+  });
+
+  it("counts a keepalive send as not stored: the prompt shows until it is confirmed", async () => {
+    const { saver, answer } = manual();
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    expect(saver.hasUnsaved()).toBe(true);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saver.hasUnsaved()).toBe(false);
+  });
+
+  it("on a leave while offline, keeps the answers unsaved and the prompt up, and retries on return", async () => {
+    let online = false;
+    const sent: [string, boolean][] = [];
+    const statuses: SaveStatus[] = [];
+    const saver = createAutosaver<Answer>({
+      save: async (itemId, response, { keepalive }) => {
+        sent.push([response.choice, keepalive]);
+        if (!online) throw new TypeError("Failed to fetch");
+        return { ok: true };
+      },
+      onStatus: (status) => statuses.push(status),
+    });
+    saver.change("item-1", { choice: "a" });
+    saver.change("item-2", { choice: "b" });
+    saver.leave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("retrying");
+    expect(saver.hasUnsaved()).toBe(true);
+    // The student stays, and comes back online.
+    saver.resume();
+    online = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual([
+      ["a", true],
+      ["b", true],
+      ["a", false],
+      ["b", false],
+    ]);
+    expect(statuses.at(-1)).toBe("saved");
+    expect(saver.hasUnsaved()).toBe(false);
+  });
+
+  it("keeps several large answers on leave under the keepalive budget", async () => {
+    const { saver, sent, answer } = manual({ sizeOf: () => 25_000 });
+    for (const itemId of ["item-1", "item-2", "item-3", "item-4"]) {
+      saver.change(itemId, { choice: itemId });
+    }
+    saver.leave();
+    // 25 kB each: two fit under 60 kB with keepalive, the rest go as ordinary requests.
+    expect(sent.map(([, , keepalive]) => keepalive)).toEqual([true, true, false, false]);
+    expect(saver.hasUnsaved()).toBe(true);
+    // Once one keepalive settles, its bytes are free for the next.
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    saver.change("item-5", { choice: "item-5" });
+    saver.leave();
+    expect(sent.at(-1)).toEqual(["item-5", "item-5", true]);
+    expect(KEEPALIVE_BUDGET_BYTES).toBe(60_000);
+  });
+
+  it("does not hang a submit on a keepalive that never settles", async () => {
+    const { saver, sent, pending } = manual();
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    // Frozen, then restored from the back-forward cache: the keepalive never answers.
+    saver.resume();
+    let result: boolean | null = null;
+    void saver.flush().then((value) => {
+      result = value;
+    });
+    await vi.advanceTimersByTimeAsync(KEEPALIVE_STALE_MS - 1);
+    expect(result).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    // Taken as failed and sent again as an ordinary request.
+    expect(sent).toEqual([
+      ["item-1", "a", true],
+      ["item-1", "a", false],
+    ]);
+    pending[1]?.resolve({ ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result).toBe(true);
+  });
+
+  it("does not give up on a keepalive while the page is still away", async () => {
+    const { saver, sent, answer } = manual();
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    await vi.advanceTimersByTimeAsync(KEEPALIVE_STALE_MS * 3);
+    expect(sent).toHaveLength(1);
+    // Back: it has gone stale, so it is sent again at once.
+    saver.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toHaveLength(2);
+    answer();
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(saver.hasUnsaved()).toBe(false);
+  });
+
+  it("keeps a rate-limited save queued and retries it", async () => {
+    const { saver, sent, statuses, answer } = manual();
+    saver.change("item-1", { choice: "a" });
+    saver.leave();
+    answer({ ok: false, refusal: "rate_limited", final: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("retrying");
+    expect(saver.hasUnsaved()).toBe(true);
+    saver.resume();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toEqual([
+      ["item-1", "a", true],
+      ["item-1", "a", false],
+    ]);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("saved");
   });
 });

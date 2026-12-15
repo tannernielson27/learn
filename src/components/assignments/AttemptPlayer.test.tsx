@@ -348,16 +348,21 @@ describe("AttemptPlayer saves at once when the answer could be left behind", () 
     setVisibility("visible");
   });
 
-  it("saves with keepalive when the page is left, and does not ask to stay", async () => {
+  it("saves with keepalive when the page is left, and asks to stay until it is confirmed", async () => {
     const view = setup();
     await renderersLoaded();
     await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
     expect(view.save).toHaveBeenCalledWith(ATTEMPT, ROW_1, ANSWER, { keepalive: true });
-    expect(leaving.defaultPrevented).toBe(false);
+    // A keepalive send is not a stored answer: the prompt shows, as it did before the pause grew.
+    expect(leaving.defaultPrevented).toBe(true);
     window.dispatchEvent(new Event("pagehide"));
     expect(view.save).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent("Saved"));
+    const again = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(again);
+    expect(again.defaultPrevented).toBe(false);
   });
 
   it("still asks to stay while a save is failing", async () => {

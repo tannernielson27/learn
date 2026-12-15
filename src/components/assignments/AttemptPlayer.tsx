@@ -20,7 +20,7 @@ import {
   type SaveResult,
   type SaveStatus,
 } from "@/lib/assignments/autosave";
-import { postAttemptAnswer } from "@/lib/assignments/saveClient";
+import { postAttemptAnswer, saveBodyBytes } from "@/lib/assignments/saveClient";
 import type { EhrRecordView } from "@/lib/ngn/chartReveal";
 import type { AnyResponse } from "@/lib/ngn/schemas";
 import type { ScoreReveal } from "@/lib/ngn/submit";
@@ -117,7 +117,8 @@ const AttemptItem = memo(function AttemptItem({
  *
  * The page hidden (`visibilitychange`) or left (`pagehide`, `beforeunload`) sends every waiting
  * answer at once with `keepalive`, so the longer pause never costs an answer (compute pass
- * 2026-12). Whichever fires first sends it; the others find nothing left.
+ * 2026-12). Whichever fires first sends it; the others find nothing left. The page shown again
+ * (`visibilitychange`, `pageshow`) lets the saver give up on a keepalive save that never settled.
  */
 function useAutosaver(
   attemptId: string,
@@ -134,26 +135,31 @@ function useAutosaver(
     const saver = createAutosaver<AnyResponse>({
       save: (itemId, response, options) => save(attemptId, itemId, response, options),
       onStatus: (status, refusal) => onStatusRef.current(status, refusal),
+      sizeOf: (itemId, response) => saveBodyBytes(attemptId, itemId, response),
     });
     saverRef.current = saver;
-    // Leaving sends what is waiting, in a request that outlives the page. It still asks first
-    // when an answer could be lost (an ordinary save on its way, or saves failing); the browser
-    // words the question.
+    // Leaving sends what is waiting, in a request that outlives the page, and still asks first
+    // whenever an answer is not yet confirmed stored (waiting, on its way with or without
+    // keepalive, or failing), as it always has; the browser words the question.
     const warn = (event: BeforeUnloadEvent) => {
       saver.leave();
-      if (saver.atRisk()) event.preventDefault();
+      if (saver.hasUnsaved()) event.preventDefault();
     };
     const leave = () => saver.leave();
-    const hidden = () => {
+    const visibility = () => {
       if (document.visibilityState === "hidden") saver.leave();
+      else saver.resume();
     };
+    const shown = () => saver.resume();
     window.addEventListener("beforeunload", warn);
     window.addEventListener("pagehide", leave);
-    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pageshow", shown);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("pagehide", leave);
-      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pageshow", shown);
+      document.removeEventListener("visibilitychange", visibility);
       saverRef.current = null;
       void saver.flush().finally(() => saver.dispose());
     };
