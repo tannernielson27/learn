@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { renderersLoaded } from "@/components/question/testing/renderers";
 import type { AttemptItemPayload } from "@/lib/assignments/attemptView";
-import type { SaveResult } from "@/lib/assignments/autosave";
+import type { SaveOptions, SaveResult } from "@/lib/assignments/autosave";
 import { FIXTURES } from "@/lib/ngn/fixtures";
 import { recordAtStep, recordsThrough } from "@/lib/ngn/chartReveal";
 import { stagedEhr } from "@/lib/ngn/fixtures/chart-reveal";
@@ -33,13 +33,14 @@ function setup(
     attemptId: string,
     itemId: string,
     response: AnyResponse,
+    options?: SaveOptions,
   ) => Promise<SaveResult> = async () => ({
     ok: true,
   }),
   submit = vi.fn(async () => undefined as { error: string } | undefined),
 ) {
   const saving = vi.fn(save);
-  render(
+  const view = render(
     <AttemptPlayer
       attemptId={ATTEMPT}
       attemptNumber={1}
@@ -48,7 +49,7 @@ function setup(
       save={saving}
     />,
   );
-  return { save: saving, submit, user: userEvent.setup() };
+  return { save: saving, submit, user: userEvent.setup(), unmount: view.unmount };
 }
 
 describe("AttemptPlayer (#208)", () => {
@@ -61,12 +62,14 @@ describe("AttemptPlayer (#208)", () => {
     await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
     expect(screen.getByTestId("save-status")).toHaveTextContent("Saving");
     await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent("Saved"), {
-      timeout: 3000,
+      timeout: 4000,
     });
-    expect(view.save).toHaveBeenCalledWith(ATTEMPT, ROW_1, {
-      type: "multiple_choice",
-      optionId: "opt_a",
-    });
+    expect(view.save).toHaveBeenCalledWith(
+      ATTEMPT,
+      ROW_1,
+      { type: "multiple_choice", optionId: "opt_a" },
+      { keepalive: false },
+    );
     expect(screen.getByTestId("answered-count")).toHaveTextContent("1 of 2 answered");
     expect(screen.getByRole("button", { name: "Question 1, answered" })).toBeInTheDocument();
   });
@@ -77,7 +80,7 @@ describe("AttemptPlayer (#208)", () => {
     await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
     await waitFor(
       () => expect(screen.getByTestId("save-status")).toHaveTextContent("Not saved, retrying"),
-      { timeout: 3000 },
+      { timeout: 4000 },
     );
   });
 
@@ -176,7 +179,7 @@ describe("AttemptPlayer (#208)", () => {
     const view = setup(payload(), async () => ({ ok: false, refusal: "closed", final: true }));
     await renderersLoaded();
     await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
-    await waitFor(() => expect(refresh).toHaveBeenCalled(), { timeout: 3000 });
+    await waitFor(() => expect(refresh).toHaveBeenCalled(), { timeout: 4000 });
     expect(screen.getByTestId("save-status")).toHaveTextContent("This assignment has closed.");
     expect(screen.getByRole("button", { name: "Submit assignment" })).toBeDisabled();
   });
@@ -215,7 +218,7 @@ describe("AttemptPlayer, a case study's chart per step (#335)", () => {
     const second = SECOND as Extract<Item, { type: "multiple_choice" }>;
     const label = second.content.options[0]?.label ?? "";
     await user.click(screen.getByRole("radio", { name: new RegExp(label.slice(0, 20)) }));
-    await waitFor(() => expect(refresh).toHaveBeenCalled(), { timeout: 3000 });
+    await waitFor(() => expect(refresh).toHaveBeenCalled(), { timeout: 4000 });
 
     await user.click(screen.getByRole("button", { name: "Previous" }));
     expect(labs()).toBeNull();
@@ -305,5 +308,84 @@ describe("AttemptPlayer's frame (#563)", () => {
     expect(unopenedNote(16, 21)).toBe(
       "Questions 17 to 21 open as you answer the ones before them.",
     );
+  });
+});
+
+/** Compute pass 2026-12 (B9): a 2.5 s pause, and a save at once when the answer could be left. */
+describe("AttemptPlayer saves at once when the answer could be left behind", () => {
+  const ANSWER = { type: "multiple_choice", optionId: "opt_a" } as const;
+  const setVisibility = (state: DocumentVisibilityState) =>
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+
+  it("saves on a move to another question, without waiting for the pause", async () => {
+    const view = setup();
+    await renderersLoaded();
+    await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    expect(view.save).not.toHaveBeenCalled();
+    await view.user.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(view.save).toHaveBeenCalledTimes(1), { timeout: 500 });
+    expect(view.save).toHaveBeenCalledWith(ATTEMPT, ROW_1, ANSWER, { keepalive: false });
+    await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent("Saved"), {
+      timeout: 500,
+    });
+  });
+
+  it("saves with keepalive when the page is hidden, and not again when it is then left", async () => {
+    const view = setup();
+    await renderersLoaded();
+    await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    setVisibility("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(view.save).not.toHaveBeenCalled();
+
+    setVisibility("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(view.save).toHaveBeenCalledTimes(1);
+    expect(view.save).toHaveBeenCalledWith(ATTEMPT, ROW_1, ANSWER, { keepalive: true });
+    window.dispatchEvent(new Event("pagehide"));
+    await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent("Saved"));
+    expect(view.save).toHaveBeenCalledTimes(1);
+    setVisibility("visible");
+  });
+
+  it("saves with keepalive when the page is left, and asks to stay until it is confirmed", async () => {
+    const view = setup();
+    await renderersLoaded();
+    await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(view.save).toHaveBeenCalledWith(ATTEMPT, ROW_1, ANSWER, { keepalive: true });
+    // A keepalive send is not a stored answer: the prompt shows, as it did before the pause grew.
+    expect(leaving.defaultPrevented).toBe(true);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(view.save).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent("Saved"));
+    const again = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(again);
+    expect(again.defaultPrevented).toBe(false);
+  });
+
+  it("still asks to stay while a save is failing", async () => {
+    const view = setup(payload(), async () => ({ ok: false, refusal: "failed", final: false }));
+    await renderersLoaded();
+    await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    await view.user.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(
+      () => expect(screen.getByTestId("save-status")).toHaveTextContent("Not saved, retrying"),
+      { timeout: 500 },
+    );
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    view.unmount();
+  });
+
+  it("saves a change still waiting when the player is unmounted", async () => {
+    const view = setup();
+    await renderersLoaded();
+    await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
+    expect(view.save).not.toHaveBeenCalled();
+    view.unmount();
+    expect(view.save).toHaveBeenCalledWith(ATTEMPT, ROW_1, ANSWER, { keepalive: false });
   });
 });

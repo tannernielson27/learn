@@ -16,10 +16,11 @@ import type { AttemptItemPayload } from "@/lib/assignments/attemptView";
 import {
   createAutosaver,
   type Autosaver,
+  type SaveOptions,
   type SaveResult,
   type SaveStatus,
 } from "@/lib/assignments/autosave";
-import { postAttemptAnswer } from "@/lib/assignments/saveClient";
+import { postAttemptAnswer, saveBodyBytes } from "@/lib/assignments/saveClient";
 import type { EhrRecordView } from "@/lib/ngn/chartReveal";
 import type { AnyResponse } from "@/lib/ngn/schemas";
 import type { ScoreReveal } from "@/lib/ngn/submit";
@@ -46,7 +47,12 @@ export interface AttemptPlayerProps {
   /** The Server Action that scores and submits this attempt on the server. */
   submit: (attemptId: string) => Promise<SubmitAttemptResult>;
   /** Saves one answer. Defaults to `POST /api/assignments/save`; injected by tests. */
-  save?: (attemptId: string, itemId: string, response: AnyResponse) => Promise<SaveResult>;
+  save?: (
+    attemptId: string,
+    itemId: string,
+    response: AnyResponse,
+    options: SaveOptions,
+  ) => Promise<SaveResult>;
 }
 
 const STATUS_COPY: Record<Exclude<SaveStatus, "stopped">, string> = {
@@ -106,14 +112,19 @@ const AttemptItem = memo(function AttemptItem({
 
 /**
  * One autosaver per mounted player. Made in an effect rather than during render, so React's
- * development double mount gets a fresh one instead of a disposed one; leaving the page sends what
- * is still waiting before the saver stops.
+ * development double mount gets a fresh one instead of a disposed one; unmounting sends what is
+ * still waiting before the saver stops.
+ *
+ * The page hidden (`visibilitychange`) or left (`pagehide`, `beforeunload`) sends every waiting
+ * answer at once with `keepalive`, so the longer pause never costs an answer (compute pass
+ * 2026-12). Whichever fires first sends it; the others find nothing left. The page shown again
+ * (`visibilitychange`, `pageshow`) lets the saver give up on a keepalive save that never settled.
  */
 function useAutosaver(
   attemptId: string,
   save: NonNullable<AttemptPlayerProps["save"]>,
   onStatus: (status: SaveStatus, refusal?: AttemptRefusal) => void,
-): Pick<Autosaver<AnyResponse>, "change" | "flush"> {
+): Pick<Autosaver<AnyResponse>, "change" | "flush" | "saveNow"> {
   const onStatusRef = useRef(onStatus);
   const saverRef = useRef<Autosaver<AnyResponse> | null>(null);
   useEffect(() => {
@@ -122,17 +133,33 @@ function useAutosaver(
 
   useEffect(() => {
     const saver = createAutosaver<AnyResponse>({
-      save: (itemId, response) => save(attemptId, itemId, response),
+      save: (itemId, response, options) => save(attemptId, itemId, response, options),
       onStatus: (status, refusal) => onStatusRef.current(status, refusal),
+      sizeOf: (itemId, response) => saveBodyBytes(attemptId, itemId, response),
     });
     saverRef.current = saver;
-    // Leaving with an answer still on its way asks first; the browser words the question.
+    // Leaving sends what is waiting, in a request that outlives the page, and still asks first
+    // whenever an answer is not yet confirmed stored (waiting, on its way with or without
+    // keepalive, or failing), as it always has; the browser words the question.
     const warn = (event: BeforeUnloadEvent) => {
+      saver.leave();
       if (saver.hasUnsaved()) event.preventDefault();
     };
+    const leave = () => saver.leave();
+    const visibility = () => {
+      if (document.visibilityState === "hidden") saver.leave();
+      else saver.resume();
+    };
+    const shown = () => saver.resume();
     window.addEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", shown);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", shown);
+      document.removeEventListener("visibilitychange", visibility);
       saverRef.current = null;
       void saver.flush().finally(() => saver.dispose());
     };
@@ -141,6 +168,7 @@ function useAutosaver(
   const [handle] = useState(() => ({
     change: (itemId: string, response: AnyResponse) => saverRef.current?.change(itemId, response),
     flush: () => saverRef.current?.flush() ?? Promise.resolve(false),
+    saveNow: () => saverRef.current?.saveNow() ?? Promise.resolve(),
   }));
   return handle;
 }
@@ -151,7 +179,8 @@ function useAutosaver(
  * Submit for the whole attempt.
  *
  * Each item is the shared `ItemPlayer` without its own Submit bar. A change goes to the autosaver,
- * which saves it (debounced, last write wins) and says so in the status line: "Saving", "Saved",
+ * which saves it (after a 2.5 s pause, or at once on a move to another question, a submit, or the
+ * page hidden or left; last write wins) and says so in the status line: "Saving", "Saved",
  * or "Not saved, retrying". The answers came from the server, so a reload or another device opens
  * on them. Submitting first sends anything still waiting, then asks the server to score the set;
  * what comes back is "Submitted" and nothing about right or wrong (ADR 0003, #210).
@@ -212,6 +241,12 @@ export function AttemptPlayer({
     [saver],
   );
 
+  // A move to another question saves what is waiting now rather than after the pause.
+  const go = (next: number) => {
+    setIndex(next);
+    void saver.saveNow();
+  };
+
   if (items.length === 0) {
     return <p className="measure text-ink-2">This assignment has no questions.</p>;
   }
@@ -268,7 +303,7 @@ export function AttemptPlayer({
           answered: answers[each.itemId] !== undefined,
         }))}
         current={at}
-        onSelect={setIndex}
+        onSelect={go}
       />
       {unopened ? (
         <p data-testid="unopened-note" className="mt-3 text-sm text-ink-2">
@@ -287,14 +322,10 @@ export function AttemptPlayer({
       </div>
 
       <div className="mt-2 flex flex-wrap justify-between gap-2">
-        <Button variant="secondary" disabled={at === 0} onClick={() => setIndex(at - 1)}>
+        <Button variant="secondary" disabled={at === 0} onClick={() => go(at - 1)}>
           Previous
         </Button>
-        <Button
-          variant="secondary"
-          disabled={at === items.length - 1}
-          onClick={() => setIndex(at + 1)}
-        >
+        <Button variant="secondary" disabled={at === items.length - 1} onClick={() => go(at + 1)}>
           Next
         </Button>
       </div>
