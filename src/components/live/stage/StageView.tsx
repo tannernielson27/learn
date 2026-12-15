@@ -115,6 +115,7 @@ export function StageView({
     room.state.reveal,
     showing,
     intervalMs,
+    room.collecting,
   );
 
   const commands = controlCommands(room.state);

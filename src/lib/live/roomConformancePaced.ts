@@ -142,6 +142,14 @@ export function describePacedConformance(
         expect(Object.keys(row).sort()).toEqual(["displayName", "participantId", "positions"]);
       }
       expect(JSON.stringify(progress)).not.toMatch(/points|marks|response|answerKey/i);
+      // One item's worth: the same people, and that item's answers only.
+      const third = await host.progress(3);
+      expect(third?.answered).toEqual([0, 0, 1]);
+      expect(third?.rows.map((row) => [row.displayName, row.positions])).toEqual([
+        ["Ada", [3]],
+        ["Grace", []],
+        ["Linus", []],
+      ]);
       // No single item, so no tally and no results for one.
       expect(await host.aggregate()).toBeNull();
       expect(await host.results()).toBeNull();

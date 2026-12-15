@@ -35,3 +35,50 @@ export function pollWhileVisible(ask: () => void, intervalMs: number): () => voi
     pause();
   };
 }
+
+/**
+ * Asks on `pollWhileVisible`'s terms until one ask lands, and then never again (compute pass
+ * 2026-12; retry #726).
+ *
+ * For the polls above once nothing they count can change any more — the room is paused or its
+ * answer is showing, and the database refuses every answer until it moves on: one last ask so the
+ * final number is right, and then nothing. `ask` resolves true when its read landed; one that
+ * resolves false or rejects is made again on the cadence, as the poll would have, so a final
+ * number is never left wrong by one failed read. No second ask goes out while one is still out.
+ * Call what it returns from the effect's cleanup.
+ */
+export function askUntilLanded(ask: () => Promise<boolean>, intervalMs: number): () => void {
+  let landed = false;
+  let out = false;
+  let stop: () => void = () => {};
+  const attempt = () => {
+    if (landed || out) return;
+    out = true;
+    void ask()
+      .catch(() => false)
+      .then((ok) => {
+        out = false;
+        if (ok && !landed) {
+          landed = true;
+          stop();
+        }
+      });
+  };
+  stop = pollWhileVisible(attempt, intervalMs);
+  return () => {
+    landed = true;
+    stop();
+  };
+}
+
+/**
+ * `pollWhileVisible` while `polling`, and `askUntilLanded` otherwise. `ask` resolves whether its
+ * read landed; the poll asks on the cadence either way.
+ */
+export function pollOrAskOnce(
+  ask: () => Promise<boolean>,
+  intervalMs: number,
+  polling: boolean,
+): () => void {
+  return polling ? pollWhileVisible(() => void ask(), intervalMs) : askUntilLanded(ask, intervalMs);
+}

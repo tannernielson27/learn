@@ -262,3 +262,106 @@ describe("readProgress", () => {
     });
   });
 });
+
+/** The host's client, adding up the rows each table answers with. */
+function rowCountingClient(stack: FakeSupabase): { client: Client; rows: Map<string, number> } {
+  const real = createFakeClient(stack, { role: "authenticated", orgId: ORG });
+  const rows = new Map<string, number>();
+  const client = {
+    ...real,
+    from(table: string) {
+      const query = (real.from as (name: string) => { select: (columns: string) => unknown })(
+        table,
+      );
+      return {
+        ...query,
+        select(columns: string) {
+          const filter = query.select(columns) as PromiseLike<{ data: unknown[] | null }>;
+          const then = filter.then.bind(filter);
+          Object.assign(filter, {
+            then: (ok: (value: unknown) => unknown, bad: (reason: unknown) => unknown) =>
+              then((result) => {
+                rows.set(table, (rows.get(table) ?? 0) + (result.data?.length ?? 0));
+                return result;
+              }).then(ok, bad),
+          });
+          return filter;
+        },
+      };
+    },
+  } as unknown as Client;
+  return { client, rows };
+}
+
+describe("rows asked for per progress poll (compute pass 2026-12)", () => {
+  // 100 students, 20 questions, every question answered by everyone: the end of a long session.
+  const PEOPLE = 100;
+  const ITEMS = 20;
+
+  it("reads every answer in the session for the student-paced board: 2,000 rows", async () => {
+    const { client, rows } = rowCountingClient(stackWith(PEOPLE, ITEMS));
+
+    const progress = await readProgress(client, SESSION, ITEMS);
+
+    expect(rows.get("session_responses")).toBe(2_000);
+    expect(rows.get("participants")).toBe(PEOPLE);
+    expect(progress?.answered).toEqual(full(ITEMS, PEOPLE));
+  });
+
+  it("reads only the question on now for the not-answered list: 100 rows", async () => {
+    const { client, rows } = rowCountingClient(stackWith(PEOPLE, ITEMS));
+
+    const progress = await readProgress(client, SESSION, ITEMS, { position: 7 });
+
+    expect(rows.get("session_responses")).toBe(PEOPLE);
+    expect(rows.get("participants")).toBe(PEOPLE);
+    expect(progress?.answered).toEqual(
+      Array.from({ length: ITEMS }, (_, index) => (index === 6 ? PEOPLE : 0)),
+    );
+    expect(progress?.rows).toHaveLength(PEOPLE);
+    for (const row of progress?.rows ?? []) expect(row.positions).toEqual([7]);
+  });
+
+  it("says who has not answered the question on now exactly as the whole read does", async () => {
+    const stack = stackWith(5, 3);
+    // Student 2 has not answered question 3; student 4 answered nothing past question 2.
+    stack.responses.splice(
+      stack.responses.findIndex(
+        (row) => row.item_position === 3 && row.participant_id === `${SESSION}-${personId(2)}`,
+      ),
+      1,
+    );
+    const client = createFakeClient(stack, { role: "authenticated" });
+
+    const whole = await readProgress(client, SESSION, 3);
+    const one = await readProgress(client, SESSION, 3, { position: 3 });
+
+    const answered = (progress: typeof whole) =>
+      progress?.rows.filter((row) => row.positions.includes(3)).map((row) => row.participantId);
+    expect(answered(one)).toEqual(answered(whole));
+    expect(one?.rows.map((row) => row.participantId)).toEqual(
+      whole?.rows.map((row) => row.participantId),
+    );
+    expect(one?.answered[2]).toBe(whole?.answered[2]);
+  });
+
+  it("uses answers it is handed instead of reading them again", async () => {
+    const { client, rows } = rowCountingClient(stackWith(3, 2));
+
+    const progress = await readProgress(client, SESSION, 2, {
+      position: 2,
+      answers: Promise.resolve([{ participant_id: `${SESSION}-${personId(1)}`, item_position: 2 }]),
+    });
+
+    expect(rows.has("session_responses")).toBe(false);
+    expect(progress?.answered).toEqual([0, 1]);
+  });
+
+  it("is null when the answers it is handed failed", async () => {
+    const { client } = rowCountingClient(stackWith(3, 2));
+
+    expect(
+      await readProgress(client, SESSION, 2, { position: 2, answers: Promise.resolve(null) }),
+    ).toBeNull();
+  });
+});

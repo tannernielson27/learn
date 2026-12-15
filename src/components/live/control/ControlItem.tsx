@@ -51,7 +51,7 @@ export function ControlItem({
 }: ControlItemProps) {
   const { state, answersOn, item, roster, pending } = room;
   const busy = pending !== null;
-  const collecting = state.status === "running" && !state.reveal;
+  const { collecting } = room;
   const read = useProgressRead(room.askProgress, state.position, collecting, intervalMs);
   const waiting = read === null ? null : notAnswered(roster, read.progress, read.position);
   const eyebrow = [position, revealWords(state)].filter(Boolean).join(" · ");
@@ -80,6 +80,7 @@ export function ControlItem({
           revealed={state.reveal}
           active={room.onAnItem}
           intervalMs={intervalMs}
+          collecting={room.collecting}
         />
       </div>
 

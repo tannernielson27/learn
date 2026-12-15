@@ -102,7 +102,7 @@ describe("one read of session_responses per host tick (#197)", () => {
     const [aggregate, results] = await Promise.all([host.aggregate(), host.results()]);
 
     expect(reads).toHaveLength(1);
-    expect(reads[0]).toBe("response, points, max_points");
+    expect(reads[0]).toBe("participant_id, response, points, max_points");
     expect(aggregate).toMatchObject({ itemId: FIRST.id, responded: 2, fullMarks: 1, noMarks: 1 });
     expect(results).toMatchObject({ itemId: FIRST.id, kind: "options", responded: 2 });
   });
@@ -165,5 +165,70 @@ describe("one read of session_responses per host tick (#197)", () => {
 
     expect(await host.results()).toMatchObject({ itemId: SECOND.id, responded: 0 });
     expect(reads).toHaveLength(2);
+  });
+
+  it("serves who has answered the item on now from the same read (compute pass 2026-12)", async () => {
+    const { host, reads } = await answeredRoom();
+
+    const [aggregate, results, progress] = await Promise.all([
+      host.aggregate(),
+      host.results(),
+      host.progress(1),
+    ]);
+
+    expect(reads).toHaveLength(1);
+    expect(aggregate).toMatchObject({ responded: 2 });
+    expect(results).toMatchObject({ responded: 2 });
+    expect(progress?.answered).toEqual([2, 0, 0]);
+    expect(progress?.rows.map((row) => [row.displayName, row.positions])).toEqual([
+      ["Ada", [1]],
+      ["Bo", [1]],
+    ]);
+  });
+
+  it("reads one item's answers, not the session's, when asked about another position", async () => {
+    const { host, reads } = await answeredRoom();
+
+    const progress = await host.progress(2);
+
+    expect(reads).toEqual(["participant_id, item_position"]);
+    expect(progress?.answered).toEqual([0, 0, 0]);
+  });
+
+  it("still reads the whole session for the student-paced board", async () => {
+    const { host, reads } = await answeredRoom();
+
+    const progress = await host.progress();
+
+    expect(reads).toEqual(["participant_id, item_position"]);
+    expect(progress?.answered).toEqual([2, 0, 0]);
+  });
+
+  it("reads afresh for an ask after the room pauses, not the read begun before it (#726)", async () => {
+    const { live, host, reads } = await answeredRoom();
+    // The tick's tally reads, and the results panel has not asked yet.
+    expect(await host.aggregate()).toMatchObject({ responded: 2 });
+    // One more answer lands, and the teacher pauses, all within the share window.
+    const cy = live.participant();
+    await cy.join(live.code, { displayName: "Cy" });
+    await live.settle();
+    await cy.submit(FIRST.id, CONFORMANCE_CORRECT);
+    await live.settle();
+    await host.pause();
+
+    // The final ask after the pause counts Cy, rather than reusing the read from before it.
+    expect(await host.results()).toMatchObject({ responded: 3 });
+    expect(await host.aggregate()).toMatchObject({ responded: 3 });
+    // The tick's read, then one fresh read after the pause that serves both final asks.
+    expect(reads).toHaveLength(2);
+  });
+
+  it("answers null for a failed read once answers cannot land, so the console asks again", async () => {
+    const { host, network } = await answeredRoom();
+    await host.pause();
+    network.down = true;
+    expect(await host.aggregate()).toBeNull();
+    network.down = false;
+    expect(await host.aggregate()).toMatchObject({ responded: 2 });
   });
 });

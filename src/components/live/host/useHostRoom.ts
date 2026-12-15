@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { pollWhileVisible } from "@/components/live/pollWhileVisible";
+import { pollOrAskOnce } from "@/components/live/pollWhileVisible";
 import { keepTally } from "@/components/live/sameTally";
 import {
   isLiveSessionError,
@@ -27,8 +27,11 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
  * time it takes to notice a number is stale and far above the cost — one indexed read of
  * `session_responses` per tick on the host's own connection, and no Realtime message at all. The
  * results panel (#180) asks on the same tick and the transport serves both from that one read
- * (#197), so the panel does not double it. It runs only while the room is on an item, so a
- * lobby, a paused-and-forgotten room and an ended one ask for nothing.
+ * (#197), so the panel does not double it. It runs only while answers are coming in: a lobby and
+ * an ended room ask for nothing, and a paused room or one whose answer is showing — where the
+ * database refuses every answer (`record_session_response`) — asks once on getting there, so the
+ * last number is right (again on the cadence until one read lands, #726), and then nothing until it
+ * moves on (compute pass 2026-12).
  */
 export const TALLY_INTERVAL_MS = 3_000;
 
@@ -79,8 +82,13 @@ export interface HostRoom {
   connection: LiveConnection;
   error: string | null;
   pending: Pending | null;
-  /** On one item at a time, outside the lobby and the end: what the tally and results poll for. */
+  /** On one item at a time, outside the lobby and the end: what the tally and results ask about. */
   onAnItem: boolean;
+  /**
+   * On an item, running, and the answer not shown: the only time an answer can land, so the only
+   * time the tally, the results and the not-answered list poll. Otherwise they ask once.
+   */
+  collecting: boolean;
   run: (command: HostCommand | TimerCommand) => Promise<void>;
   jump: (position: number) => Promise<void>;
   chooseTime: (seconds: number | null) => Promise<void>;
@@ -133,6 +141,8 @@ export function useHostRoom({
   const [heard, setHeard] = useState<HeardCounts>({});
 
   const transport = useRef<LiveHostTransport | null>(null);
+  /** Whether the tally is being polled now, for the presence listener in the effect below. */
+  const polling = useRef(false);
   /** Resolves when `open()` has read the room, so a move made in the first second still lands. */
   const opened = useRef<Promise<unknown> | null>(null);
 
@@ -163,7 +173,17 @@ export function useHostRoom({
       setCjmmStep(view.item?.cjmmStep ?? null);
     });
     const offPresence = console_.onPresence((people) => {
-      if (watching) setRoster((held) => mergeRoster(held, people));
+      if (!watching) return;
+      setRoster((held) => mergeRoster(held, people));
+      // While the tally is not polled, "of N" still follows who is in the room, as the next read
+      // would have: a tally is over the larger of presence and the answers in (`toAggregate`).
+      if (!polling.current) {
+        setTally((held) => {
+          if (held === null) return held;
+          const present = Math.max(people.length, held.responded);
+          return present === held.present ? held : { ...held, present };
+        });
+      }
     });
     // Pushed once per item change, never once per submission (ADR 0002). The count that moves
     // while the class answers is the poll below.
@@ -208,36 +228,61 @@ export function useHostRoom({
     };
   }, [dial, hearTally]);
 
+  /**
+   * An ended room is over for good: no move, no answer and no count can follow, and the end screen
+   * is drawn from what this console already holds. So once this window has watched the room end,
+   * and the end is on screen, it lets the channel go rather than holding a socket — and the count
+   * reports it would send — until the tab closes (compute pass 2026-12). A window that opened on a
+   * room already ended keeps it: it has watched nothing end, and its roster may still be filling.
+   */
+  const ended = state.status === "ended";
+  const watchedLive = useRef(!ended);
+  useEffect(() => {
+    if (!ended) {
+      watchedLive.current = true;
+      return;
+    }
+    if (!watchedLive.current) return;
+    void transport.current?.close().catch(() => {});
+  }, [ended]);
+
   const paced = isStudentPaced(state);
   const onAnItem =
     !paced && state.position !== null && state.status !== "lobby" && state.status !== "ended";
+  const collecting = onAnItem && state.status === "running" && !state.reveal;
+  useEffect(() => {
+    polling.current = collecting;
+  }, [collecting]);
 
   /**
    * How many answers are in for the item the room is on. Asked for rather than waited for,
    * because nothing is pushed while an item is being answered (ADR 0002). An ask that fails is
    * simply not repeated until the next tick: a count that stops moving for three seconds is not
    * worth an error on a projector. A hidden tab asks nothing, and asks at once when it comes
-   * back (#323).
+   * back (#323). Paused or with the answer showing, it asks until one read lands and then stops
+   * (see `TALLY_INTERVAL_MS`; #726).
    */
   useEffect(() => {
     if (!onAnItem) return;
     let watching = true;
-    const ask = () => {
+    // Landed when it has a tally: null is a read that failed once answers cannot land (#726).
+    const ask = async () => {
       const console_ = transport.current;
-      if (console_ === null) return;
-      void console_
+      if (console_ === null) return false;
+      return console_
         .aggregate()
         .then((aggregate) => {
           if (watching) hearTally(aggregate);
+          return aggregate !== null;
         })
-        .catch(() => {});
+        .catch(() => false);
     };
-    const stop = pollWhileVisible(ask, tallyIntervalMs);
+    const stop = pollOrAskOnce(ask, tallyIntervalMs, collecting);
     return () => {
       watching = false;
       stop();
     };
-  }, [onAnItem, state.position, state.reveal, tallyIntervalMs, hearTally]);
+  }, [onAnItem, collecting, state.position, state.reveal, tallyIntervalMs, hearTally]);
 
   const perform = useCallback(
     async (label: Pending, move: (to: LiveHostTransport) => Promise<LiveSessionState>) => {
@@ -299,7 +344,10 @@ export function useHostRoom({
    */
   const serverNow = useCallback(() => transport.current?.serverNow() ?? Date.now(), []);
   const askResults = useCallback(() => transport.current?.results() ?? Promise.resolve(null), []);
-  const askProgress = useCallback(() => transport.current?.progress() ?? Promise.resolve(null), []);
+  const askProgress = useCallback(
+    (position?: number) => transport.current?.progress(position) ?? Promise.resolve(null),
+    [],
+  );
 
   /**
    * A tally for the item the room has just left is still in hand when `advance` lands, and
@@ -321,6 +369,7 @@ export function useHostRoom({
     error,
     pending,
     onAnItem,
+    collecting,
     run,
     jump,
     chooseTime,
