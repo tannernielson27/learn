@@ -6,7 +6,7 @@ import type { Database } from "@/lib/supabase/database.types";
 import { toItemRow } from "@/lib/supabase/itemRows";
 import { PARTICIPANT_COOKIE, formatParticipantToken } from "@/lib/live/participantToken";
 import { startingOrderSeed } from "@/lib/ngn/startingOrder";
-import { submitSessionResponse } from "./submitRoute";
+import { forgetMissingSubmitFunction, submitSessionResponse } from "./submitRoute";
 import { forgetMissingViewFunction, readParticipantView, type ViewRouteDeps } from "./viewRoute";
 
 /**
@@ -17,7 +17,9 @@ import { forgetMissingViewFunction, readParticipantView, type ViewRouteDeps } fr
  *
  * The view route is driven here **as it runs before the #407 migration is pushed**: the scripted
  * database has never heard of `open_session_view`, so every test below is of the calls the route
- * falls back to. The route on the one function is `viewRoute.test.ts`.
+ * falls back to. The route on the one function is `viewRoute.test.ts`. The submission route is
+ * driven the same way, on a database without `begin_live_submission`; the route on that one
+ * function is `submitRoute.test.ts`.
  */
 
 const ME = { sessionId: "s-1", participantId: "p-1" };
@@ -66,7 +68,11 @@ function deps(script: Record<string, Answer>, verified: typeof ME | null = ME): 
   return {
     verify: async () =>
       verified === null ? { ok: false, reason: "signed_out" } : { ok: true, participant: verified },
-    service: scriptedService({ open_session_view: NOT_PUSHED, ...script }),
+    service: scriptedService({
+      open_session_view: NOT_PUSHED,
+      begin_live_submission: NOT_PUSHED,
+      ...script,
+    }),
     startingOrderSeed: startingOrderSeed,
   };
 }
@@ -88,6 +94,7 @@ const jsonRequest = (url: string, body: unknown, headers: Record<string, string>
 // A failed call is written to the log (#407). Silenced here, and read where it is under test.
 beforeEach(() => {
   forgetMissingViewFunction();
+  forgetMissingSubmitFunction();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {

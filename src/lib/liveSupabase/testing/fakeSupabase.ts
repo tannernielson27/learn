@@ -215,6 +215,16 @@ export class FakeSupabase {
    */
   beforeViewMigration = false;
   /**
+   * A database `20261215020000_live_submit_begin.sql` has not reached yet: PostgREST has never
+   * heard of `begin_live_submission`, and the submission route falls back to its three calls.
+   */
+  beforeSubmitMigration = false;
+  /**
+   * Participants whose submit limit is spent: `private.take_session_submission` refuses them, so
+   * `begin_session_submission` answers `rate_limited`. The counter itself is pgTAP's to hold.
+   */
+  readonly submitLimited = new Set<string>();
+  /**
    * Every request the database was sent, in order: `rpc:<function>` or `select:<table>`. What
    * a route costs is counted from here (#407), so the count is of calls made, not of calls the
    * route says it makes.
@@ -1025,7 +1035,15 @@ function runRpc(
 
   if (name === "open_session_view") return openSessionView(stack, args);
 
+  if (name === "begin_live_submission") return beginLiveSubmission(stack, args);
+
   if (name === "begin_session_submission") {
+    if (stack.submitLimited.has(String(args.participant))) {
+      return {
+        data: [{ refusal: "rate_limited", item_position: null, item_id: null }],
+        error: null,
+      };
+    }
     const session = stack.sessions.find((row) => row.id === String(args.target_session));
     if (!session || session.status === "ended") {
       return { data: [{ refusal: "not_open", item_position: null, item_id: null }], error: null };
@@ -1244,6 +1262,66 @@ function openSessionView(
           stack.publicState.find((held) => held.session_id === session.id)?.participant_count ?? 0,
           1,
         ),
+      },
+    ],
+    error: null,
+  };
+}
+
+/**
+ * `public.begin_live_submission` (20261215020000_live_submit_begin.sql), said the way the
+ * migration says it: the token is matched as `resume_participant` matches it (no rows for a
+ * mismatch, and no `last_seen_at`), then `begin_session_submission` answers, then the item row it
+ * names is read with its key, or null when that row is gone.
+ */
+function beginLiveSubmission(
+  stack: FakeSupabase,
+  args: Record<string, unknown>,
+): { data: unknown; error: { message: string; code?: string } | null } {
+  if (stack.beforeSubmitMigration) {
+    return {
+      data: null,
+      error: {
+        message: "Could not find the function public.begin_live_submission in the schema cache",
+        code: "PGRST202",
+      },
+    };
+  }
+  const held = stack.participants.find(
+    (row) =>
+      row.id === String(args.target_participant) &&
+      row.session_id === String(args.target_session) &&
+      row.rejoin_secret === String(args.presented_secret ?? ""),
+  );
+  const session = held && stack.sessions.find((row) => row.id === held.session_id);
+  if (!held || !session) return { data: [], error: null };
+
+  const opened = runRpc(stack, "begin_session_submission", {
+    target_session: session.id,
+    participant: held.id,
+    ...(args.requested_position === undefined
+      ? {}
+      : { requested_position: args.requested_position }),
+  });
+  const opening = (
+    opened.data as
+      { refusal: string | null; item_position: number | null; item_id: string | null }[] | null
+  )?.[0];
+  if (opened.error || !opening) return opened;
+  if (opening.refusal !== null || opening.item_id === null || opening.item_position === null) {
+    return { data: [{ ...opening, submit_item: null }], error: null };
+  }
+  const item = stack.items.find((row) => row.id === opening.item_id);
+  return {
+    data: [
+      {
+        ...opening,
+        submit_item: item
+          ? project(
+              item as unknown as Row,
+              "type, cjmm_step, tags, version, content, answer_key, rationale, scoring",
+            )
+          : null,
       },
     ],
     error: null,

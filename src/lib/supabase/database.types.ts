@@ -2020,6 +2020,20 @@ export type Database = {
           revision: number;
         }[];
       };
+      begin_live_submission: {
+        Args: {
+          presented_secret: string;
+          requested_position?: number;
+          target_participant: string;
+          target_session: string;
+        };
+        Returns: {
+          item_id: string;
+          item_position: number;
+          refusal: string;
+          submit_item: Json;
+        }[];
+      };
       begin_session_submission: {
         Args: {
           participant: string;
