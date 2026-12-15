@@ -30,18 +30,26 @@ let claims: Record<string, unknown> | null;
 let profile: { org_id: string | null; role: string | null; display_name?: string | null } | null;
 const getClaims = vi.fn(async () => ({ data: claims ? { claims } : null }));
 const profileReads = vi.fn();
+let pendingDeletion: { delete_after: string } | null = null;
 const createClient = vi.fn(async () => ({
   auth: { getClaims },
-  from: (table: string) => ({
-    select: (columns: string) => ({
-      eq: (column: string, value: string) => ({
-        maybeSingle: async () => {
-          profileReads(table, columns, column, value);
-          return { data: profile, error: null };
+  from: (table: string) =>
+    table === "account_deletions"
+      ? {
+          select: () => ({
+            is: () => ({ eq: () => ({ maybeSingle: async () => ({ data: pendingDeletion }) }) }),
+          }),
+        }
+      : {
+          select: (columns: string) => ({
+            eq: (column: string, value: string) => ({
+              maybeSingle: async () => {
+                profileReads(table, columns, column, value);
+                return { data: profile, error: null };
+              },
+            }),
+          }),
         },
-      }),
-    }),
-  }),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: () => createClient() }));
 
@@ -64,6 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   claims = { sub: USER, email: "person@example.test" };
   profile = { org_id: ORG, role: "instructor", display_name: "Sam Lee" };
+  pendingDeletion = null;
 });
 
 describe("one verified read per request (perf-audit #20)", () => {
@@ -130,5 +139,31 @@ describe("the page still refuses, after the layout read the same request (perf-a
     await readViewer();
     await expect(requireAuthor("/author")).rejects.toThrow("redirect:/welcome");
     await expect(requireStudent()).rejects.toThrow("redirect:/welcome");
+  });
+});
+
+describe("an account waiting to be deleted (#708)", () => {
+  beforeEach(() => {
+    pendingDeletion = { delete_after: "2026-12-17T15:30:00+00:00" };
+  });
+
+  it("is sent to the delete screen by readViewer and by the authoring check", async () => {
+    await expect(readViewer()).rejects.toThrow("redirect:/account/delete");
+    newRequest();
+    await expect(authorForRoute()).rejects.toThrow("redirect:/account/delete");
+    newRequest();
+    await expect(requireStudent()).rejects.toThrow("redirect:/account/delete");
+  });
+
+  it("is let through where the screen itself asks", async () => {
+    await expect(readViewer({ allowPendingDeletion: true })).resolves.toMatchObject({
+      status: "signed_in",
+      userId: USER,
+    });
+  });
+
+  it("is not locked once nothing is pending", async () => {
+    pendingDeletion = null;
+    await expect(readViewer()).resolves.toMatchObject({ status: "signed_in" });
   });
 });

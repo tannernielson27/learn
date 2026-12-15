@@ -10,7 +10,7 @@ import { readViewer } from "@/lib/classes/viewer";
  */
 export async function readVisitor(): Promise<LandingVisitor> {
   try {
-    const viewer = await readViewer();
+    const viewer = await readViewer({ allowPendingDeletion: true });
     return viewer.status === "signed_out" ? viewer : { status: "signed_in", role: viewer.role };
   } catch (error) {
     // Still reported: a real auth outage should not hide behind a page that renders. Without a DSN

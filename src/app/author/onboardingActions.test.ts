@@ -17,7 +17,9 @@ function chainFor(table: string) {
   const reply: Reply =
     table === "profiles"
       ? { data: profile, error: null }
-      : (bankReplies.shift() ?? { data: null, error: null });
+      : table === "account_deletions"
+        ? { data: null, error: null }
+        : (bankReplies.shift() ?? { data: null, error: null });
   const chain: Record<string, unknown> = {};
   for (const method of ["select", "insert", "delete", "eq", "order", "limit"]) {
     chain[method] = (...args: unknown[]) => {

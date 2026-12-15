@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { DELETE_ACCOUNT_PATH } from "@/lib/account/deletion";
 import { WELCOME_PATH } from "@/lib/auth/accountPaths";
 import { readVerifiedProfile } from "@/lib/auth/verifiedProfile";
 import type { ReadOnlyState } from "@/lib/billing/enforcement";
@@ -40,8 +41,11 @@ export type RouteAuthor =
  * enforcement off it is null and nothing extra is read.
  */
 export async function authorForRoute(): Promise<RouteAuthor> {
-  const { supabase, userId, email, profile } = await readVerifiedProfile();
+  const { supabase, userId, email, profile, deletionPendingAfter } = await readVerifiedProfile();
   if (!userId) return { status: "signed_out" };
+  // #708: a teacher waiting to be deleted is locked out of the workspace (the database agrees:
+  // `private.is_author()` answers false for them), and sent to the screen that says when.
+  if (deletionPendingAfter) redirect(DELETE_ACCOUNT_PATH);
 
   if (!profile?.org_id || (profile.role !== "instructor" && profile.role !== "admin")) {
     return { status: "forbidden", role: profile?.role === "student" ? "student" : null };

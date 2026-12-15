@@ -80,6 +80,9 @@ export const RATE_LIMIT_BUCKETS = [
   "account_export",
   // #707: unsubscribe posts, per calling address (`src/lib/emailPreferences/unsubscribeLimit.ts`).
   "email_unsubscribe",
+  // #708: "Delete your account" confirmations, per account, failing closed
+  // (`src/lib/account/deleteLimit.ts`).
+  "account_delete",
 ] as const;
 
 export type RateLimitBucket = (typeof RATE_LIMIT_BUCKETS)[number];

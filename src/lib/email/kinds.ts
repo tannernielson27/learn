@@ -31,6 +31,10 @@ export const EMAIL_KINDS = [
   "access_revoked",
   "owner_invite",
   "digest",
+  // #708: Delete your account. Asked, 2 days before, and done.
+  "account_deletion_requested",
+  "account_deletion_reminder",
+  "account_deleted",
 ] as const;
 
 export type EmailKind = (typeof EMAIL_KINDS)[number];
@@ -48,7 +52,7 @@ export type RequiredReason =
   | "security"
   /** Free or paid access given or taken away. */
   | "billing"
-  /** About the account itself: the welcome when it is made. */
+  /** About the account itself: the welcome when it is made, and its deletion (#708). */
   | "account"
   /** The platform owner's daily report (ADR 0021 decision 6). */
   | "owner";
@@ -70,6 +74,9 @@ export const EMAIL_KIND_POLICY = {
   access_revoked: { required: true, reason: "billing" },
   owner_invite: { required: true, reason: "sign_in" },
   digest: { required: true, reason: "owner" },
+  account_deletion_requested: { required: true, reason: "account" },
+  account_deletion_reminder: { required: true, reason: "account" },
+  account_deleted: { required: true, reason: "account" },
 } as const satisfies { readonly [K in EmailKind]: EmailKindPolicy };
 
 type Policy = typeof EMAIL_KIND_POLICY;
