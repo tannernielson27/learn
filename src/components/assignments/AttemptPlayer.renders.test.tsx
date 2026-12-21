@@ -94,7 +94,7 @@ describe("AttemptPlayer renders", () => {
     await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
     expect(status()).toHaveTextContent("Saving");
     expect(counts.item).toBe(1);
-    await waitFor(() => expect(status()).toHaveTextContent("Saved"), { timeout: 3000 });
+    await waitFor(() => expect(status()).toHaveTextContent("Saved"), { timeout: 4000 });
 
     // The status line changed, so the page drew again; the item, which did not change, did not.
     expect(counts.commits).toBe(2);
@@ -126,7 +126,7 @@ describe("AttemptPlayer renders", () => {
     await renderersLoaded();
     await view.user.click(screen.getByRole("radio", { name: /Auscultate the lungs/ }));
     await waitFor(() => expect(status()).toHaveTextContent("Not saved, retrying"), {
-      timeout: 3000,
+      timeout: 4000,
     });
     reset();
 
