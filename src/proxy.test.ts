@@ -17,6 +17,20 @@ import { config, proxy } from "./proxy";
 import { SESSION_COOKIE, STAGING_HOST } from "@/lib/deviceGate/config";
 import { SESSION_MATCHER } from "@/lib/deviceGate/sessionPaths";
 import { signToken } from "@/lib/deviceGate/token";
+import { looksSignedIn } from "@/lib/auth/sessionCookie";
+// Next's own reading of `config.matcher`: the build's parser and the runtime's route matcher.
+// Both are exported at runtime but left out of Next's type declarations, hence the casts.
+import * as pageStaticInfo from "next/dist/build/analysis/get-page-static-info";
+import * as middlewareConfig from "next/dist/build/segment-config/middleware/middleware-config";
+import { getMiddlewareRouteMatcher } from "next/dist/shared/lib/router/utils/middleware-route-matcher";
+
+type NextMatchers = Parameters<typeof getMiddlewareRouteMatcher>[0];
+const { getMiddlewareMatchers } = pageStaticInfo as unknown as {
+  getMiddlewareMatchers: (matcher: unknown, nextConfig: object) => NextMatchers;
+};
+const { MiddlewareConfigInputSchema } = middlewareConfig as unknown as {
+  MiddlewareConfigInputSchema: { parse: (config: unknown) => { matcher?: unknown } };
+};
 
 const FORBIDDEN = ["answerKey", "correctOptionId", "rationale", "scoring", "maxPoints"];
 
@@ -185,8 +199,8 @@ describe("the proxy matcher still covers the gallery", () => {
   });
 
   // 2026-12 compute pass: the landing page and pricing are prerendered for a visitor and read no
-  // session, so the proxy runs on neither on a production host. The terms and the privacy policy
-  // never had it.
+  // session, so no plain entry names them; they come back only for a request with a Supabase
+  // session cookie (tested below). The terms and the privacy policy never had the proxy.
   it("stays off the landing page, pricing, the terms and the privacy policy", () => {
     expect(matcher).not.toContain("/");
     expect(matcher).not.toContain("/pricing");
@@ -368,7 +382,9 @@ describe("the staging device gate in the proxy (ADR 0017)", () => {
   });
 
   it("matches every path, /api included, but only on the staging host", () => {
-    const gate = config.matcher.filter((entry) => typeof entry !== "string");
+    const gate = config.matcher.filter(
+      (entry) => typeof entry !== "string" && entry.has[0]?.type === "host",
+    );
     expect(gate).toEqual([
       {
         source: "/((?!_next/static/|_next/image(?:/|$)|favicon\\.ico$).*)",
@@ -414,6 +430,12 @@ describe("the staging device gate in the proxy (ADR 0017)", () => {
     const signIn = await proxy(staging("/sign-in", { cookie }));
     expect(signIn.status).toBe(200);
     expect(updateSession).toHaveBeenCalledTimes(1);
+
+    // With a Supabase session as well, they get the session work they got before #732.
+    for (const path of ["/", "/pricing"]) {
+      await proxy(staging(path, { cookie: `${cookie}; sb-abcdefghijkl-auth-token=x` }));
+    }
+    expect(updateSession).toHaveBeenCalledTimes(3);
     expect(isDeviceActive).toHaveBeenCalledWith("device-1");
   });
 
@@ -426,8 +448,11 @@ describe("the staging device gate in the proxy (ADR 0017)", () => {
         `https://${STAGING_HOST}/device-gate${back}`,
       );
     }
-    const gate = config.matcher.find((entry) => typeof entry !== "string");
-    const source = new RegExp(`^${gate!.source}$`);
+    const gate = config.matcher.find(
+      (entry) => typeof entry !== "string" && entry.has[0]?.type === "host",
+    );
+    if (typeof gate !== "object") throw new Error("no staging gate entry");
+    const source = new RegExp(`^${gate.source}$`);
     for (const path of ["/", "/pricing"]) expect(source.test(path), path).toBe(true);
   });
 
@@ -451,5 +476,130 @@ describe("the staging device gate in the proxy (ADR 0017)", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("x-robots-tag")).toBeNull();
     expect(isDeviceActive).not.toHaveBeenCalled();
+  });
+});
+
+// The landing page and pricing are prerendered (2026-12 compute pass). A request that carries a
+// Supabase session cookie still reaches the proxy there, as every request did before #732, so a
+// session is refreshed and an account with the Terms still to accept is sent to the completion
+// step. A signed-out request never reaches it. The shipped config is run through Next's own
+// parser and route matcher, the same code that decides at runtime whether the proxy is called.
+describe("the proxy on the landing page and pricing, for a visitor with a session", () => {
+  const SESSION = "sb-abcdefghijkl-auth-token=base64-eyJhY2Nlc3NfdG9rZW4iOiJ4In0";
+  const CHUNKED = "sb-abcdefghijkl-auth-token.0=base64-eyJhY2N; sb-abcdefghijkl-auth-token.1=lc3M";
+
+  const nextMatches = (() => {
+    // The schema the build checks the config against: a `has` entry it refused would fail here.
+    const input = MiddlewareConfigInputSchema.parse(config);
+    const match = getMiddlewareRouteMatcher(getMiddlewareMatchers(input.matcher, {}));
+    return (pathname: string, cookie?: string, host = "learnursing.app") =>
+      match(pathname, { headers: cookie === undefined ? { host } : { host, cookie } } as never, {});
+  })();
+
+  beforeEach(() => {
+    updateSession.mockReset();
+  });
+
+  it("has exactly two entries that need the session cookie, for / and /pricing alone", () => {
+    const value = "(?:.*;)?\\s*sb-[^=;\\s]+-auth-token(?:\\.\\d+)?=\\s*[^;\\s].*";
+    const conditional = config.matcher.filter(
+      (entry) => typeof entry !== "string" && entry.has[0]?.type === "header",
+    );
+    expect(conditional).toEqual([
+      { source: "/", has: [{ type: "header", key: "cookie", value }] },
+      { source: "/pricing", has: [{ type: "header", key: "cookie", value }] },
+    ]);
+  });
+
+  it("is not matched without a session cookie, so the pages stay static", () => {
+    for (const path of ["/", "/pricing"]) {
+      expect(nextMatches(path), path).toBe(false);
+      for (const cookie of [
+        "",
+        "theme=dark",
+        // The PKCE verifier is set before sign-in finishes; it is not a session.
+        "sb-abcdefghijkl-auth-token-code-verifier=abc",
+        "sb-abcdefghijkl-auth-token=",
+        "sb-abcdefghijkl-auth-token=; theme=dark",
+        "xsb-abcdefghijkl-auth-token=abc",
+      ]) {
+        expect(nextMatches(path, cookie), `${path} ${cookie}`).toBe(false);
+      }
+    }
+  });
+
+  it("is matched with a session cookie, whole or in chunks, anywhere in the header", () => {
+    for (const path of ["/", "/pricing"]) {
+      for (const cookie of [
+        SESSION,
+        CHUNKED,
+        `theme=dark; ${SESSION}`,
+        `theme=dark;${SESSION}; other=1`,
+        "sb-abcdefghijkl-auth-token.1=x",
+      ]) {
+        expect(nextMatches(path, cookie), `${path} ${cookie}`).toBe(true);
+      }
+    }
+    // Only those two paths: the cookie brings nothing else in.
+    for (const path of ["/terms", "/privacy", "/pricing/x", "/api/landing-entry"]) {
+      expect(nextMatches(path, SESSION), path).toBe(false);
+    }
+  });
+
+  it("agrees with looksSignedIn, the browser's test for the same cookie", () => {
+    for (const cookie of [
+      SESSION,
+      CHUNKED,
+      `a=1; ${SESSION}`,
+      "theme=dark",
+      "sb-abcdefghijkl-auth-token-code-verifier=abc",
+      "sb-abcdefghijkl-auth-token=",
+    ]) {
+      expect(nextMatches("/", cookie), cookie).toBe(looksSignedIn(cookie));
+    }
+  });
+
+  it("sends an account with the Terms pending to the completion step, as before #732", async () => {
+    const response = NextResponse.next();
+    response.cookies.set("sb-abcdefghijkl-auth-token", "refreshed");
+    updateSession.mockResolvedValue({
+      response,
+      signedIn: true,
+      pendingSignUp: true,
+      homeFor: async (target: string) => target,
+    });
+    for (const path of ["/", "/pricing"]) {
+      updateSession.mockClear();
+      const answer = await proxy(
+        new NextRequest(new URL(path, "https://learn.test"), {
+          headers: new Headers({ cookie: SESSION }),
+        }),
+      );
+      expect(updateSession, path).toHaveBeenCalledOnce();
+      expect(answer.status, path).toBe(307);
+      expect(answer.headers.get("location"), path).toBe("https://learn.test/auth/finish");
+      // The refreshed session goes out on the redirect.
+      expect(answer.cookies.get("sb-abcdefghijkl-auth-token")?.value, path).toBe("refreshed");
+    }
+  });
+
+  it("refreshes the session and lets an account that has accepted through", async () => {
+    updateSession.mockResolvedValue({
+      response: NextResponse.next(),
+      signedIn: true,
+      pendingSignUp: false,
+      homeFor: async (target: string) => target,
+    });
+    for (const path of ["/", "/pricing"]) {
+      updateSession.mockClear();
+      const answer = await proxy(
+        new NextRequest(new URL(path, "https://learn.test"), {
+          headers: new Headers({ cookie: SESSION }),
+        }),
+      );
+      expect(updateSession, path).toHaveBeenCalledOnce();
+      expect(answer.status, path).toBe(200);
+      expect(answer.headers.get("location"), path).toBeNull();
+    }
   });
 });

@@ -9,6 +9,17 @@ import { decideGate, type GateDecision } from "@/lib/deviceGate/decide";
 import { SESSION_COOKIE } from "@/lib/deviceGate/config";
 import { needsSessionWork } from "@/lib/deviceGate/sessionPaths";
 import { createGateStore } from "@/lib/deviceGate/store";
+import { looksSignedIn } from "@/lib/auth/sessionCookie";
+
+/**
+ * The landing page and pricing are prerendered (2026-12 compute pass), and the matcher sends them
+ * here only when the request carries a Supabase session cookie. With one, they get what they got
+ * before: the session refresh and the send-off to the completion step (#710).
+ */
+function isSignedInLandingVisit(request: NextRequest, pathname: string): boolean {
+  if (pathname !== "/" && pathname !== "/pricing") return false;
+  return looksSignedIn(request.headers.get("cookie") ?? "");
+}
 
 /**
  * ADR 0003 / #146: the gallery ships answer keys to the browser by design, so it is closed on the
@@ -76,7 +87,7 @@ export async function proxy(request: NextRequest) {
   if (gate.kind !== "not-gated") {
     // The staging host. Only the paths the session matcher always covered do session work; the
     // rest (the gate page, /api, /terms and the like) go straight through, as they did before.
-    if (!needsSessionWork(url.pathname)) {
+    if (!needsSessionWork(url.pathname) && !isSignedInLandingVisit(request, url.pathname)) {
       const next = NextResponse.next();
       next.headers.set("x-robots-tag", NO_INDEX);
       return next;
@@ -136,9 +147,16 @@ export async function proxy(request: NextRequest) {
 // /sign-up reads the session to send a signed-in visitor home, and /welcome is protected.
 // A workspace invitation, /w/<token>, reads the session as the class invite does, and is also
 // here so the proxy can send its Referrer-Policy. A beta pass, /b/<token> (#520), is here for
-// both reasons too. The landing page and pricing are not here (2026-12 compute pass): both are
-// prerendered for a visitor and read no session, and a signed-in visitor's first link is asked
+// both reasons too. The landing page and pricing are not in that block (2026-12 compute pass): both
+// are prerendered for a visitor and read no session, and a signed-in visitor's first link is asked
 // for from the browser (/api/landing-entry). The terms and the privacy policy read nothing either.
+//
+// The two entries after it bring the landing page and pricing back to the proxy only for a request
+// that carries a Supabase session cookie, `sb-<ref>-auth-token` or its `.0`, `.1`… chunks (the
+// same test as `looksSignedIn`; proxy.test.ts keeps them agreeing). Next anchors `value` at both
+// ends of the whole Cookie header, hence the leading and trailing parts. A signed-out view never
+// reaches the proxy and the pages stay static; a signed-in one gets the refresh and the Terms
+// redirect it got before. The value has to be written out here: the matcher is read at build time.
 // Never `/api/stripe/webhook` (#518): Stripe calls it with no session, and a redirect would lose
 // the event. Nothing under /api is matched by the first block; keep it that way.
 //
@@ -162,6 +180,26 @@ export const config = {
     "/auth/:path*",
     "/gallery",
     "/gallery/:path*",
+    {
+      source: "/",
+      has: [
+        {
+          type: "header",
+          key: "cookie",
+          value: "(?:.*;)?\\s*sb-[^=;\\s]+-auth-token(?:\\.\\d+)?=\\s*[^;\\s].*",
+        },
+      ],
+    },
+    {
+      source: "/pricing",
+      has: [
+        {
+          type: "header",
+          key: "cookie",
+          value: "(?:.*;)?\\s*sb-[^=;\\s]+-auth-token(?:\\.\\d+)?=\\s*[^;\\s].*",
+        },
+      ],
+    },
     {
       source: "/((?!_next/static/|_next/image(?:/|$)|favicon\\.ico$).*)",
       has: [{ type: "host", value: "staging.learnursing.app" }],
