@@ -267,10 +267,13 @@ describe("a live host console that hears no broadcast", () => {
     await pass(HOST_SAFETY_MS * 1.125);
     expect(saw.at(-1)).toMatchObject({ status: "running", position: 1 });
     const afterOne = sessionReads(live, from);
-    await pass(HOST_SAFETY_MS * 4);
-    // Four more cadences, four more reads of the session (give or take the jitter at the edge).
-    expect(sessionReads(live, from) - afterOne).toBeGreaterThanOrEqual(3);
-    expect(sessionReads(live, from) - afterOne).toBeLessThanOrEqual(5);
+    // Backed off: the next waits about 40 s, then about 60 s, so none in the next 30 s.
+    await pass(HOST_SAFETY_MS * 1.5);
+    expect(sessionReads(live, from)).toBe(afterOne);
+    // About one a minute for the rest of the hour: 61 with no jitter, not 180.
+    await pass(3_600_000 - HOST_SAFETY_MS * 2.625);
+    expect(sessionReads(live, from)).toBeGreaterThanOrEqual(54);
+    expect(sessionReads(live, from)).toBeLessThanOrEqual(70);
     await other.close();
     await host.close();
   });

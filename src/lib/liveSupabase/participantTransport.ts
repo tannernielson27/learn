@@ -196,13 +196,28 @@ export const VIEW_RETRY_WAITS_MS: readonly number[] = [400, 800, 1600];
 export const VIEW_POLL_MS = 4_000;
 
 /**
- * How often a phone whose socket is live, but which has heard no state broadcast since it last
- * joined, reads the room anyway, before jitter (×0.875–1.125). A safety net (compute pass 2026-12):
- * a database without the broadcast trigger, a send that fails or a delivery outage must not leave a
- * screen on a room that has moved on. The first broadcast heard ends it, so it costs nothing once
- * the pipeline is proven; about three reads a minute while it runs.
+ * How long a phone whose socket is live, but which has heard no state broadcast since it last
+ * joined, waits before each read of the room anyway, before jitter (×0.875–1.125). A safety net
+ * (compute pass 2026-12): a database without the broadcast trigger, a send that fails or a
+ * delivery outage must not leave a screen on a room that has moved on. The first broadcast heard
+ * ends it, so it costs nothing once the pipeline is proven.
+ *
+ * It backs off: 20 s, then 40 s, then 60 s and every 60 s after, starting again at 20 s on each
+ * rejoin. A quiet room that is healthy but has not moved, so has sent no broadcast, costs a phone
+ * about one read a minute (61 in an hour, not 180).
  */
+export const SAFETY_READ_STEPS_MS: readonly number[] = [20_000, 40_000, 60_000];
+
+/** The first of those waits. */
 export const SAFETY_READ_MS = 20_000;
+
+/**
+ * The wait before the safety read numbered `round` (0 first) on this connection, before jitter:
+ * `base`, twice it, then three times it for good. The host's console steps the same way.
+ */
+export function safetyStep(round: number, base: number = SAFETY_READ_MS): number {
+  return base * Math.min(round + 1, SAFETY_READ_STEPS_MS.length);
+}
 
 /**
  * The waits before asking again for a move whose read did not get through, before jitter (each is
@@ -402,6 +417,8 @@ export function createSupabaseParticipant(
   let safetyTimer: ReturnType<typeof setTimeout> | null = null;
   /** Whether a state broadcast has been heard since the channel last joined (see `scheduleSafety`). */
   let heardBroadcast = false;
+  /** Safety reads sent since the channel last joined: the back-off's step (see `safetyStep`). */
+  let safetyRound = 0;
   /**
    * How many reads had been sent when a state message was last shown straight from the broadcast
    * (compute pass 2026-12). A read sent no later than that saw the room before the write the
@@ -607,7 +624,7 @@ export function createSupabaseParticipant(
    * have gone undelivered (#193). If the room is exactly where the screen already has it, nothing
    * is announced, so a phone that missed nothing does not repaint.
    */
-  async function refresh(quiet = false, waits?: readonly number[]): Promise<void> {
+  async function refresh(quiet = false, waits?: readonly number[], fresh = false): Promise<void> {
     const mine = generation;
     if (gone || me === null) return;
     // An end is final: no read starts after it.
@@ -619,12 +636,26 @@ export function createSupabaseParticipant(
       return;
     }
     noteCount(countFrom(payload.count), "view");
+    if (stale) readAfterStale(fresh);
     if (!newest || stale) return;
     if (quiet && held !== null && sameView(held, payload)) {
       held = payload;
       return;
     }
     announce(payload);
+  }
+
+  /**
+   * A read dropped as stale saw the room before a broadcast that was shown from the message
+   * (compute pass 2026-12). That broadcast is on the screen, but a later one may be lost, and a
+   * live phone that has heard a broadcast makes no safety read; so one fresh read goes out, unless
+   * a read sent after that broadcast is already on its way. Once: a fresh read that is itself
+   * dropped as stale asks for nothing more, so a run of broadcasts cannot make it a loop.
+   */
+  function readAfterStale(fresh: boolean): void {
+    if (fresh || readsSent > appliedAfter) return;
+    if (gone || refused || finished || me === null) return;
+    void refresh(true, undefined, true).catch(askAgainIfUnreachable);
   }
 
   /**
@@ -777,7 +808,8 @@ export function createSupabaseParticipant(
   }
 
   /**
-   * Reads the room every `SAFETY_READ_MS` or so while `safetyWanted` says (compute pass 2026-12).
+   * Reads the room on the `SAFETY_READ_STEPS_MS` back-off while `safetyWanted` says (compute pass
+   * 2026-12).
    * The broadcast is the only thing that moves a live phone, so a phone that never hears one would
    * otherwise sit on the room it read at the join. Each read is quiet: a room that has not moved
    * repaints nothing.
@@ -789,13 +821,14 @@ export function createSupabaseParticipant(
       () => {
         safetyTimer = null;
         if (mine !== generation || !safetyWanted()) return;
+        safetyRound += 1;
         void refresh(true, [])
           .catch(() => {})
           .finally(() => {
             if (mine === generation) scheduleSafety();
           });
       },
-      SAFETY_READ_MS * (0.875 + 0.25 * random()),
+      safetyStep(safetyRound) * (0.875 + 0.25 * random()),
     );
   }
 
@@ -920,8 +953,9 @@ export function createSupabaseParticipant(
         if (gone || refused || finished) return;
         if (status === "SUBSCRIBED") {
           const opening = !settled;
-          // A new connection: whether broadcasts reach it is to be heard again.
+          // A new connection: whether broadcasts reach it is to be heard again, from 20 s.
           heardBroadcast = false;
+          safetyRound = 0;
           stopSafety();
           /**
            * One read of the room, as soon as the channel has joined: on the first join and on every
@@ -1019,6 +1053,7 @@ export function createSupabaseParticipant(
       announce(payload);
       return studentView(payload);
     }
+    if (stale) readAfterStale(false);
     return studentView(held);
   }
 

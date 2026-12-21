@@ -5,6 +5,7 @@ import type { Database } from "@/lib/supabase/database.types";
 import {
   REFRESH_BACKOFF_CAP_MS,
   SAFETY_READ_MS,
+  SAFETY_READ_STEPS_MS,
   VIEW_POLL_MS,
   WAKE_GAP_MS,
   createSupabaseParticipant,
@@ -617,7 +618,8 @@ describe("a live phone that hears no broadcast (compute pass 2026-12)", () => {
     return live;
   }
 
-  it("reads the room once per cadence while no broadcast ever comes, and lands on a move", async () => {
+  it("backs off to 20 s, 40 s, then 60 s while no broadcast ever comes, and lands on a move", async () => {
+    expect(SAFETY_READ_STEPS_MS).toEqual([20_000, 40_000, 60_000]);
     const live = await livePhone([RUNNING, RUNNING, ON_TWO]);
     await vi.advanceTimersByTimeAsync(SAFETY_READ_MS - 2);
     expect(live.asks()).toBe(2);
@@ -625,12 +627,26 @@ describe("a live phone that hears no broadcast (compute pass 2026-12)", () => {
     expect(live.asks()).toBe(3);
     // The room had not moved: nothing is repainted.
     expect(live.recorded.views).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS);
+    // The second waits 40 s, not 20.
+    await vi.advanceTimersByTimeAsync(40_000 - 1);
+    expect(live.asks()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1);
     expect(live.asks()).toBe(4);
     expect(live.recorded.views.at(-1)?.state).toMatchObject({ position: 2 });
-    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 3);
-    // One safety read per cadence: five in five cadences.
-    expect(live.asks() - 2).toBe(5);
+    // Then one a minute, and it stays there.
+    await vi.advanceTimersByTimeAsync(60_000 - 1);
+    expect(live.asks()).toBe(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(live.asks()).toBe(5);
+    await vi.advanceTimersByTimeAsync(60_000 * 10);
+    expect(live.asks()).toBe(15);
+  });
+
+  it("costs a quiet room about one read a minute: 61 in an hour, not 180", async () => {
+    const live = await livePhone([RUNNING]);
+    // Reads at 20 s and 60 s, then every minute to 3600 s.
+    await vi.advanceTimersByTimeAsync(3_600_000 - 1);
+    expect(live.asks() - 2).toBe(61);
   });
 
   it("makes no safety read once a broadcast arrives within the first cadence", async () => {
@@ -654,6 +670,22 @@ describe("a live phone that hears no broadcast (compute pass 2026-12)", () => {
     live.socket.broadcast(stateRow({ version: 2 }));
     await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 5);
     expect(live.asks()).toBe(4);
+  });
+
+  it("starts the back-off again at 20 s on a rejoin", async () => {
+    const live = await livePhone([RUNNING]);
+    // Two safety reads: the next would wait a minute.
+    await vi.advanceTimersByTimeAsync(20_000 + 40_000);
+    expect(live.asks()).toBe(4);
+    live.socket.emit("CHANNEL_ERROR");
+    live.socket.emit("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(1);
+    // The rejoin's own read.
+    expect(live.asks()).toBe(5);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(live.asks()).toBe(6);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(live.asks()).toBe(7);
   });
 
   it("never reads after the end, a refusal or a leave", async () => {
@@ -729,6 +761,103 @@ describe("a join read that lands after a broadcast (compute pass 2026-12)", () =
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(states.at(-1)).toMatchObject({ status: "paused", position: 1 });
+  });
+
+  it("sends one fresh read for a read dropped as stale, so a lost broadcast after it is caught", async () => {
+    const socket = fakeSocket();
+    const answers: ((payload: ParticipantViewPayload) => void)[] = [];
+    const call = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answers.push((payload) =>
+            resolve(
+              new Response(JSON.stringify(payload), {
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+          );
+        }),
+    );
+    const transport = createSupabaseParticipant({
+      client: socket.client,
+      fetch: call as unknown as typeof globalThis.fetch,
+    });
+    opened.push(transport);
+    const states: LiveSessionState[] = [];
+    transport.onSessionState((view) => states.push(view.state));
+    const settle = async () => {
+      for (let turn = 0; turn < 3; turn += 1) await new Promise((r) => setTimeout(r, 0));
+    };
+
+    const opening = transport.resume(ME);
+    await socket.subscribed();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]?.(RUNNING);
+    await opening;
+
+    // The join's read is sent; a pause is shown from its broadcast; the read lands stale.
+    socket.emit("SUBSCRIBED");
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    socket.broadcast(stateRow({ status: "paused", version: 5 }));
+    answers[1]?.(RUNNING);
+    await settle();
+    expect(states.at(-1)).toMatchObject({ status: "paused", position: 1 });
+    // One fresh read goes out for it, and sees a move whose broadcast never came.
+    expect(answers).toHaveLength(3);
+    const MOVED: ParticipantViewPayload = {
+      ...LOBBY,
+      state: at({ status: "running", position: 2, itemCount: 2, reveal: false }),
+    };
+    answers[2]?.(MOVED);
+    await settle();
+    expect(states.at(-1)).toMatchObject({ status: "running", position: 2 });
+    expect(answers).toHaveLength(3);
+  });
+
+  it("sends that fresh read once: a fresh read dropped as stale asks for nothing more", async () => {
+    const socket = fakeSocket();
+    const answers: ((payload: ParticipantViewPayload) => void)[] = [];
+    const call = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answers.push((payload) =>
+            resolve(
+              new Response(JSON.stringify(payload), {
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+          );
+        }),
+    );
+    const transport = createSupabaseParticipant({
+      client: socket.client,
+      fetch: call as unknown as typeof globalThis.fetch,
+    });
+    opened.push(transport);
+    const states: LiveSessionState[] = [];
+    transport.onSessionState((view) => states.push(view.state));
+    const settle = async () => {
+      for (let turn = 0; turn < 3; turn += 1) await new Promise((r) => setTimeout(r, 0));
+    };
+
+    const opening = transport.resume(ME);
+    await socket.subscribed();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]?.(RUNNING);
+    await opening;
+
+    socket.emit("SUBSCRIBED");
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    socket.broadcast(stateRow({ status: "paused", version: 5 }));
+    answers[1]?.(RUNNING);
+    await settle();
+    expect(answers).toHaveLength(3);
+    // Another broadcast is shown before the fresh read lands: it is stale too, and that is all.
+    socket.broadcast(stateRow({ status: "running", version: 6 }));
+    answers[2]?.(RUNNING);
+    await settle();
+    expect(states.at(-1)).toMatchObject({ status: "running", position: 1 });
+    expect(answers).toHaveLength(3);
   });
 
   it("applies a state message carrying a key it does not know, such as `id`", async () => {

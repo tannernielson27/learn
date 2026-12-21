@@ -50,7 +50,7 @@ import type { Database } from "@/lib/supabase/database.types";
 import { fromItemRow } from "@/lib/supabase/itemRows";
 import { endSession } from "@/lib/supabase/sessions";
 import { createCountRefresh } from "./countRefresh";
-import { createStateOrder, publicStateFrom } from "./participantTransport";
+import { createStateOrder, publicStateFrom, safetyStep } from "./participantTransport";
 import { readProgress } from "./progress";
 import { rosterFrom, type PresenceEntry } from "./presence";
 import { LIVE_STATE_EVENT, liveTopic, presentRealtimeToken } from "./wire";
@@ -119,7 +119,10 @@ export interface HostTransportOptions {
    * not up. Injectable for the tests.
    */
   pollMs?: number;
-  /** How often, before jitter, a live console that has heard no broadcast reads the room. */
+  /**
+   * The first wait, before jitter, before a live console that has heard no broadcast reads the
+   * room; then twice it, then three times it for good (`safetyStep`).
+   */
   safetyMs?: number;
   /** How long after a failed read of the tallies the console reads them once more. */
   tallyRetryMs?: number;
@@ -134,9 +137,10 @@ export interface HostTransportOptions {
 export const HOST_POLL_MS = 4_000;
 
 /**
- * How often a console whose channel is live, but which has heard no state broadcast since it last
- * joined, reads the room anyway, before jitter (×0.875–1.125). The same safety net a phone has
- * (`SAFETY_READ_MS`, compute pass 2026-12): the first broadcast heard ends it.
+ * How long a console whose channel is live, but which has heard no state broadcast since it last
+ * joined, first waits before reading the room anyway, before jitter (×0.875–1.125). The same
+ * safety net a phone has, on the same back-off (`SAFETY_READ_STEPS_MS`: 20 s, 40 s, then every
+ * 60 s, from 20 s again on each rejoin; compute pass 2026-12): the first broadcast heard ends it.
  */
 export const HOST_SAFETY_MS = 20_000;
 
@@ -209,6 +213,8 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
   const safetyMs = options.safetyMs ?? HOST_SAFETY_MS;
   /** Whether a state broadcast has been heard since the channel last joined. */
   let heardBroadcast = false;
+  /** Safety reads sent since the channel last joined: the back-off's step (`safetyStep`). */
+  let safetyRound = 0;
   /**
    * The tallies are owed (compute pass 2026-12): a read of them failed, so whatever the trigger
    * wrote since the last read that got through has not been told to `onAggregate` yet. With the
@@ -314,6 +320,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
           live = true;
           failed = false;
           heardBroadcast = false;
+          safetyRound = 0;
           stopPolling();
           scheduleSafety();
           // Told before the rejoin's re-read below starts, which it does not wait for.
@@ -370,7 +377,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
   }
 
   /**
-   * Reads the room every `safetyMs` or so while the channel is live and has carried no state
+   * Reads the room on the safety back-off while the channel is live and has carried no state
    * broadcast since it joined (compute pass 2026-12). The broadcast is the only thing that tells a
    * live console another window moved the room, so a console that never hears one would otherwise
    * sit on the room it last read. Never once the session has ended or the console has closed.
@@ -385,11 +392,12 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       () => {
         safetyTimer = null;
         if (!safetyWanted()) return;
+        safetyRound += 1;
         void onStateChanged(true)
           .catch(() => {})
           .finally(scheduleSafety);
       },
-      safetyMs * (0.875 + 0.25 * Math.random()),
+      safetyStep(safetyRound, safetyMs) * (0.875 + 0.25 * Math.random()),
     );
   }
 
