@@ -115,12 +115,16 @@ async function joinAll(options, code, tally) {
   return crowd.filter((_, i) => outcomes[i]);
 }
 
-function realtimeCounts(joined) {
+function realtimeCounts(joined, host) {
   const totals = joined.map((p) => p.counts.state + p.counts.presence).sort((a, b) => a - b);
   const total = totals.reduce((sum, n) => sum + n, 0);
   return {
     total,
     state: joined.reduce((sum, p) => sum + p.counts.state, 0),
+    // Compute pass 2026-12: the room reaches phones and the console only as a `state` broadcast.
+    // A phone that heard none, or a console that heard none, means it is not arriving.
+    phonesWithoutState: joined.filter((p) => p.counts.state === 0).length,
+    ...(host === null ? {} : { hostState: host.stateHeard }),
     presence: joined.reduce((sum, p) => sum + p.counts.presence, 0),
     perParticipant: spread(totals),
     frames: framesCounts(joined),
@@ -159,7 +163,7 @@ function framesCounts(joined) {
   };
 }
 
-function results({ options, project, code, joined, tally, steps, startedAt }) {
+function results({ options, project, code, joined, tally, steps, startedAt, host }) {
   const perStep = [...tally.steps.entries()].sort(([a], [b]) => a - b);
   const unexpected = Object.entries(tally.refusals)
     .filter(([code]) => isUnexpectedRefusal(code))
@@ -187,7 +191,7 @@ function results({ options, project, code, joined, tally, steps, startedAt }) {
     // With --host: steps whose answers never all arrived before the step timed out.
     stalledSteps: [...steps.values()].filter((step) => step.stalled).length,
     faults: tally.faults.slice(0, 20),
-    realtime: realtimeCounts(joined),
+    realtime: realtimeCounts(joined, host),
     steps: perStep.map(([position, s]) => ({ position, ...s, ...(steps.get(position) ?? {}) })),
   };
 }
@@ -266,11 +270,18 @@ async function main() {
     await Promise.allSettled(joined.map((p) => p.leave()));
   }
 
-  const report = results({ options, project, code, joined, tally, steps, startedAt });
+  const report = results({ options, project, code, joined, tally, steps, startedAt, host });
   await writeFile(options.out, `${JSON.stringify(report, null, 2)}\n`);
   say(`\n${formatTable(report)}\n\nResults written to ${options.out}`);
+  // With --host every phone is in the lobby before Start, so each one hears at least that move.
+  const silent =
+    host !== null && (report.realtime.phonesWithoutState > 0 || report.realtime.hostState === 0);
+  if (silent) say("No state broadcast reached a phone or the host: the room is not arriving.");
   const failed =
-    report.joined < report.participants || report.unexpectedRefusals > 0 || report.stalledSteps > 0;
+    report.joined < report.participants ||
+    report.unexpectedRefusals > 0 ||
+    report.stalledSteps > 0 ||
+    silent;
   if (failed) process.exitCode = 1;
 }
 

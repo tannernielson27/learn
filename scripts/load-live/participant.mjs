@@ -6,9 +6,11 @@
 //      first token comes from the play page's server render; the same route mints its later ones,
 //      and asking it up front saves parsing a React payload for a token.
 //   3. Opens its own socket to its session's private channel (`src/lib/liveSupabase/
-//      participantTransport.ts`): `postgres_changes` on `live.session_public_state` for the room's
-//      moves, tracking itself in Presence, with the publishable key and that token. Since #426 a
-//      phone binds no presence listener; `--student-presence on` binds one, as phones did before.
+//      participantTransport.ts`): the `state` broadcast the database sends on each write of
+//      `live.session_public_state` for the room's moves (compute pass 2026-12; a message older than
+//      one already taken is dropped), tracking itself in Presence, with the publishable key and
+//      that token. No `postgres_changes`. Since #426 a phone binds no presence listener;
+//      `--student-presence on` binds one, as phones did before.
 //   4. On every move that changes the item or the reveal, reads `POST /api/live/view`; on an item
 //      it has not answered, thinks for a while and posts `POST /api/live/submit`.
 //
@@ -47,7 +49,7 @@ async function refusalOf(response) {
  * @param {object} deps.events    `{ measure(kind, ms), refused(kind, code), answered(position, how) }`
  */
 /**
- * Counts every frame this socket is sent on its own channel, by event (#426): `postgres_changes`,
+ * Counts every frame this socket is sent on its own channel, by event (#426): `broadcast`,
  * `presence_state`, `presence_diff`, `system`, `phx_reply`. A presence listener's callbacks are
  * not the measure: the server can send presence to a socket that has no listener for it, and the
  * question is whether it does. `socketAdapter` is realtime-js's own (2.116.0), so a version
@@ -76,6 +78,8 @@ export function createParticipant({ displayName, options, rng, events }) {
   let ended = false;
   /** Last state seen, so a pause or a presence tick costs no request. */
   let seen = { position: null, reveal: null };
+  /** The newest state broadcast's `version`, so one that arrives late is dropped. */
+  let newestVersion = null;
   /** Item ids already answered or passed, so a second move on the same item is not a second answer. */
   const handled = new Set();
   /** Listener callbacks, and (#426) every frame the socket was sent on its channel, by event. */
@@ -211,6 +215,11 @@ export function createParticipant({ displayName, options, rng, events }) {
   function onState(row) {
     counts.state += 1;
     if (gone || row === null || typeof row !== "object") return;
+    // As `createStateOrder` in participantTransport.ts: a broadcast not above the newest is late.
+    if (typeof row.version === "number") {
+      if (newestVersion !== null && row.version <= newestVersion) return;
+      newestVersion = row.version;
+    }
     if (row.status === "ended") ended = true;
     if (row.item_position === seen.position && row.reveal === seen.reveal) return;
     seen = { position: row.item_position, reveal: row.reveal };
@@ -222,16 +231,7 @@ export function createParticipant({ displayName, options, rng, events }) {
     channel = client.channel(`live:${sessionId}`, {
       config: { private: true, presence: { key: participantId } },
     });
-    channel.on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "live",
-        table: "session_public_state",
-        filter: `session_id=eq.${sessionId}`,
-      },
-      (message) => onState(message.new),
-    );
+    channel.on("broadcast", { event: "state" }, (message) => onState(message.payload));
     if (options.studentPresence) {
       channel.on("presence", { event: "sync" }, () => {
         counts.presence += 1;

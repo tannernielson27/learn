@@ -200,13 +200,11 @@ export interface RefusalPayload {
 export const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 
 /**
- * The schema `session_public_state` lives in. Not `public`, and that is the point: row level
- * security cannot say "only if you already knew the id", so a table `anon` may read is a table
- * `anon` may list — and in `public` that list is a Data API route serving every session's uuid to
- * anyone holding the publishable key. `live` is not an exposed schema, so PostgREST has no route
- * to it at all while Realtime, which takes the schema as a subscription parameter, still does.
+ * The broadcast event the database sends on a session's topic each time its public state row is
+ * written (compute pass 2026-12, `20261215030000_live_state_broadcast.sql`). Its payload is that
+ * row, plus `version`, which grows with every write so a late message can be told apart.
  */
-export const LIVE_SCHEMA = "live";
+export const LIVE_STATE_EVENT = "state";
 
 /** The Realtime topic one session's participants and hosts share. */
 export function liveTopic(sessionId: string): string {

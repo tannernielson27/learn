@@ -305,6 +305,9 @@ describe("every refusal is the one it was", () => {
   async function run(c: Case, beforeMigration: boolean) {
     const room = await startedRoom(c.mode);
     await c.setUp?.(room);
+    // What the move sets off on the host and the phone (their reads of the room) is theirs, not
+    // the submit's: it lands before the submit is counted.
+    await room.live.settle();
     room.live.stack.beforeSubmitMigration = beforeMigration;
     return submitOnce(room, c.asked);
   }

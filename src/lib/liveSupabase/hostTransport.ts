@@ -13,8 +13,10 @@
  * two are written to agree move for move.
  *
  * What this side does *not* do is write aggregates. They are a trigger's job, fired by the same
- * update that moved the room — one row written and one message sent per item change, never one per
- * submission (ADR 0002).
+ * update that moved the room — one row written per item change, never one per submission (ADR
+ * 0002). Since the compute pass of 2026-12 they are not sent over the channel either: the topic is
+ * one phones can read. The console reads its session's rows over the Data API inside the read it
+ * already makes when the room's state changes, which is the only time the trigger writes them.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -48,10 +50,10 @@ import type { Database } from "@/lib/supabase/database.types";
 import { fromItemRow } from "@/lib/supabase/itemRows";
 import { endSession } from "@/lib/supabase/sessions";
 import { createCountRefresh } from "./countRefresh";
-import { publicStateFrom } from "./participantTransport";
+import { createStateOrder, publicStateFrom } from "./participantTransport";
 import { readProgress } from "./progress";
 import { rosterFrom, type PresenceEntry } from "./presence";
-import { LIVE_SCHEMA, liveTopic, presentRealtimeToken } from "./wire";
+import { LIVE_STATE_EVENT, liveTopic, presentRealtimeToken } from "./wire";
 
 const ITEM_COLUMNS = "type, cjmm_step, tags, version, content, answer_key, rationale, scoring";
 
@@ -87,6 +89,10 @@ interface SharedRead {
   served: Set<Ask>;
 }
 
+/** What the console reads of `session_item_aggregates`: the tally, and when it was counted. */
+const AGGREGATE_COLUMNS =
+  "item_position, item_ref, responded, full_marks, partial_marks, no_marks, mean_points, max_points, computed_at";
+
 type AggregateRow = {
   item_position: number;
   item_ref: string;
@@ -96,6 +102,7 @@ type AggregateRow = {
   no_marks: number;
   mean_points: number;
   max_points: number;
+  computed_at?: string;
 };
 
 export interface HostTransportOptions {
@@ -182,6 +189,14 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
   const pollMs = options.pollMs ?? HOST_POLL_MS;
   /** The last read of the answers, for the other ask on the same tick to reuse (#197). */
   let lastRead: SharedRead | null = null;
+  /** The newest state broadcast taken, so one that arrives late is dropped (compute pass 2026-12). */
+  const order = createStateOrder();
+  /**
+   * Each tally row of this session as last read, by position, so only a row the trigger has written
+   * since is told to `onAggregate` (compute pass 2026-12). Null until `open()` has read them: rows
+   * that were there before the console opened are its snapshot's business, not news.
+   */
+  let tallies: Map<number, string> | null = null;
   /**
    * The room as this console last told its listeners about it, so a row that describes exactly
    * that room — a count refresh (#426) — is not a reason to read it again. Not what it last *read*:
@@ -218,41 +233,21 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
   // policy lets a signed-in author into a session their org can read.
   const channel = client.channel(liveTopic(sessionId), { config: { private: true } });
 
-  channel.on(
-    "postgres_changes",
-    {
-      event: "*",
-      // The host reads the same four facts from the same mirror as everyone else; the session row
-      // itself never travels over a channel. `live` is not an exposed schema — see the migration.
-      schema: LIVE_SCHEMA,
-      table: "session_public_state",
-      filter: `session_id=eq.${sessionId}`,
-    },
-    (message: { new?: unknown }) => {
-      const row = publicStateFrom(message.new);
-      if (row !== null && readFacts !== null && roomFacts(row) === readFacts) return;
-      // Forgotten until this read lands, so a row that arrives meanwhile — the room moving back
-      // to where it was, say — is read for rather than taken as already seen.
-      readFacts = null;
-      void onStateChanged();
-    },
-  );
-  channel.on(
-    "postgres_changes",
-    {
-      event: "*",
-      schema: "public",
-      table: "session_item_aggregates",
-      filter: `session_id=eq.${sessionId}`,
-    },
-    (message) => {
-      const row = message.new as Partial<AggregateRow>;
-      if (typeof row.item_position !== "number") return;
-      // Copied before dispatch: a listener may close the console, which clears these sets, and
-      // mutating a Set mid-iteration silently drops whoever had not been reached yet.
-      for (const listener of [...aggregates]) listener(toAggregate(row as AggregateRow));
-    },
-  );
+  /**
+   * The room's state, as the database broadcasts it on every write of the mirror row (compute pass
+   * 2026-12). Not `postgres_changes`, which kept Realtime polling the database's change log while
+   * a console was open, and not the aggregates either: the topic is one phones read too, so the
+   * tallies come with this console's own read of the room (`onStateChanged`).
+   */
+  channel.on("broadcast", { event: LIVE_STATE_EVENT }, (message: { payload?: unknown }) => {
+    if (!order.take(message.payload)) return;
+    const row = publicStateFrom(message.payload);
+    if (row !== null && readFacts !== null && roomFacts(row) === readFacts) return;
+    // Forgotten until this read lands, so a row that arrives meanwhile — the room moving back
+    // to where it was, say — is read for rather than taken as already seen.
+    readFacts = null;
+    void onStateChanged();
+  });
   channel.on("presence", { event: "sync" }, () => {
     const roster = rosterNow();
     counting.saw(roster);
@@ -358,11 +353,12 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
    * carries no participant ids. Both now say `max`, the conformance suite pins it, and the
    * interface has one meaning rather than two.
    */
-  function toAggregate(row: AggregateRow): ItemAggregate {
+  function toAggregate(row: AggregateRow, known: readonly (Item | null)[]): ItemAggregate {
     const responded = Number(row.responded);
     // An item nobody has answered has no marks to take a maximum from, so the host supplies it
-    // from the item it is holding whenever the tally is about the item the room is on.
-    const onCurrentItem = row.item_position === state.position && current !== null;
+    // from the item it holds whenever the tally is about one: the item the room is on, or the one
+    // it has just left (the tally an advance writes is read after the room has moved).
+    const held = known.find((item) => item !== null && item.id === row.item_ref) ?? null;
     return {
       itemId: row.item_ref,
       position: row.item_position,
@@ -372,7 +368,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       partialMarks: Number(row.partial_marks),
       noMarks: Number(row.no_marks),
       meanPoints: Number(row.mean_points),
-      maxPoints: onCurrentItem ? maxPoints(current as Item) : Number(row.max_points),
+      maxPoints: held !== null ? maxPoints(held) : Number(row.max_points),
     };
   }
 
@@ -464,9 +460,52 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     return new LiveSessionError(state.status === "ended" ? "not_open" : "no_timer");
   }
 
-  /** Reads the room and tells the console. `quiet`: only if it differs from what was last shown. */
+  /**
+   * This session's tally rows, under the host's own row level security, or null when the read
+   * failed. One indexed read: a session has at most one row per item.
+   */
+  async function readTallies(): Promise<AggregateRow[] | null> {
+    try {
+      const { data, error } = await client
+        .from("session_item_aggregates")
+        .select(AGGREGATE_COLUMNS)
+        .eq("session_id", sessionId);
+      if (error) return null;
+      return (data ?? []) as unknown as AggregateRow[];
+    } catch {
+      return null;
+    }
+  }
+
+  /** What makes a tally row news: anything in it, its count time included. */
+  const tallyMark = (row: AggregateRow): string => JSON.stringify(row);
+
+  /**
+   * Takes a read of the tally rows and hands back the ones written since the last read: the
+   * trigger rewrites a row on every advance, reveal and end that concerns it (ADR 0002), with a new
+   * `computed_at`, so a row that changed is one it has written. The first read only takes note.
+   */
+  function newTallies(rows: AggregateRow[] | null): AggregateRow[] {
+    if (rows === null) return [];
+    const before = tallies;
+    tallies = new Map(rows.map((row) => [Number(row.item_position), tallyMark(row)]));
+    if (before === null) return [];
+    return rows
+      .filter((row) => before.get(Number(row.item_position)) !== tallyMark(row))
+      .sort((a, b) => a.item_position - b.item_position);
+  }
+
+  /**
+   * Reads the room and tells the console. `quiet`: only if it differs from what was last shown.
+   *
+   * The tally rows are read beside the item (compute pass 2026-12). The trigger writes them only in
+   * the update that moves the room, and that update is what this read follows, so a tally the
+   * trigger wrote is in this read: dispatched to `onAggregate` before the room itself, as the
+   * channel used to deliver it, ahead of the state read.
+   */
   async function onStateChanged(quiet = false): Promise<void> {
     if (closed) return;
+    const left = current;
     try {
       await readSession();
     } catch {
@@ -474,9 +513,16 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       return;
     }
     if (quiet && readFacts !== null && roomFacts(state) === readFacts) return;
-    current = await loadItem();
+    const [item, rows] = await Promise.all([loadItem(), readTallies()]);
+    current = item;
     if (closed) return;
     readFacts = roomFacts(state);
+    for (const row of newTallies(rows)) {
+      const aggregate = toAggregate(row, [current, left]);
+      // Copied before dispatch: a listener may close the console, which clears these sets, and
+      // mutating a Set mid-iteration silently drops whoever had not been reached yet.
+      for (const listener of [...aggregates]) listener(aggregate);
+    }
     const view: SessionView<Item> = { state, item: current };
     for (const listener of [...views]) listener(view);
   }
@@ -683,7 +729,11 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       await ready;
       await measureClock();
       await readSession();
-      current = await loadItem();
+      const [item, rows] = await Promise.all([loadItem(), readTallies()]);
+      current = item;
+      // Rows already written are the snapshot's to show, not news (`newTallies`). A failed read
+      // leaves nothing noted; the next one then only takes note in turn.
+      if (tallies === null) newTallies(rows);
       readFacts = roomFacts(state);
       return {
         sessionId,
@@ -722,7 +772,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
      * takes its maximum from it, and `current` is otherwise only ever set by `open()` and by a
      * channel message — so a console that opened on a lobby and then started the room itself has
      * moved the room without yet being told about it. Waiting for the echo would mean the count a
-     * host watches depends on `postgres_changes` reaching their own screen; this way it depends on
+     * host watches depends on the state broadcast reaching their own screen; this way it depends on
      * nothing but the read it was going to make anyway.
      */
     async aggregate(): Promise<ItemAggregate | null> {

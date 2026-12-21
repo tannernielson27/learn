@@ -1,5 +1,6 @@
--- The private session channel (#149): who Realtime lets into `live:<session id>`, and who may read a
--- session's public state over `postgres_changes`.
+-- The private session channel (#149): who Realtime lets into `live:<session id>`, who may read a
+-- session's public state over `postgres_changes`, and the broadcast the database sends there each
+-- time that state is written (20261215030000_live_state_broadcast.sql).
 --
 -- Realtime authorizes a private channel by querying `realtime.messages` as the socket's role, with
 -- the socket's JWT claims in `request.jwt.claims` and the channel's topic in `realtime.topic`, and
@@ -9,7 +10,7 @@
 -- Runs with `pnpm exec supabase test db`. Uses its own fixture ids so it never counts the seed's.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(27);
+select plan(39);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures, as the superuser
@@ -231,6 +232,127 @@ select is(
   'an author in another org reads none of them'
 );
 reset role;
+
+-- ---------------------------------------------------------------------------
+-- The public state by broadcast (20261215030000_live_state_broadcast.sql)
+-- ---------------------------------------------------------------------------
+
+-- Each write of a session's public state row is sent, once, as a broadcast with event `state` on
+-- the session's private topic. Counted from here, so the fixtures' own writes are not.
+create temporary table sent_before as
+  select count(*)::int as n from realtime.messages
+   where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state';
+
+-- A host choosing a time: a write of the mirror the phones are shown.
+update public.sessions set timer_seconds = 30 where id = '00000000-0000-0000-0000-0000001490a1';
+
+select is(
+  (select count(*)::int from realtime.messages
+    where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state')
+    - (select n from sent_before),
+  1,
+  'a write of the public state sends one broadcast on the session''s topic'
+);
+select is(
+  (select count(*)::int from realtime.messages
+    where topic = 'live:00000000-0000-0000-0000-0000001490b1' and event = 'state'
+      and payload ->> 'timer_seconds' = '30'),
+  0,
+  'and nothing on another session''s topic'
+);
+select results_eq(
+  $$ select payload - 'version' from realtime.messages
+      where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state'
+        and payload ->> 'timer_seconds' = '30' $$,
+  $$ select to_jsonb(m) from live.session_public_state m
+      where m.session_id = '00000000-0000-0000-0000-0000001490a1' $$,
+  'the broadcast carries the public state row as written'
+);
+select is(
+  (select bool_and(extension = 'broadcast' and private) from realtime.messages
+    where topic like 'live:00000000-0000-0000-0000-0000001490%' and event = 'state'),
+  true,
+  'as a broadcast on the private channel'
+);
+-- Only the mirror's own columns and the order number: no key, no rationale, no item id, no org,
+-- no host and no join code. A column added to the mirror has to be added here on purpose.
+select is_empty(
+  $$ select k from realtime.messages, jsonb_object_keys(payload) k
+      where topic like 'live:00000000-0000-0000-0000-0000001490%' and event = 'state'
+        and k not in ('session_id', 'status', 'item_position', 'item_count', 'reveal',
+                      'item_ends_at', 'updated_at', 'timer_seconds', 'timer_remaining_ms',
+                      'participant_count', 'version') $$,
+  'the broadcast carries nothing but the public state and its order'
+);
+
+update public.sessions set timer_seconds = 60 where id = '00000000-0000-0000-0000-0000001490a1';
+select cmp_ok(
+  (select (payload ->> 'version')::bigint from realtime.messages
+    where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state'
+      and payload ->> 'timer_seconds' = '60'),
+  '>',
+  (select (payload ->> 'version')::bigint from realtime.messages
+    where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state'
+      and payload ->> 'timer_seconds' = '30'),
+  'a later write carries a larger version, so a client can drop one that arrives late'
+);
+
+-- Who hears it is who could already read the row: the `realtime.messages` select policies.
+set local role anon;
+select pg_temp.as_participant_of_a();
+select pg_temp.topic('00000000-0000-0000-0000-0000001490a1');
+select cmp_ok(
+  (select count(*)::int from realtime.messages
+    where topic = realtime.topic() and event = 'state'),
+  '>', 0,
+  'a participant of A reads A''s state broadcasts'
+);
+select pg_temp.topic('00000000-0000-0000-0000-0000001490b1');
+select is(
+  (select count(*)::int from realtime.messages where topic = realtime.topic() and event = 'state'),
+  0,
+  'a participant of A reads none of B''s'
+);
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+select pg_temp.topic('00000000-0000-0000-0000-0000001490a1');
+select is(
+  (select count(*)::int from realtime.messages where topic = realtime.topic() and event = 'state'),
+  0,
+  'the publishable key alone reads none'
+);
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-0000001490bb","role":"authenticated"}', true);
+select pg_temp.topic('00000000-0000-0000-0000-0000001490a1');
+select is(
+  (select count(*)::int from realtime.messages where topic = realtime.topic() and event = 'state'),
+  0,
+  'an author in another org reads none'
+);
+reset role;
+
+-- A send that fails never fails the write. The sequence that orders the broadcasts is made to
+-- fail (no further value), inside the send's own guard; ALTER SEQUENCE is rolled back with the
+-- rest of this file, where `setval` would not be.
+do $$
+begin
+  execute format('alter sequence private.live_state_broadcast_seq maxvalue %s',
+                 (select last_value from private.live_state_broadcast_seq));
+end;
+$$;
+select lives_ok(
+  $$ update public.sessions set timer_seconds = 45
+      where id = '00000000-0000-0000-0000-0000001490a1' $$,
+  'a write whose broadcast fails still succeeds'
+);
+select is(
+  (select timer_seconds from live.session_public_state
+    where session_id = '00000000-0000-0000-0000-0000001490a1'),
+  45,
+  'and the public state is written'
+);
 
 -- ---------------------------------------------------------------------------
 -- The helper, and what stays unexposed
