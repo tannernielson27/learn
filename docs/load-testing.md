@@ -56,9 +56,9 @@ A small table on stdout, and all of it as JSON in `--out` for comparing runs:
 | realtime msgs   | `state` broadcasts plus presence syncs each participant received                                                                                                                                                                                                                                   |
 | realtime frames | every frame each socket was sent on its own channel, by event (`broadcast`, `presence_state`, `presence_diff`, `system`; `postgres_changes` before compute pass 2026-12), whether or not anything listened; the per-participant figure leaves out replies to the phone's own join and track (#426) |
 | frames by event | the same frames, summed over the class, by event                                                                                                                                                                                                                                                   |
-| no state heard  | `--host` only: phones that heard no `state` broadcast, and whether the host heard none; the run fails on either (compute pass 2026-12)                                                                                                                                                             |
+| no state heard  | `--host`: phones that heard no `state` broadcast, and whether the host heard none. Without `--host`: phones the room moved under (their first view read against one read at the end) that heard none (`phonesMissedMove`). The run fails on any of these (compute pass 2026-12)                    |
 
-The exit code is 1 when anyone failed to join, any refusal was unexpected, or a step stalled.
+The exit code is 1 when anyone failed to join, any refusal was unexpected, a step stalled, or a state broadcast that was owed was not heard.
 
 ## Where it refuses to run
 

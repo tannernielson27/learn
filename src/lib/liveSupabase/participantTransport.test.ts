@@ -4,6 +4,7 @@ import { NO_TIMER, type LiveSessionState } from "@/lib/live";
 import type { Database } from "@/lib/supabase/database.types";
 import {
   REFRESH_BACKOFF_CAP_MS,
+  SAFETY_READ_MS,
   VIEW_POLL_MS,
   WAKE_GAP_MS,
   createSupabaseParticipant,
@@ -592,6 +593,154 @@ describe("the state broadcast (compute pass 2026-12)", () => {
   });
 });
 
+describe("a live phone that hears no broadcast (compute pass 2026-12)", () => {
+  const RUNNING: ParticipantViewPayload = {
+    ...LOBBY,
+    state: at({ status: "running", position: 1, itemCount: 2, reveal: false }),
+  };
+  const ON_TWO: ParticipantViewPayload = {
+    ...LOBBY,
+    state: at({ status: "running", position: 2, itemCount: 2, reveal: false }),
+  };
+
+  /** A phone on a live channel, its jitter pinned so a safety read comes every `SAFETY_READ_MS`. */
+  async function livePhone(
+    views: ParticipantViewPayload[],
+    tokens?: ReturnType<typeof refusableTokens>,
+  ): Promise<ReturnType<typeof phone>> {
+    vi.useFakeTimers();
+    const live = phone(views, tokens, { random: () => 0.5 });
+    await live.enter();
+    await vi.advanceTimersByTimeAsync(1);
+    // The entry's read and the join's.
+    expect(live.asks()).toBe(2);
+    return live;
+  }
+
+  it("reads the room once per cadence while no broadcast ever comes, and lands on a move", async () => {
+    const live = await livePhone([RUNNING, RUNNING, ON_TWO]);
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS - 2);
+    expect(live.asks()).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(live.asks()).toBe(3);
+    // The room had not moved: nothing is repainted.
+    expect(live.recorded.views).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS);
+    expect(live.asks()).toBe(4);
+    expect(live.recorded.views.at(-1)?.state).toMatchObject({ position: 2 });
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 3);
+    // One safety read per cadence: five in five cadences.
+    expect(live.asks() - 2).toBe(5);
+  });
+
+  it("makes no safety read once a broadcast arrives within the first cadence", async () => {
+    const live = await livePhone([RUNNING]);
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS / 2);
+    live.socket.broadcast(stateRow({ version: 1 }));
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 10);
+    expect(live.asks() - 2).toBe(0);
+  });
+
+  it("starts again on every rejoin, until a broadcast is heard on that connection", async () => {
+    const live = await livePhone([RUNNING]);
+    live.socket.broadcast(stateRow({ version: 1 }));
+    live.socket.emit("CHANNEL_ERROR");
+    live.socket.emit("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(1);
+    // The rejoin's own read.
+    expect(live.asks()).toBe(3);
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS);
+    expect(live.asks()).toBe(4);
+    live.socket.broadcast(stateRow({ version: 2 }));
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 5);
+    expect(live.asks()).toBe(4);
+  });
+
+  it("never reads after the end, a refusal or a leave", async () => {
+    const ended = await livePhone([RUNNING]);
+    ended.socket.broadcast(stateRow({ status: "ended" }));
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 3);
+    expect(ended.asks()).toBe(2);
+
+    const tokens = refusableTokens();
+    const refused = await livePhone([RUNNING], tokens);
+    tokens.refuse("signed_out");
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 3);
+    expect(refused.asks()).toBe(2);
+
+    const left = await livePhone([RUNNING]);
+    await left.transport.leave();
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS * 3);
+    expect(left.asks()).toBe(2);
+  });
+
+  it("stops while the socket is down, where the four-second poll reads instead", async () => {
+    const live = await livePhone([RUNNING]);
+    live.socket.emit("CHANNEL_ERROR");
+    const asked = live.asks();
+    await vi.advanceTimersByTimeAsync(SAFETY_READ_MS);
+    // About five polls in twenty seconds, and no safety read on top.
+    expect(live.asks() - asked).toBe(Math.floor(SAFETY_READ_MS / VIEW_POLL_MS));
+  });
+});
+
+describe("a join read that lands after a broadcast (compute pass 2026-12)", () => {
+  const RUNNING: ParticipantViewPayload = {
+    ...LOBBY,
+    state: at({ status: "running", position: 1, itemCount: 2, reveal: false }),
+  };
+
+  it("does not put the room it read back over the broadcast's", async () => {
+    const socket = fakeSocket();
+    const answers: ((payload: ParticipantViewPayload) => void)[] = [];
+    const call = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answers.push((payload) =>
+            resolve(
+              new Response(JSON.stringify(payload), {
+                headers: { "content-type": "application/json" },
+              }),
+            ),
+          );
+        }),
+    );
+    const transport = createSupabaseParticipant({
+      client: socket.client,
+      fetch: call as unknown as typeof globalThis.fetch,
+    });
+    opened.push(transport);
+    const states: LiveSessionState[] = [];
+    transport.onSessionState((view) => states.push(view.state));
+
+    const opening = transport.resume(ME);
+    await socket.subscribed();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]?.(RUNNING);
+    await opening;
+
+    // The join's read is sent; the host pauses; the pause's broadcast lands before the read does.
+    socket.emit("SUBSCRIBED");
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    socket.broadcast(stateRow({ status: "paused", version: 5 }));
+    expect(states.at(-1)).toMatchObject({ status: "paused" });
+    answers[1]?.(RUNNING);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(states.at(-1)).toMatchObject({ status: "paused", position: 1 });
+  });
+
+  it("applies a state message carrying a key it does not know, such as `id`", async () => {
+    const live = phone([RUNNING]);
+    await live.enter();
+    const asked = live.asks();
+    live.socket.broadcast(stateRow({ status: "paused", id: "0b8c-realtime", version: 7 }));
+    expect(live.recorded.states.at(-1)).toMatchObject({ status: "paused", position: 1 });
+    expect(live.asks()).toBe(asked);
+  });
+});
+
 describe("view calls per rejoin (compute pass 2026-12)", () => {
   const RUNNING = {
     ...LOBBY,
@@ -1011,8 +1160,11 @@ describe("a phone whose socket never opens (campus Wi-Fi that filters WebSockets
 
     // The socket comes up: the room is read once as it joins, the channel carries it from there,
     // and the polling stops.
+    // (A broadcast heard on it ends the safety read too.)
     await live.socket.subscribed();
     live.socket.emit("SUBSCRIBED");
+    await vi.advanceTimersByTimeAsync(1);
+    live.socket.broadcast(stateRow({ status: "running", item_position: 2, version: 1 }));
     await vi.advanceTimersByTimeAsync(VIEW_POLL_MS * 5);
     expect(live.asks()).toBe(4);
   });
@@ -1138,7 +1290,8 @@ describe("a phone whose socket never opens (campus Wi-Fi that filters WebSockets
 
     await vi.advanceTimersByTimeAsync(VIEW_POLL_MS);
     expect(live.recorded.views.at(-1)?.state).toMatchObject({ position: 1 });
-    // Then stops: the socket is live and the room has been read.
+    // Then stops: the socket is live, the room has been read and a broadcast has been heard.
+    live.socket.broadcast(stateRow({ version: 1 }));
     const asked = live.asks();
     await vi.advanceTimersByTimeAsync(VIEW_POLL_MS * 5);
     expect(live.asks()).toBe(asked);

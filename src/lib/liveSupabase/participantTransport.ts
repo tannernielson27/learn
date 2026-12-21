@@ -196,6 +196,15 @@ export const VIEW_RETRY_WAITS_MS: readonly number[] = [400, 800, 1600];
 export const VIEW_POLL_MS = 4_000;
 
 /**
+ * How often a phone whose socket is live, but which has heard no state broadcast since it last
+ * joined, reads the room anyway, before jitter (×0.875–1.125). A safety net (compute pass 2026-12):
+ * a database without the broadcast trigger, a send that fails or a delivery outage must not leave a
+ * screen on a room that has moved on. The first broadcast heard ends it, so it costs nothing once
+ * the pipeline is proven; about three reads a minute while it runs.
+ */
+export const SAFETY_READ_MS = 20_000;
+
+/**
  * The waits before asking again for a move whose read did not get through, before jitter (each is
  * scaled by 0.5–1.5): 2 s, then doubling, never more than 16 s, until a read gets through.
  */
@@ -389,6 +398,16 @@ export function createSupabaseParticipant(
   let refused = false;
   /** The next HTTP read while the socket is not live (see `schedulePoll`). */
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The next safety read while the socket is live and no broadcast has come (see `scheduleSafety`). */
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Whether a state broadcast has been heard since the channel last joined (see `scheduleSafety`). */
+  let heardBroadcast = false;
+  /**
+   * How many reads had been sent when a state message was last shown straight from the broadcast
+   * (compute pass 2026-12). A read sent no later than that saw the room before the write the
+   * message carries, so it must not put that older room back when it lands.
+   */
+  let appliedAfter = 0;
   /** Whether `keepAsking` is running. */
   let asking = false;
   /**
@@ -518,6 +537,8 @@ export function createSupabaseParticipant(
     announcePacedReveals(payload.set);
 
     if (payload.state.status === "ended") finish();
+    // The first room held on a live channel that has heard no broadcast yet starts the safety read.
+    else scheduleSafety();
 
     if (payload.revealed === null) {
       announcedReveal = null;
@@ -567,7 +588,7 @@ export function createSupabaseParticipant(
    */
   async function readView(
     waits?: readonly number[],
-  ): Promise<{ payload: ParticipantViewPayload; newest: boolean }> {
+  ): Promise<{ payload: ParticipantViewPayload; newest: boolean; stale: boolean }> {
     let sent = 0;
     const payload = await requestView(() => {
       readsSent += 1;
@@ -575,7 +596,8 @@ export function createSupabaseParticipant(
     }, waits);
     const newest = sent > newestShown;
     if (newest) newestShown = sent;
-    return { payload, newest };
+    // Sent before a broadcast that was shown from the message itself: older than the screen.
+    return { payload, newest, stale: sent <= appliedAfter };
   }
 
   /**
@@ -590,14 +612,14 @@ export function createSupabaseParticipant(
     if (gone || me === null) return;
     // An end is final: no read starts after it.
     if (gone || finished || me === null) return;
-    const { payload, newest } = await readView(waits);
+    const { payload, newest, stale } = await readView(waits);
     if (gone || mine !== generation) return;
     if (finished) {
       lateReveal(payload, newest);
       return;
     }
     noteCount(countFrom(payload.count), "view");
-    if (!newest) return;
+    if (!newest || stale) return;
     if (quiet && held !== null && sameView(held, payload)) {
       held = payload;
       return;
@@ -642,6 +664,7 @@ export function createSupabaseParticipant(
     // view has no item, no answer and no key in it: the end screen is drawn from what this phone
     // already holds, so it is shown from the message, as a pause is.
     if (next !== null && standing !== null && next.status === "ended") {
+      appliedAfter = readsSent;
       announce(restated(standing, next));
       return;
     }
@@ -651,6 +674,8 @@ export function createSupabaseParticipant(
       next.position === standing.state.position &&
       next.reveal === standing.state.reveal
     ) {
+      // Shown from the message: a read already on its way saw the room before this write.
+      appliedAfter = readsSent;
       const view = restated(standing, next);
       // A row that changed nothing but the count (#426): the screen has nothing to draw anew.
       if (sameView(standing, view)) return;
@@ -735,9 +760,49 @@ export function createSupabaseParticipant(
   }
 
   function stopPolling(): void {
+    stopSafety();
     if (pollTimer === null) return;
     clearTimeout(pollTimer);
     pollTimer = null;
+  }
+
+  /**
+   * Whether the safety read is owed: the socket is live, a room is held, and no state broadcast has
+   * been heard since the channel last joined. Never after the end, a refusal or a leave.
+   */
+  function safetyWanted(): boolean {
+    if (gone || refused || finished || me === null) return false;
+    if (held === null || held.state.status === "ended") return false;
+    return socket === "live" && !heardBroadcast;
+  }
+
+  /**
+   * Reads the room every `SAFETY_READ_MS` or so while `safetyWanted` says (compute pass 2026-12).
+   * The broadcast is the only thing that moves a live phone, so a phone that never hears one would
+   * otherwise sit on the room it read at the join. Each read is quiet: a room that has not moved
+   * repaints nothing.
+   */
+  function scheduleSafety(): void {
+    if (safetyTimer !== null || !safetyWanted()) return;
+    const mine = generation;
+    safetyTimer = setTimeout(
+      () => {
+        safetyTimer = null;
+        if (mine !== generation || !safetyWanted()) return;
+        void refresh(true, [])
+          .catch(() => {})
+          .finally(() => {
+            if (mine === generation) scheduleSafety();
+          });
+      },
+      SAFETY_READ_MS * (0.875 + 0.25 * random()),
+    );
+  }
+
+  function stopSafety(): void {
+    if (safetyTimer === null) return;
+    clearTimeout(safetyTimer);
+    safetyTimer = null;
   }
 
   /**
@@ -808,6 +873,9 @@ export function createSupabaseParticipant(
      */
     opened.on("broadcast", { event: LIVE_STATE_EVENT }, (message: { payload?: unknown }) => {
       if (gone || finished) return;
+      // The pipeline works on this connection: the safety read is not needed until a rejoin.
+      heardBroadcast = true;
+      stopSafety();
       if (!order.take(message.payload)) return;
       onStateMessage(message.payload);
     });
@@ -852,6 +920,9 @@ export function createSupabaseParticipant(
         if (gone || refused || finished) return;
         if (status === "SUBSCRIBED") {
           const opening = !settled;
+          // A new connection: whether broadcasts reach it is to be heard again.
+          heardBroadcast = false;
+          stopSafety();
           /**
            * One read of the room, as soon as the channel has joined: on the first join and on every
            * rejoin (#193, compute pass 2026-12). A broadcast is delivered from the moment the
@@ -870,6 +941,7 @@ export function createSupabaseParticipant(
             viaHttp = false;
             failedReads = 0;
             notifyConnection("live", !opening);
+            scheduleSafety();
             // A rejoined channel carries none of the presence the old one held either, which is
             // why `track` above runs on every subscribe and not only the first.
             answerEntry();
@@ -914,6 +986,7 @@ export function createSupabaseParticipant(
     gone = false;
     finished = false;
     order.reset();
+    heardBroadcast = false;
     announcedReveal = null;
     announcedPaced = new Set();
     held = null;
@@ -938,11 +1011,11 @@ export function createSupabaseParticipant(
    * the subscription came up while this one was in flight (#193) — that one is the room.
    */
   async function readAndAnnounce(mine: number): Promise<StudentView> {
-    const { payload, newest } = await readView();
+    const { payload, newest, stale } = await readView();
     if (gone || mine !== generation) throw new LiveSessionError("not_joined");
     noteCount(countFrom(payload.count), "view");
     if (finished && held !== null) return studentView(held);
-    if (newest || held === null) {
+    if ((newest && !stale) || held === null) {
       announce(payload);
       return studentView(payload);
     }

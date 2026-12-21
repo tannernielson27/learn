@@ -10,7 +10,7 @@
 -- Runs with `pnpm exec supabase test db`. Uses its own fixture ids so it never counts the seed's.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(43);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures, as the superuser
@@ -112,6 +112,15 @@ select throws_ok(
   '42501', null,
   'a participant may not broadcast, even in their own room'
 );
+-- Nobody but the database sends the room's state (20261215030000_live_state_broadcast.sql): a
+-- phone that could would move every screen in the room.
+select throws_ok(
+  $$ insert into realtime.messages (topic, extension, event, payload, private)
+     values ('live:00000000-0000-0000-0000-0000001490a1', 'broadcast', 'state',
+             '{"status":"ended","version":9223372036854775807}', true) $$,
+  '42501', null,
+  'a participant may not send a state broadcast on their own room''s topic'
+);
 
 select pg_temp.topic('00000000-0000-0000-0000-0000001490b1');
 select is(pg_temp.joinable_here(), 0, 'a participant of A may NOT join B''s channel');
@@ -164,6 +173,20 @@ select throws_ok(
      values ('live:00000000-0000-0000-0000-0000001490b1', 'presence', true) $$,
   '42501', null,
   'a host watches the roster and is never in it'
+);
+select pg_temp.topic('00000000-0000-0000-0000-0000001490a1');
+select throws_ok(
+  $$ insert into realtime.messages (topic, extension, private)
+     values ('live:00000000-0000-0000-0000-0000001490a1', 'broadcast', true) $$,
+  '42501', null,
+  'a host may not broadcast on their own session''s topic'
+);
+select throws_ok(
+  $$ insert into realtime.messages (topic, extension, event, payload, private)
+     values ('live:00000000-0000-0000-0000-0000001490a1', 'broadcast', 'state',
+             '{"status":"ended","version":9223372036854775807}', true) $$,
+  '42501', null,
+  'a host may not send a state broadcast either: only the database does'
 );
 select set_config('realtime.topic', 'live:not-a-uuid', true);
 select lives_ok($$ select pg_temp.visible_here() $$, 'a malformed topic is refused, not an error');
@@ -260,8 +283,10 @@ select is(
   0,
   'and nothing on another session''s topic'
 );
+-- `realtime.send` adds an `id` of its own to the stored payload, so the row is compared without it
+-- and without the order number; the two extra keys are checked on their own below.
 select results_eq(
-  $$ select payload - 'version' from realtime.messages
+  $$ select payload - 'version' - 'id' from realtime.messages
       where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state'
         and payload ->> 'timer_seconds' = '30' $$,
   $$ select to_jsonb(m) from live.session_public_state m
@@ -281,8 +306,18 @@ select is_empty(
       where topic like 'live:00000000-0000-0000-0000-0000001490%' and event = 'state'
         and k not in ('session_id', 'status', 'item_position', 'item_count', 'reveal',
                       'item_ends_at', 'updated_at', 'timer_seconds', 'timer_remaining_ms',
-                      'participant_count', 'version') $$,
-  'the broadcast carries nothing but the public state and its order'
+                      'participant_count', 'version', 'id') $$,
+  'the broadcast carries nothing but the public state, its order and the message id'
+);
+select set_eq(
+  $$ select k from realtime.messages, jsonb_object_keys(payload) k
+      where topic = 'live:00000000-0000-0000-0000-0000001490a1' and event = 'state'
+        and payload ->> 'timer_seconds' = '30'
+     except
+     select jsonb_object_keys(to_jsonb(m)) from live.session_public_state m
+      where m.session_id = '00000000-0000-0000-0000-0000001490a1' $$,
+  array['id', 'version'],
+  'the only keys beyond the public state row are the message id and the order number'
 );
 
 update public.sessions set timer_seconds = 60 where id = '00000000-0000-0000-0000-0000001490a1';

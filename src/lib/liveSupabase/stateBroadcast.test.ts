@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONFORMANCE_CORRECT, CONFORMANCE_ITEMS } from "@/lib/live/roomConformance";
 import type { ItemAggregate, LiveSessionState } from "@/lib/live";
 import type { Database } from "@/lib/supabase/database.types";
-import { createSupabaseHost } from "./hostTransport";
+import { HOST_SAFETY_MS, createSupabaseHost } from "./hostTransport";
 import { createStateOrder, stateVersionOf } from "./participantTransport";
 import { createFakeClient } from "./testing/fakeSupabase";
 import { createFakeRoom, type FakeRoom } from "./testing/supabaseRoom";
@@ -191,6 +191,174 @@ describe("the host's tallies, read with the room", () => {
     hear({ payload: { ...row, status: "running", version: 999 } });
     await live.settle();
     expect(live.stack.roundTrips.slice(from)).toEqual([]);
+  });
+});
+
+/**
+ * A host console on the fake stack whose state broadcasts a test lets through or not: `deaf` is a
+ * database without the trigger, a send that fails, or a delivery outage.
+ */
+function hostWithEars(live: FakeRoom, options: { safetyMs?: number; tallyRetryMs?: number } = {}) {
+  const client = createFakeClient(live.stack, { role: "authenticated", orgId: live.orgId });
+  const ears = { deaf: false };
+  const listening = {
+    ...client,
+    channel(topic: string, given: unknown) {
+      const channel = (
+        client.channel as unknown as (
+          t: string,
+          o: unknown,
+        ) => {
+          on: (type: string, filter: unknown, listener: (message: never) => void) => unknown;
+        }
+      )(topic, given);
+      const on = channel.on.bind(channel);
+      channel.on = (type, filter, listener) => {
+        if (type !== "broadcast") return on(type, filter, listener);
+        return on(type, filter, ((message: never) => {
+          if (!ears.deaf) listener(message);
+        }) as never);
+      };
+      return channel;
+    },
+  } as unknown as SupabaseClient<Database>;
+  const host = createSupabaseHost({
+    client: listening,
+    sessionId: live.sessionId,
+    countRefreshMs: 0,
+    ...options,
+  });
+  return { host, ears };
+}
+
+const sessionReads = (live: FakeRoom, from: number): number =>
+  live.stack.roundTrips.slice(from).filter((label) => label === "select:sessions").length;
+
+/** Moves fake time on, letting the fake stack's microtask deliveries run as it goes. */
+async function pass(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  for (let turn = 0; turn < 20; turn += 1) await vi.advanceTimersByTimeAsync(0);
+}
+
+describe("a live host console that hears no broadcast", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads the room once per cadence while none comes, and lands on a move", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const live = room();
+    const other = live.host();
+    const { host, ears } = hostWithEars(live);
+    ears.deaf = true;
+    const saw: LiveSessionState[] = [];
+    host.onSessionState((view) => saw.push(view.state));
+    const opening = host.open();
+    await pass(0);
+    await opening;
+    await other.open();
+    await pass(0);
+
+    const from = live.stack.roundTrips.length;
+    await other.start();
+    await pass(0);
+    expect(saw).toEqual([]);
+    // Jitter puts each read between 0.875 and 1.125 of the cadence.
+    await pass(HOST_SAFETY_MS * 1.125);
+    expect(saw.at(-1)).toMatchObject({ status: "running", position: 1 });
+    const afterOne = sessionReads(live, from);
+    await pass(HOST_SAFETY_MS * 4);
+    // Four more cadences, four more reads of the session (give or take the jitter at the edge).
+    expect(sessionReads(live, from) - afterOne).toBeGreaterThanOrEqual(3);
+    expect(sessionReads(live, from) - afterOne).toBeLessThanOrEqual(5);
+    await other.close();
+    await host.close();
+  });
+
+  it("reads nothing on that cadence once a broadcast has come, until a rejoin", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const live = room();
+    const { host } = hostWithEars(live);
+    const opening = host.open();
+    await pass(0);
+    await opening;
+    await host.start();
+    await pass(0);
+
+    const from = live.stack.roundTrips.length;
+    await pass(HOST_SAFETY_MS * 10);
+    expect(sessionReads(live, from)).toBe(0);
+    await host.close();
+  });
+
+  it("never reads after the session has ended", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const live = room();
+    const { host, ears } = hostWithEars(live);
+    const opening = host.open();
+    await pass(0);
+    await opening;
+    await host.start();
+    ears.deaf = true;
+    await host.end();
+    await pass(0);
+    const from = live.stack.roundTrips.length;
+    await pass(HOST_SAFETY_MS * 5);
+    expect(sessionReads(live, from)).toBe(0);
+    await host.close();
+  });
+});
+
+describe("a tally read that fails", () => {
+  it("reads the tallies again shortly after, and tells the console what it missed", async () => {
+    const live = room();
+    const { host } = hostWithEars(live, { tallyRetryMs: 5 });
+    const seen: ItemAggregate[] = [];
+    host.onAggregate((aggregate) => seen.push(aggregate));
+    await host.open();
+    await host.start();
+    await live.settle();
+
+    live.stack.unreachable.add("select:session_item_aggregates");
+    await host.advance();
+    await live.settle();
+    expect(seen).toEqual([]);
+
+    live.stack.unreachable.delete("select:session_item_aggregates");
+    await vi.waitFor(() =>
+      expect(seen).toEqual([expect.objectContaining({ position: 1, responded: 0, maxPoints: 1 })]),
+    );
+    await host.close();
+  });
+
+  it("reads them on the next state change when the retry fails too, and tells each once", async () => {
+    const live = room();
+    const { host } = hostWithEars(live, { tallyRetryMs: 1 });
+    const seen: ItemAggregate[] = [];
+    host.onAggregate((aggregate) => seen.push(aggregate));
+    await host.open();
+    await host.start();
+    await live.settle();
+
+    const from = live.stack.roundTrips.length;
+    live.stack.unreachable.add("select:session_item_aggregates");
+    await host.advance();
+    await live.settle();
+    // The retry has been and failed.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await live.settle();
+    const failed = live.stack.roundTrips
+      .slice(from)
+      .filter((label) => label === "select:session_item_aggregates").length;
+    expect(seen).toEqual([]);
+
+    live.stack.unreachable.delete("select:session_item_aggregates");
+    await host.reveal();
+    await live.settle();
+    expect(seen.map((tally) => tally.position)).toEqual([1, 2]);
+    // The state change's read and one retry, not a loop.
+    expect(failed).toBe(2);
+    await host.close();
   });
 });
 

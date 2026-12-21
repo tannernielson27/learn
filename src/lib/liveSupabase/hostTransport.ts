@@ -119,6 +119,10 @@ export interface HostTransportOptions {
    * not up. Injectable for the tests.
    */
   pollMs?: number;
+  /** How often, before jitter, a live console that has heard no broadcast reads the room. */
+  safetyMs?: number;
+  /** How long after a failed read of the tallies the console reads them once more. */
+  tallyRetryMs?: number;
 }
 
 /**
@@ -128,6 +132,19 @@ export interface HostTransportOptions {
  * WebSockets still follows the room.
  */
 export const HOST_POLL_MS = 4_000;
+
+/**
+ * How often a console whose channel is live, but which has heard no state broadcast since it last
+ * joined, reads the room anyway, before jitter (×0.875–1.125). The same safety net a phone has
+ * (`SAFETY_READ_MS`, compute pass 2026-12): the first broadcast heard ends it.
+ */
+export const HOST_SAFETY_MS = 20_000;
+
+/**
+ * How long after a read of the tallies failed the console reads them once more (compute pass
+ * 2026-12). If that fails too, the next read of the room reads them again.
+ */
+export const TALLY_RETRY_MS = 2_000;
 
 /**
  * What a state says about the room, as one string to compare: everything a state row carries but
@@ -187,6 +204,20 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
   /** The next read of the room while the channel is not up (see `schedulePoll`). */
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   const pollMs = options.pollMs ?? HOST_POLL_MS;
+  /** The next safety read while the channel is live and no broadcast has come (`scheduleSafety`). */
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+  const safetyMs = options.safetyMs ?? HOST_SAFETY_MS;
+  /** Whether a state broadcast has been heard since the channel last joined. */
+  let heardBroadcast = false;
+  /**
+   * The tallies are owed (compute pass 2026-12): a read of them failed, so whatever the trigger
+   * wrote since the last read that got through has not been told to `onAggregate` yet. With the
+   * items the failed read would have named them by, and the one retry it gets.
+   */
+  let talliesOwed = false;
+  let owedItems: (Item | null)[] = [];
+  let tallyRetry: ReturnType<typeof setTimeout> | null = null;
+  const tallyRetryMs = options.tallyRetryMs ?? TALLY_RETRY_MS;
   /** The last read of the answers, for the other ask on the same tick to reuse (#197). */
   let lastRead: SharedRead | null = null;
   /** The newest state broadcast taken, so one that arrives late is dropped (compute pass 2026-12). */
@@ -240,6 +271,9 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
    * tallies come with this console's own read of the room (`onStateChanged`).
    */
   channel.on("broadcast", { event: LIVE_STATE_EVENT }, (message: { payload?: unknown }) => {
+    // The pipeline works on this connection: the safety read is not needed until a rejoin.
+    heardBroadcast = true;
+    stopSafety();
     if (!order.take(message.payload)) return;
     const row = publicStateFrom(message.payload);
     if (row !== null && readFacts !== null && roomFacts(row) === readFacts) return;
@@ -279,7 +313,9 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
           const missed = subscribed || failed;
           live = true;
           failed = false;
+          heardBroadcast = false;
           stopPolling();
+          scheduleSafety();
           // Told before the rejoin's re-read below starts, which it does not wait for.
           notifyConnection("connected", subscribed);
           resolve();
@@ -294,6 +330,7 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
         }
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           live = false;
+          stopSafety();
           // A channel that was up is coming back (Realtime retries by itself); one that never was
           // is offline until it does. Nothing is said about the close that `close()` asked for.
           if (!closed) {
@@ -330,6 +367,36 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
     if (pollTimer === null) return;
     clearTimeout(pollTimer);
     pollTimer = null;
+  }
+
+  /**
+   * Reads the room every `safetyMs` or so while the channel is live and has carried no state
+   * broadcast since it joined (compute pass 2026-12). The broadcast is the only thing that tells a
+   * live console another window moved the room, so a console that never hears one would otherwise
+   * sit on the room it last read. Never once the session has ended or the console has closed.
+   */
+  function safetyWanted(): boolean {
+    return !closed && live && !heardBroadcast && state.status !== "ended";
+  }
+
+  function scheduleSafety(): void {
+    if (safetyTimer !== null || !safetyWanted()) return;
+    safetyTimer = setTimeout(
+      () => {
+        safetyTimer = null;
+        if (!safetyWanted()) return;
+        void onStateChanged(true)
+          .catch(() => {})
+          .finally(scheduleSafety);
+      },
+      safetyMs * (0.875 + 0.25 * Math.random()),
+    );
+  }
+
+  function stopSafety(): void {
+    if (safetyTimer === null) return;
+    clearTimeout(safetyTimer);
+    safetyTimer = null;
   }
 
   /** What the console hears about its channel (PLAN D5). Copied first, as for every other set. */
@@ -496,6 +563,44 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
   }
 
   /**
+   * Takes a read of the tally rows on behalf of a state-change read (or its retry) and tells
+   * `onAggregate` about each row written since the last read that got through. A read that failed
+   * leaves the tallies owed: read once more `tallyRetryMs` later (`retry`), and in any case on the
+   * next read of the room, so a tally the trigger wrote is never lost to one failed request.
+   */
+  function takeTallies(rows: AggregateRow[] | null, known: (Item | null)[], retry: boolean): void {
+    if (rows === null) {
+      // The items to name a tally by: those this read knew, and those an earlier failure did.
+      owedItems = talliesOwed ? [...known, ...owedItems] : known;
+      talliesOwed = true;
+      if (retry && tallyRetry === null && !closed) {
+        tallyRetry = setTimeout(() => {
+          tallyRetry = null;
+          void catchUpTallies();
+        }, tallyRetryMs);
+      }
+      return;
+    }
+    const names = talliesOwed ? [...known, ...owedItems] : known;
+    talliesOwed = false;
+    owedItems = [];
+    for (const row of newTallies(rows)) {
+      const aggregate = toAggregate(row, names);
+      // Copied before dispatch: a listener may close the console, which clears these sets, and
+      // mutating a Set mid-iteration silently drops whoever had not been reached yet.
+      for (const listener of [...aggregates]) listener(aggregate);
+    }
+  }
+
+  /** The one retry of a failed tally read. A failure here waits for the next read of the room. */
+  async function catchUpTallies(): Promise<void> {
+    if (closed || !talliesOwed) return;
+    const rows = await readTallies();
+    if (closed) return;
+    takeTallies(rows, [current], false);
+  }
+
+  /**
    * Reads the room and tells the console. `quiet`: only if it differs from what was last shown.
    *
    * The tally rows are read beside the item (compute pass 2026-12). The trigger writes them only in
@@ -512,17 +617,16 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       // The session was deleted out from under the console. There is nothing to report a move to.
       return;
     }
-    if (quiet && readFacts !== null && roomFacts(state) === readFacts) return;
+    if (quiet && readFacts !== null && roomFacts(state) === readFacts) {
+      // The room has not moved, but tallies a failed read left owed are read with it.
+      if (talliesOwed) await catchUpTallies();
+      return;
+    }
     const [item, rows] = await Promise.all([loadItem(), readTallies()]);
     current = item;
     if (closed) return;
     readFacts = roomFacts(state);
-    for (const row of newTallies(rows)) {
-      const aggregate = toAggregate(row, [current, left]);
-      // Copied before dispatch: a listener may close the console, which clears these sets, and
-      // mutating a Set mid-iteration silently drops whoever had not been reached yet.
-      for (const listener of [...aggregates]) listener(aggregate);
-    }
+    takeTallies(rows, [current, left], true);
     const view: SessionView<Item> = { state, item: current };
     for (const listener of [...views]) listener(view);
   }
@@ -750,6 +854,9 @@ export function createSupabaseHost(options: HostTransportOptions): LiveHostTrans
       if (closed) return;
       closed = true;
       stopPolling();
+      stopSafety();
+      if (tallyRetry !== null) clearTimeout(tallyRetry);
+      tallyRetry = null;
       counting.stop();
       views.clear();
       presence.clear();

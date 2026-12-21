@@ -66,6 +66,11 @@ function countFrames(client, topic, frames) {
   });
 }
 
+/** What a move changes about the room, as one string to compare. */
+function roomFacts(state) {
+  return JSON.stringify([state?.status, state?.position ?? null, state?.reveal ?? null]);
+}
+
 export function createParticipant({ displayName, options, rng, events }) {
   const { base } = options;
   let cookie = null;
@@ -80,6 +85,11 @@ export function createParticipant({ displayName, options, rng, events }) {
   let seen = { position: null, reveal: null };
   /** The newest state broadcast's `version`, so one that arrives late is dropped. */
   let newestVersion = null;
+  /**
+   * The room as this phone's first read of the view found it (`roomFacts`), so a run without
+   * --host can tell afterwards whether the room moved while the phone was in it.
+   */
+  let firstRoom = null;
   /** Item ids already answered or passed, so a second move on the same item is not a second answer. */
   const handled = new Set();
   /** Listener callbacks, and (#426) every frame the socket was sent on its channel, by event. */
@@ -201,6 +211,7 @@ export function createParticipant({ displayName, options, rng, events }) {
     }
     const payload = await response.json();
     const { state, item, answered, revealed } = payload;
+    firstRoom ??= roomFacts(state);
     if (state.status === "ended") ended = true;
     if (state.status === "running" && Array.isArray(payload.set)) {
       if (!state.reveal) void answerSet(payload.set).catch((error) => events.failed(error));
@@ -262,6 +273,26 @@ export function createParticipant({ displayName, options, rng, events }) {
     counts,
     get ended() {
       return ended;
+    },
+    /** The room at this phone's first read of the view, or null before one got through. */
+    get firstRoom() {
+      return firstRoom;
+    },
+
+    /**
+     * The room now, read once over HTTP and acted on by nobody, or null when the read failed: so a
+     * run without --host can tell whether a move happened, and so whether a broadcast was owed.
+     * Not counted in the view timings.
+     */
+    async room() {
+      try {
+        const response = await post(ROUTES.view, {});
+        if (!response.ok) return null;
+        const { state } = await response.json();
+        return roomFacts(state);
+      } catch {
+        return null;
+      }
     },
 
     /** Joins, opens the socket and reads the room once. Resolves to the join's outcome. */
