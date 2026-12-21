@@ -77,11 +77,7 @@ export default async function SignUpPage({ searchParams }: PageProps<"/sign-up">
         </p>
         {/* #522: a teacher deciding whether to sign up can see the price first. */}
         <p className="mt-2 text-sm text-ink-2">
-          <Link
-            prefetch={NO_EMPTY_PREFETCH}
-            href={PRICING_PATH}
-            className={textLinkClasses({ size: "sm" })}
-          >
+          <Link href={PRICING_PATH} className={textLinkClasses({ size: "sm" })}>
             See pricing
           </Link>
         </p>

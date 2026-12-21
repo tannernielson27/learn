@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PRICING_PATH } from "@/lib/site/links";
+import { SignedOutOnly } from "./VisitorEntry";
 import { Wordmark } from "./Wordmark";
 import { NO_EMPTY_PREFETCH } from "@/components/ui/linkPrefetch";
 
@@ -9,8 +10,9 @@ const LINK =
 
 export interface SiteHeaderProps {
   /**
-   * Whether to offer Sign in. The business pages read no session and always do; the landing page
-   * leaves it out for someone already signed in, whose own home is its first action.
+   * Whether to offer Sign in. Inside the landing page's `VisitorEntryProvider` it also goes once
+   * the visitor is known to be signed in, whose own home is then the page's first action; every
+   * other page has no provider and always offers it.
    */
   signIn?: boolean;
 }
@@ -28,16 +30,18 @@ export function SiteHeader({ signIn = true }: SiteHeaderProps) {
         <nav aria-label="Site">
           <ul className="flex items-center gap-1">
             <li>
-              <Link prefetch={NO_EMPTY_PREFETCH} href={PRICING_PATH} className={LINK}>
+              <Link href={PRICING_PATH} className={LINK}>
                 Pricing
               </Link>
             </li>
             {signIn ? (
-              <li>
-                <Link prefetch={NO_EMPTY_PREFETCH} href="/sign-in" className={LINK}>
-                  Sign in
-                </Link>
-              </li>
+              <SignedOutOnly>
+                <li>
+                  <Link prefetch={NO_EMPTY_PREFETCH} href="/sign-in" className={LINK}>
+                    Sign in
+                  </Link>
+                </li>
+              </SignedOutOnly>
             ) : null}
           </ul>
         </nav>
