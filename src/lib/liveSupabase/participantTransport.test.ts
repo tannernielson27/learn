@@ -4,6 +4,7 @@ import { NO_TIMER, type LiveSessionState } from "@/lib/live";
 import type { Database } from "@/lib/supabase/database.types";
 import {
   REFRESH_BACKOFF_CAP_MS,
+  REJOIN_READ_WAIT_MS,
   VIEW_POLL_MS,
   WAKE_GAP_MS,
   createSupabaseParticipant,
@@ -553,6 +554,243 @@ describe("a move made while the subscription was coming up (#193)", () => {
     live.socket.confirm();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(live.asks()).toBe(1);
+  });
+});
+
+describe("view calls per rejoin (compute pass 2026-12)", () => {
+  const RUNNING = {
+    ...LOBBY,
+    state: at({ status: "running", position: 1, itemCount: 2, reveal: false }),
+  };
+
+  it("reads the room once per rejoin: when its subscription is back, not before as well", async () => {
+    const live = phone([LOBBY, LOBBY, RUNNING]);
+    await live.enter();
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(2));
+
+    live.socket.emit("CHANNEL_ERROR");
+    live.socket.emit("SUBSCRIBED");
+    await vi.waitFor(() =>
+      expect(live.recorded.connections.at(-1)).toEqual({ status: "live", rejoined: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Nothing yet: a read now could land before the subscription behind it is back (#193).
+    expect(live.asks()).toBe(2);
+
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(live.asks() - 2).toBe(1);
+  });
+
+  it("still reads once on a rejoin whose subscription could not come back", async () => {
+    const live = phone([LOBBY, LOBBY, RUNNING]);
+    await live.enter();
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(2));
+
+    live.socket.emit("CHANNEL_ERROR");
+    live.socket.emit("SUBSCRIBED");
+    live.socket.confirm({ ...POSTGRES_READY, status: "error", message: "Error 401" });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks()).toBe(3);
+  });
+
+  it("reads anyway when Realtime does not say its subscription is back after a rejoin", async () => {
+    // The HTTP poll a dropped socket starts lands at the very end of its first period, well after
+    // the fallback, so the one read counted below is the fallback's.
+    const live = phone([LOBBY, LOBBY, RUNNING], undefined, { random: () => 0.999 });
+    await live.enter();
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(2));
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      // Stepped by hand: `vi.waitFor` would move the faked clock itself.
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS - 1);
+      expect(live.recorded.connections.at(-1)).toEqual({ status: "live", rejoined: true });
+      expect(live.asks()).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks()).toBe(3);
+  });
+
+  it("reads at once on a rejoin when Realtime has never said its subscription is up", async () => {
+    const live = phone([LOBBY, RUNNING]);
+    await live.enter();
+    live.socket.emit("CHANNEL_ERROR");
+    live.socket.emit("SUBSCRIBED");
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks()).toBe(2);
+  });
+});
+
+describe("the rejoin's wait for its subscription (compute pass 2026-12)", () => {
+  const RUNNING = {
+    ...LOBBY,
+    state: at({ status: "running", position: 1, itemCount: 2, reveal: false }),
+  };
+
+  /**
+   * A phone that has heard Realtime say its subscription is up, so a rejoin waits for that word.
+   * The HTTP poll a dropped socket starts lands at the very end of its first period, well after
+   * the wait, so every read counted is the rejoin's.
+   */
+  async function upPhone(tokens?: ReturnType<typeof refusableTokens>) {
+    const live = phone([LOBBY, LOBBY, RUNNING], tokens, { random: () => 0.999 });
+    await live.enter();
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(2));
+    return live;
+  }
+
+  /** Runs `steps` on a faked clock, stepped by hand: `vi.waitFor` would move it itself. */
+  async function onTheClock(steps: () => Promise<void>): Promise<void> {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await steps();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("reads once when the subscription says it is back before `SUBSCRIBED` does", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.confirm();
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS + 1);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks() - 2).toBe(1);
+  });
+
+  it("still reads once when the subscription says it failed before `SUBSCRIBED` does", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.confirm({ ...POSTGRES_READY, status: "error", message: "Error 401" });
+      live.socket.emit("SUBSCRIBED");
+      // Nothing was read at the failure, so the rejoin still owes its read: the wait pays it.
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS + 1);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks() - 2).toBe(1);
+  });
+
+  it("reads once for a reconnect that drops again during the wait", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS - 1_000);
+      live.socket.emit("TIMED_OUT");
+      live.socket.emit("SUBSCRIBED");
+      // The first wait would have run out here; it was given up with its socket.
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(live.asks()).toBe(2);
+      live.socket.confirm();
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks() - 2).toBe(1);
+  });
+
+  it("reads nothing once the phone leaves during the wait", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await live.transport.leave();
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    expect(live.asks()).toBe(2);
+  });
+
+  it("reads nothing once the server refuses the phone during the wait", async () => {
+    const tokens = refusableTokens();
+    const live = await upPhone(tokens);
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(1_000);
+      tokens.refuse("signed_out");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    expect(live.asks()).toBe(2);
+  });
+
+  it("still reads, quietly, for a word from Realtime that comes after the wait ran out", async () => {
+    const live = await upPhone();
+    await onTheClock(async () => {
+      live.socket.emit("CHANNEL_ERROR");
+      live.socket.emit("SUBSCRIBED");
+      await vi.advanceTimersByTimeAsync(REJOIN_READ_WAIT_MS);
+    });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ position: 1 }));
+    expect(live.asks()).toBe(3);
+    const shown = live.recorded.views.length;
+
+    // The fallback may have read before the subscription was back (#193): this read looks again.
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(4));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The room had not moved, so the screen is not drawn again.
+    expect(live.recorded.views.length).toBe(shown);
+  });
+});
+
+describe("a phone once the session has ended (compute pass 2026-12)", () => {
+  const REVEALED = {
+    ...LOBBY,
+    state: at({ status: "running", position: 1, itemCount: 2, reveal: true }),
+  };
+
+  it("takes the end from the message, with no view call, and closes its channel", async () => {
+    const live = phone([REVEALED]);
+    await live.enter();
+    live.socket.confirm();
+    await vi.waitFor(() => expect(live.asks()).toBe(2));
+
+    // The end resets the reveal (`20261024000000_class_live_sessions.sql`): not a key to fetch.
+    live.socket.deliver({ new: stateRow({ status: "ended", reveal: false }) });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ status: "ended" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(live.asks()).toBe(2);
+    expect(live.socket.client.removeChannel).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes its channel when a read says the session has ended", async () => {
+    const ENDED = {
+      ...LOBBY,
+      state: at({ status: "ended", position: 1, itemCount: 2, reveal: false }),
+    };
+    const live = phone([ENDED]);
+    await live.enter();
+    await vi.waitFor(() => expect(live.socket.client.removeChannel).toHaveBeenCalledTimes(1));
+    // Its own close is not the room going away: nobody is told it is reconnecting.
+    live.socket.emit("CLOSED");
+    expect(live.recorded.connections.map((entry) => entry.status)).not.toContain("reconnecting");
+  });
+
+  it("asks nothing more once ended: no wake read, no subscription read", async () => {
+    const live = phone([REVEALED]);
+    await live.enter();
+    live.socket.deliver({ new: stateRow({ status: "ended", reveal: false }) });
+    await vi.waitFor(() => expect(live.recorded.states.at(-1)).toMatchObject({ status: "ended" }));
+    const asked = live.asks();
+    live.transport.wake();
+    live.socket.confirm();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(live.asks()).toBe(asked);
   });
 });
 

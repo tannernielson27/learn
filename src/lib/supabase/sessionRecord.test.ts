@@ -113,6 +113,58 @@ describe("readCachedSessionRecord (#335)", () => {
   });
 });
 
+describe("readCachedSessionRecord on a cold instance (compute pass 2026-12)", () => {
+  it("reads once for 50 first calls made at the same time", async () => {
+    const fake = fakeRow({ data: { patient_record: sampleEhr }, error: null });
+
+    const reads = await Promise.all(
+      Array.from({ length: 50 }, () => readCachedSessionRecord(fake.client, SESSION)),
+    );
+
+    expect(fake.from).toHaveBeenCalledTimes(1);
+    for (const read of reads) expect(read).toMatchObject({ ok: true, record: sampleEhr });
+  });
+
+  it("does not keep a read that rejected: the next call reads again", async () => {
+    const fake = fakeRow({ data: { patient_record: sampleEhr }, error: null });
+    const maybeSingle = vi
+      .fn<() => Promise<Reply>>()
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValue({ data: { patient_record: sampleEhr }, error: null });
+    fake.eq.mockImplementation(() => ({ maybeSingle }) as never);
+
+    const first = await Promise.allSettled([
+      readCachedSessionRecord(fake.client, SESSION),
+      readCachedSessionRecord(fake.client, SESSION),
+    ]);
+    expect(first.map((each) => each.status)).toEqual(["rejected", "rejected"]);
+    expect(fake.from).toHaveBeenCalledTimes(1);
+
+    expect(await readCachedSessionRecord(fake.client, SESSION)).toMatchObject({ ok: true });
+    expect(fake.from).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not keep a failed read or a missing row once it has answered", async () => {
+    const failed = fakeRow({ data: null, error: { code: "08006" } });
+    await Promise.all([
+      readCachedSessionRecord(failed.client, SESSION),
+      readCachedSessionRecord(failed.client, SESSION),
+    ]);
+    expect(failed.from).toHaveBeenCalledTimes(1);
+    await readCachedSessionRecord(failed.client, SESSION);
+    expect(failed.from).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets a read in flight along with the records", async () => {
+    const fake = fakeRow({ data: { patient_record: sampleEhr }, error: null });
+    const pending = readCachedSessionRecord(fake.client, SESSION);
+    forgetSessionRecords();
+    await readCachedSessionRecord(fake.client, SESSION);
+    await pending;
+    expect(fake.from).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("readSessionRecords (#469)", () => {
   const CASE = "00000000-0000-4000-8000-0000000000c1";
   const stored = {
