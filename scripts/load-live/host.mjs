@@ -12,6 +12,9 @@
 // `COUNT_REFRESH_MS` with one more report at the end of a burst (`src/lib/liveSupabase/
 // countRefresh.ts`). That is what keeps the phones' count fresh, and its rows are part of what a
 // phone is sent, so a run without it would undercount the after.
+//
+// Compute pass 2026-12: its channel also listens for the `state` broadcast, as the console does
+// (`hostTransport.ts`), and counts what it hears; the run fails if it hears none.
 
 import { createClient } from "@supabase/supabase-js";
 
@@ -33,11 +36,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const COUNT_REFRESH_MS = 3000;
 
 /**
- * The console's roster and count report (#426), said again for a script that cannot import the
- * app's TypeScript: a change in the roster's size is reported at once after a quiet spell, and
- * changes inside the interval are caught by one more report at its end, with the size by then.
+ * The console's channel, said again for a script that cannot import the app's TypeScript. It
+ * counts the `state` broadcasts it hears (compute pass 2026-12). With `roster`, it also watches
+ * Presence and reports the roster's size (#426): a change in the size is reported at once after a
+ * quiet spell, and changes inside the interval are caught by one more report at its end, with the
+ * size by then.
  */
-async function watchRoster(client, sessionId) {
+async function watchRoom(client, sessionId, { roster }) {
   let present = 0;
   let reported = null;
   let lastAsked = Number.NEGATIVE_INFINITY;
@@ -54,25 +59,36 @@ async function watchRoster(client, sessionId) {
   };
   await client.realtime.setAuth();
   const channel = client.channel(`live:${sessionId}`, { config: { private: true } });
-  channel.on("presence", { event: "sync" }, () => {
-    const ids = new Set();
-    for (const entries of Object.values(channel.presenceState())) {
-      for (const entry of entries) {
-        if (typeof entry?.participantId === "string") ids.add(entry.participantId);
-      }
-    }
-    present = ids.size;
-    if (present === reported || waiting !== null) return;
-    const wait = lastAsked + COUNT_REFRESH_MS - Date.now();
-    if (wait <= 0) ask();
-    else waiting = setTimeout(ask, wait);
+  const heard = { state: 0 };
+  channel.on("broadcast", { event: "state" }, () => {
+    heard.state += 1;
   });
+  if (roster) watchPresence();
   channel.subscribe();
-  return async () => {
-    stopped = true;
-    if (waiting !== null) clearTimeout(waiting);
-    await client.removeChannel(channel);
+  return {
+    heard,
+    async stop() {
+      stopped = true;
+      if (waiting !== null) clearTimeout(waiting);
+      await client.removeChannel(channel);
+    },
   };
+
+  function watchPresence() {
+    channel.on("presence", { event: "sync" }, () => {
+      const ids = new Set();
+      for (const entries of Object.values(channel.presenceState())) {
+        for (const entry of entries) {
+          if (typeof entry?.participantId === "string") ids.add(entry.participantId);
+        }
+      }
+      present = ids.size;
+      if (present === reported || waiting !== null) return;
+      const wait = lastAsked + COUNT_REFRESH_MS - Date.now();
+      if (wait <= 0) ask();
+      else waiting = setTimeout(ask, wait);
+    });
+  }
 }
 
 export async function openHostedSession({ options, credentials }) {
@@ -96,7 +112,8 @@ export async function openHostedSession({ options, credentials }) {
   const read = await client.from("sessions").select("code, item_set").eq("id", sessionId).single();
   if (read.error) throw new Error("The new session could not be read back.");
 
-  const stopWatching = options.studentPresence ? null : await watchRoster(client, sessionId);
+  // The roster is watched and its size reported only when phones do not read Presence themselves.
+  const watching = await watchRoom(client, sessionId, { roster: !options.studentPresence });
 
   async function set(fields) {
     const { error } = await client.from("sessions").update(fields).eq("id", sessionId);
@@ -107,16 +124,20 @@ export async function openHostedSession({ options, credentials }) {
     sessionId,
     code: read.data.code,
     itemCount: read.data.item_set.length,
+    /** How many `state` broadcasts the host's channel has heard. */
+    get stateHeard() {
+      return watching.heard.state;
+    },
 
     /**
      * Opens each item, waits until `settled(position)` says every participant has answered or
      * passed (or the step times out), reveals, and moves on. Reports each step as it goes.
      */
     async run({ settled, expected, onStep, stopped = () => false }) {
-      // A person at the console looks at the roster before pressing Start. Starting the instant
-      // the last phone subscribes may race that phone's `postgres_changes` registration, which
-      // Realtime completes a moment after SUBSCRIBED; #187's first run lost its first step that
-      // way once, and it was not reproduced after. See docs/load-testing.md.
+      // A person at the console looks at the roster before pressing Start. #187's first run lost
+      // its first step once when Start raced the last phone's `postgres_changes` registration;
+      // phones now hear a broadcast and read the room once they have joined, but the pause is
+      // what a person does anyway. See docs/load-testing.md.
       await sleep(options.lobbyMs);
       if (options.paced) return this.runPaced({ settled, expected, onStep, stopped });
       for (let position = 1; position <= this.itemCount && !stopped(); position += 1) {
@@ -165,7 +186,7 @@ export async function openHostedSession({ options, credentials }) {
     },
 
     async end() {
-      await stopWatching?.();
+      await watching.stop();
       await client.rpc("end_session", { target: sessionId });
       await client.auth.signOut();
     },

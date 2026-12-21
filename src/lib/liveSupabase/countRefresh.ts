@@ -2,7 +2,7 @@
  * When the host's console tells the database how many students are in the room (#426).
  *
  * Phones no longer receive Presence. "12 in this session" comes from `participant_count` on
- * `live.session_public_state`, which every phone already hears by `postgres_changes`. Only the
+ * `live.session_public_state`, which every phone already hears by its state broadcast. Only the
  * host's console still receives Presence, so only it knows who is here now and who has left; it
  * reports the size of its roster with `refresh_participant_count`. Someone who has left is not
  * counted (owner decision, 2026-10-21).

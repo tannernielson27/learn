@@ -109,7 +109,7 @@ describe("what reaches a phone in a student-paced room", () => {
 });
 
 describe("the free-tier budget in a student-paced room (ADR 0002)", () => {
-  it("costs five messages for sixty participants answering twenty items", async () => {
+  it("costs three messages for sixty participants answering twenty items", async () => {
     const items: Item[] = Array.from({ length: 20 }, (_, index) => ({
       ...FIRST,
       id: `${FIRST.id}_${index + 1}`,
@@ -145,7 +145,8 @@ describe("the free-tier budget in a student-paced room (ADR 0002)", () => {
     await host.end();
     await live.settle();
     expect(live.stack.responses).toHaveLength(1_200);
-    // 1 start + (1 state + 1 aggregate) for Show answers + (1 state + 1 aggregate) for the end.
-    expect(live.stack.messagesSent - lobby).toBe(5);
+    // 1 start + 1 for Show answers + 1 for the end: one state broadcast each. The aggregates the
+    // last two write are read by the host's console, not sent (compute pass 2026-12).
+    expect(live.stack.messagesSent - lobby).toBe(3);
   }, 120_000);
 });

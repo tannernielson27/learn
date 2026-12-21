@@ -14,8 +14,9 @@
  * migration says Postgres behaves: the guard trigger refuses an ended row, the mirror trigger
  * writes nothing when nothing participant-visible changed, aggregates are recomputed by the
  * trigger on `sessions` and therefore once per item change, `session_responses` has one row per
- * person per position, and a Realtime message reaches a subscriber only if that subscriber's role
- * could have read the row.
+ * person per position, every write of the public state row is broadcast on the session's private
+ * topic with a growing `version` (`20261215030000_live_state_broadcast.sql`), and a Realtime
+ * message reaches a subscriber only if that subscriber's role could have read it.
  *
  * Deliveries are asynchronous, as they are in production: nothing a write causes has happened when
  * the write resolves. `settle()` is what the suite awaits instead of sprinkling timeouts.
@@ -144,6 +145,12 @@ interface Binding {
   listener: (message: { new: Row; old: Row }) => void;
 }
 
+/** A `broadcast` listener a channel bound, by event. */
+interface BroadcastBinding {
+  event: string;
+  listener: (message: { type: "broadcast"; event: string; payload: Row }) => void;
+}
+
 /** Where each published table actually lives, as the migration puts it. */
 const TABLE_SCHEMA: Record<string, string> = {
   session_public_state: "live",
@@ -200,8 +207,19 @@ export class FakeSupabase {
   readonly publicState: FakePublicStateRow[] = [];
   readonly aggregates: FakeAggregateRow[] = [];
   readonly wire: WireRecord[] = [];
-  /** Every Realtime message the server sent, whoever it reached. The ADR 0002 budget counts these. */
+  /**
+   * Every Realtime message the server sent, whoever it reached. The ADR 0002 budget counts these:
+   * one broadcast per write of a session's public state, and a `postgres_changes` message only
+   * for a change somebody is subscribed to (Realtime sends nobody nothing).
+   */
   messagesSent = 0;
+  /** `private.live_state_broadcast_seq`: the `version` each state broadcast carries. */
+  private stateVersion = 0;
+  /**
+   * `postgres_changes` subscriptions made, by table (compute pass 2026-12): the database polls its
+   * change log for as long as there is one, so the clients make none.
+   */
+  readonly changeSubscriptions: Record<string, number> = {};
   /**
    * A database the scored-reveal migration has not reached yet: `session_responses` has no
    * `reveal` column and `record_session_response` no `scored_reveal` argument, and each says so
@@ -376,6 +394,7 @@ export class FakeSupabase {
     if (index === -1) this.publicState.push(row);
     else this.publicState[index] = row;
     this.publish("session_public_state", row as unknown as Row, null);
+    this.broadcastState(row);
   }
 
   /** `count(*)` over `public.participants` for one session: everyone who has ever joined it. */
@@ -400,6 +419,7 @@ export class FakeSupabase {
     const row: FakePublicStateRow = { ...held, participant_count: inRoom, updated_at: this.now() };
     this.publicState[index] = row;
     this.publish("session_public_state", row as unknown as Row, null);
+    this.broadcastState(row);
   }
 
   /** `private.push_session_aggregates`: advance, reveal and end, in that order, and nothing else. */
@@ -457,22 +477,48 @@ export class FakeSupabase {
   // Realtime
   // -------------------------------------------------------------------------
 
-  /** Sends a change to every subscriber whose role could have read the row, and to nobody else. */
+  /**
+   * Sends a change to every subscriber whose role could have read the row, and to nobody else.
+   * Both tables stay in the publication while old phones may still subscribe (compute pass
+   * 2026-12), so this still runs; with nobody subscribed it sends nothing.
+   */
   private publish(table: string, row: Row, orgId: string | null): void {
     if (!REALTIME_TABLES.has(table)) return;
-    this.messagesSent += 1;
-    // Everything a participant's channel carries, for the payload test to read. The aggregates are
-    // not here because no anonymous subscriber may be sent one; `mayRead` below is that policy.
-    if (table === "session_public_state") {
-      this.record({ kind: "channel", label: "session_public_state", body: JSON.stringify(row) });
-    }
+    let sent = false;
     for (const channel of this.channels) {
       if (!channel.mayRead(table, orgId)) continue;
       for (const binding of channel.bindingsFor(table, row)) {
+        sent = true;
         this.operations += 1;
         queueMicrotask(() => {
           this.operations += 1;
           binding.listener({ new: row, old: {} });
+        });
+      }
+    }
+    if (sent) this.messagesSent += 1;
+  }
+
+  /**
+   * `private.broadcast_public_state`: the row as written, with the next `version`, sent as a
+   * broadcast with event `state` on `live:<session id>` to every socket that got into that room.
+   * The `realtime.messages` select policies decide that at join (`FakeChannel.mayJoin`).
+   */
+  private broadcastState(row: FakePublicStateRow): void {
+    this.stateVersion += 1;
+    const payload: Row = { ...row, version: this.stateVersion };
+    this.messagesSent += 1;
+    // Everything a participant's channel carries, for the payload test to read. The aggregates are
+    // never here: no anonymous socket may be sent one, so they are not on the channel at all.
+    this.record({ kind: "channel", label: "session_public_state", body: JSON.stringify(payload) });
+    const topic = `live:${row.session_id}`;
+    for (const channel of this.channels) {
+      if (channel.topic !== topic || channel.denied) continue;
+      for (const binding of channel.broadcastBindingsFor("state")) {
+        this.operations += 1;
+        queueMicrotask(() => {
+          this.operations += 1;
+          binding.listener({ type: "broadcast", event: "state", payload });
         });
       }
     }
@@ -524,6 +570,7 @@ export class FakeSupabase {
 export class FakeChannel {
   readonly presenceListeners = new Set<() => void>();
   private readonly changeBindings: Binding[] = [];
+  private readonly broadcastBindings: BroadcastBinding[] = [];
 
   constructor(
     readonly topic: string,
@@ -582,24 +629,36 @@ export class FakeChannel {
     );
   }
 
+  broadcastBindingsFor(event: string): BroadcastBinding[] {
+    return this.broadcastBindings.filter((binding) => binding.event === event);
+  }
+
   on(
     type: string,
     options: Record<string, string | undefined>,
     listener: (message: { new: Row; old: Row }) => void,
   ): this {
+    if (type === "broadcast") {
+      this.broadcastBindings.push({
+        event: options.event ?? "",
+        listener: listener as unknown as BroadcastBinding["listener"],
+      });
+      return this;
+    }
     if (type === "presence") {
       this.stack.presenceBindings[this.identity.role] += 1;
       this.presenceListeners.add(() => listener({ new: {}, old: {} }));
       return this;
     }
-    // Realtime's own status messages (#193). This stack delivers a change the moment a channel
-    // has subscribed, so there is no late `postgres_changes` confirmation for it to send.
+    // Realtime's own status messages (#193). Nothing here listens for them any more.
     if (type === "system") return this;
     const filter = options.filter ?? null;
     const parsed = filter === null ? null : /^([a-z_]+)=eq\.(.*)$/.exec(filter);
+    const table = options.table ?? "";
+    this.stack.changeSubscriptions[table] = (this.stack.changeSubscriptions[table] ?? 0) + 1;
     this.changeBindings.push({
       schema: options.schema ?? "public",
-      table: options.table ?? "",
+      table,
       filterColumn: parsed?.[1] ?? null,
       filterValue: parsed?.[2] ?? null,
       listener,

@@ -448,9 +448,10 @@ describe("the free-tier budget (ADR 0002)", () => {
     await live.settle();
 
     expect(live.stack.responses).toHaveLength(1_200);
-    // 1 start + 20 reveals + 19 advances + 1 end, each one state row and — except for the start,
-    // which has no item behind it yet — one aggregate row. Twelve hundred answers added nothing.
-    expect(live.stack.messagesSent - lobby).toBe(1 + 20 * 2 + 19 * 2 + 2);
+    // 1 start + 20 reveals + 19 advances + 1 end, each one state broadcast. The aggregate row each
+    // but the start writes is read by the host's console with the room, not sent (compute pass
+    // 2026-12). Twelve hundred answers added nothing.
+    expect(live.stack.messagesSent - lobby).toBe(1 + 20 + 19 + 1);
     expect(live.stack.aggregates).toHaveLength(20);
   }, 120_000);
 });

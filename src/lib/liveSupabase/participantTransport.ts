@@ -5,10 +5,11 @@
  * A student is not signed in, so this connection has no Postgres identity at all. What it can do
  * is therefore small on purpose:
  *
- *   * **State** arrives as `postgres_changes` on `live.session_public_state`, a four-column
- *     mirror of the session that holds no org, no host, no code and no item ids. The session row
- *     itself stays unreadable to `anon`, as #128 left it. The table is `replica identity full`,
- *     so the whole row is in the message and a pause or a resume costs no request of its own.
+ *   * **State** arrives as a broadcast the database sends on the session's private channel each
+ *     time `live.session_public_state` is written (compute pass 2026-12,
+ *     `20261215030000_live_state_broadcast.sql`): the mirror of the session that holds no org, no
+ *     host, no code and no item ids. The session row itself stays unreadable to `anon`, as #128
+ *     left it. The whole row is in the message, so a pause or a resume costs no request of its own.
  *   * **Presence** is one way: this phone tracks itself, so the host's roster has its name, and it
  *     is sent nobody else's (#426). How many are in the session arrives as a number,
  *     `participant_count` on the same mirror row, and on every read of the view.
@@ -66,7 +67,7 @@ import type { PresenceEntry } from "./presence";
 import type { Database } from "@/lib/supabase/database.types";
 import {
   LIVE_ROUTES,
-  LIVE_SCHEMA,
+  LIVE_STATE_EVENT,
   liveTopic,
   presentRealtimeToken,
   requestTimeout,
@@ -195,6 +196,30 @@ export const VIEW_RETRY_WAITS_MS: readonly number[] = [400, 800, 1600];
 export const VIEW_POLL_MS = 4_000;
 
 /**
+ * How long a phone whose socket is live, but which has heard no state broadcast since it last
+ * joined, waits before each read of the room anyway, before jitter (×0.875–1.125). A safety net
+ * (compute pass 2026-12): a database without the broadcast trigger, a send that fails or a
+ * delivery outage must not leave a screen on a room that has moved on. The first broadcast heard
+ * ends it, so it costs nothing once the pipeline is proven.
+ *
+ * It backs off: 20 s, then 40 s, then 60 s and every 60 s after, starting again at 20 s on each
+ * rejoin. A quiet room that is healthy but has not moved, so has sent no broadcast, costs a phone
+ * about one read a minute (61 in an hour, not 180).
+ */
+export const SAFETY_READ_STEPS_MS: readonly number[] = [20_000, 40_000, 60_000];
+
+/** The first of those waits. */
+export const SAFETY_READ_MS = 20_000;
+
+/**
+ * The wait before the safety read numbered `round` (0 first) on this connection, before jitter:
+ * `base`, twice it, then three times it for good. The host's console steps the same way.
+ */
+export function safetyStep(round: number, base: number = SAFETY_READ_MS): number {
+  return base * Math.min(round + 1, SAFETY_READ_STEPS_MS.length);
+}
+
+/**
  * The waits before asking again for a move whose read did not get through, before jitter (each is
  * scaled by 0.5–1.5): 2 s, then doubling, never more than 16 s, until a read gets through.
  */
@@ -207,13 +232,6 @@ export const REFRESH_BACKOFF_CAP_MS = 16_000;
  * room now.
  */
 export const WAKE_GAP_MS = 1_000;
-
-/**
- * How long a rejoin waits for Realtime to say its subscription is back before it reads the room
- * anyway (compute pass 2026-12). Realtime says so within a moment; this only covers a rejoin where
- * it never does, which would otherwise leave the phone on whatever it missed while down.
- */
-export const REJOIN_READ_WAIT_MS = 3_000;
 
 /** The answers that mean "not now" rather than "no": see `askForView`. */
 const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
@@ -261,23 +279,34 @@ export function countFrom(value: unknown): number | null {
 }
 
 /**
- * Whether a Realtime `system` message says the channel's `postgres_changes` subscription is live
- * (#193). Realtime sends `{ extension: "postgres_changes", status: "ok" }` once it is, and
- * `status: "error"` when it could not be; the second has no move to go and fetch.
+ * The order number a state broadcast carries (`version`, compute pass 2026-12), or null when it
+ * carries none a client can compare: a later write always carries a larger one.
  */
-export function postgresChangesReady(payload: unknown): boolean {
-  return postgresChangesWord(payload) === "ok";
+export function stateVersionOf(payload: unknown): number | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { version } = payload as Record<string, unknown>;
+  return typeof version === "number" && Number.isFinite(version) ? version : null;
 }
 
 /**
- * What a Realtime `system` message says about the channel's `postgres_changes` subscription: up
- * (`"ok"`), could not be set up (`"error"`), or nothing at all about it (null).
+ * Remembers the newest state broadcast taken, and says whether another is newer (compute pass
+ * 2026-12). The database numbers them in the order the row was written, and a message that arrives
+ * after a later one would put an older room back on the screen. One without a number is taken.
  */
-export function postgresChangesWord(payload: unknown): "ok" | "error" | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const { extension, status } = payload as Record<string, unknown>;
-  if (extension !== "postgres_changes") return null;
-  return status === "ok" ? "ok" : status === "error" ? "error" : null;
+export function createStateOrder(): { take(payload: unknown): boolean; reset(): void } {
+  let newest: number | null = null;
+  return {
+    take(payload) {
+      const version = stateVersionOf(payload);
+      if (version === null) return true;
+      if (newest !== null && version <= newest) return false;
+      newest = version;
+      return true;
+    },
+    reset() {
+      newest = null;
+    },
+  };
 }
 
 /**
@@ -384,6 +413,18 @@ export function createSupabaseParticipant(
   let refused = false;
   /** The next HTTP read while the socket is not live (see `schedulePoll`). */
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The next safety read while the socket is live and no broadcast has come (see `scheduleSafety`). */
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Whether a state broadcast has been heard since the channel last joined (see `scheduleSafety`). */
+  let heardBroadcast = false;
+  /** Safety reads sent since the channel last joined: the back-off's step (see `safetyStep`). */
+  let safetyRound = 0;
+  /**
+   * How many reads had been sent when a state message was last shown straight from the broadcast
+   * (compute pass 2026-12). A read sent no later than that saw the room before the write the
+   * message carries, so it must not put that older room back when it lands.
+   */
+  let appliedAfter = 0;
   /** Whether `keepAsking` is running. */
   let asking = false;
   /**
@@ -392,44 +433,8 @@ export function createSupabaseParticipant(
    * (`finish`).
    */
   let finished = false;
-  /**
-   * Whether Realtime has said on this channel how its `postgres_changes` subscription went (#193).
-   * Once it has, a rejoin waits for it to say so again before reading the room (`readOwed`).
-   */
-  let readyHeard = false;
-  /** A rejoin's read of the room, waiting for the subscription behind it to be back. */
-  let readOwed = false;
-  /**
-   * Realtime has said how the subscription went since the channel last went down: a `system`
-   * message that came before `SUBSCRIBED` did. Its read was made then, so the rejoin owes none.
-   */
-  let heardSinceDown = false;
-  /** Reads it anyway if that word never comes (`REJOIN_READ_WAIT_MS`). */
-  let owedTimer: ReturnType<typeof setTimeout> | null = null;
-
-  /** Holds a rejoin's read until the subscription is back, or `REJOIN_READ_WAIT_MS` has passed. */
-  function oweRead(): void {
-    payOwed();
-    readOwed = true;
-    const mine = generation;
-    owedTimer = setTimeout(() => {
-      owedTimer = null;
-      if (!readOwed || gone || refused || finished || mine !== generation) return;
-      readOwed = false;
-      void refresh().catch(askAgainIfUnreachable);
-    }, REJOIN_READ_WAIT_MS);
-  }
-
-  /** Whether a rejoin's read was owed; it is not any more, and its fallback is cancelled. */
-  function payOwed(): boolean {
-    const owed = readOwed;
-    readOwed = false;
-    if (owedTimer !== null) {
-      clearTimeout(owedTimer);
-      owedTimer = null;
-    }
-    return owed;
-  }
+  /** The newest state broadcast taken, so one that arrives late is dropped (compute pass 2026-12). */
+  const order = createStateOrder();
   /** Reads of the view not yet answered, and when one last got through (see `wake`). */
   let readsInFlight = 0;
   let lastReadAt = Number.NEGATIVE_INFINITY;
@@ -549,6 +554,8 @@ export function createSupabaseParticipant(
     announcePacedReveals(payload.set);
 
     if (payload.state.status === "ended") finish();
+    // The first room held on a live channel that has heard no broadcast yet starts the safety read.
+    else scheduleSafety();
 
     if (payload.revealed === null) {
       announcedReveal = null;
@@ -568,7 +575,6 @@ export function createSupabaseParticipant(
   function finish(): void {
     if (finished || gone) return;
     finished = true;
-    payOwed();
     stopPolling();
     const open = channel;
     channel = null;
@@ -599,7 +605,7 @@ export function createSupabaseParticipant(
    */
   async function readView(
     waits?: readonly number[],
-  ): Promise<{ payload: ParticipantViewPayload; newest: boolean }> {
+  ): Promise<{ payload: ParticipantViewPayload; newest: boolean; stale: boolean }> {
     let sent = 0;
     const payload = await requestView(() => {
       readsSent += 1;
@@ -607,7 +613,8 @@ export function createSupabaseParticipant(
     }, waits);
     const newest = sent > newestShown;
     if (newest) newestShown = sent;
-    return { payload, newest };
+    // Sent before a broadcast that was shown from the message itself: older than the screen.
+    return { payload, newest, stale: sent <= appliedAfter };
   }
 
   /**
@@ -617,24 +624,38 @@ export function createSupabaseParticipant(
    * have gone undelivered (#193). If the room is exactly where the screen already has it, nothing
    * is announced, so a phone that missed nothing does not repaint.
    */
-  async function refresh(quiet = false, waits?: readonly number[]): Promise<void> {
+  async function refresh(quiet = false, waits?: readonly number[], fresh = false): Promise<void> {
     const mine = generation;
     if (gone || me === null) return;
     // An end is final: no read starts after it.
     if (gone || finished || me === null) return;
-    const { payload, newest } = await readView(waits);
+    const { payload, newest, stale } = await readView(waits);
     if (gone || mine !== generation) return;
     if (finished) {
       lateReveal(payload, newest);
       return;
     }
     noteCount(countFrom(payload.count), "view");
-    if (!newest) return;
+    if (stale) readAfterStale(fresh);
+    if (!newest || stale) return;
     if (quiet && held !== null && sameView(held, payload)) {
       held = payload;
       return;
     }
     announce(payload);
+  }
+
+  /**
+   * A read dropped as stale saw the room before a broadcast that was shown from the message
+   * (compute pass 2026-12). That broadcast is on the screen, but a later one may be lost, and a
+   * live phone that has heard a broadcast makes no safety read; so one fresh read goes out, unless
+   * a read sent after that broadcast is already on its way. Once: a fresh read that is itself
+   * dropped as stale asks for nothing more, so a run of broadcasts cannot make it a loop.
+   */
+  function readAfterStale(fresh: boolean): void {
+    if (fresh || readsSent > appliedAfter) return;
+    if (gone || refused || finished || me === null) return;
+    void refresh(true, undefined, true).catch(askAgainIfUnreachable);
   }
 
   /**
@@ -656,9 +677,9 @@ export function createSupabaseParticipant(
   /**
    * What a state message means, and whether it costs a request.
    *
-   * `replica identity full` puts the whole `session_public_state` row in the message, so a pause,
-   * a resume and an end are already here in full and can be shown with no round trip at all — the
-   * item on the screen has not changed, only what the room is doing with it. A new position or a
+   * The broadcast carries the whole `session_public_state` row, so a pause, a resume and an end
+   * are already here in full and can be shown with no round trip at all — the item on the screen
+   * has not changed, only what the room is doing with it. A new position or a
    * flipped reveal are different: the first is a different item and the second is a key, and both
    * live behind `/api/live/view`, where the server decides what this phone may hold (ADR 0003).
    *
@@ -674,6 +695,7 @@ export function createSupabaseParticipant(
     // view has no item, no answer and no key in it: the end screen is drawn from what this phone
     // already holds, so it is shown from the message, as a pause is.
     if (next !== null && standing !== null && next.status === "ended") {
+      appliedAfter = readsSent;
       announce(restated(standing, next));
       return;
     }
@@ -683,6 +705,8 @@ export function createSupabaseParticipant(
       next.position === standing.state.position &&
       next.reveal === standing.state.reveal
     ) {
+      // Shown from the message: a read already on its way saw the room before this write.
+      appliedAfter = readsSent;
       const view = restated(standing, next);
       // A row that changed nothing but the count (#426): the screen has nothing to draw anew.
       if (sameView(standing, view)) return;
@@ -767,9 +791,51 @@ export function createSupabaseParticipant(
   }
 
   function stopPolling(): void {
+    stopSafety();
     if (pollTimer === null) return;
     clearTimeout(pollTimer);
     pollTimer = null;
+  }
+
+  /**
+   * Whether the safety read is owed: the socket is live, a room is held, and no state broadcast has
+   * been heard since the channel last joined. Never after the end, a refusal or a leave.
+   */
+  function safetyWanted(): boolean {
+    if (gone || refused || finished || me === null) return false;
+    if (held === null || held.state.status === "ended") return false;
+    return socket === "live" && !heardBroadcast;
+  }
+
+  /**
+   * Reads the room on the `SAFETY_READ_STEPS_MS` back-off while `safetyWanted` says (compute pass
+   * 2026-12).
+   * The broadcast is the only thing that moves a live phone, so a phone that never hears one would
+   * otherwise sit on the room it read at the join. Each read is quiet: a room that has not moved
+   * repaints nothing.
+   */
+  function scheduleSafety(): void {
+    if (safetyTimer !== null || !safetyWanted()) return;
+    const mine = generation;
+    safetyTimer = setTimeout(
+      () => {
+        safetyTimer = null;
+        if (mine !== generation || !safetyWanted()) return;
+        safetyRound += 1;
+        void refresh(true, [])
+          .catch(() => {})
+          .finally(() => {
+            if (mine === generation) scheduleSafety();
+          });
+      },
+      safetyStep(safetyRound) * (0.875 + 0.25 * random()),
+    );
+  }
+
+  function stopSafety(): void {
+    if (safetyTimer === null) return;
+    clearTimeout(safetyTimer);
+    safetyTimer = null;
   }
 
   /**
@@ -810,7 +876,6 @@ export function createSupabaseParticipant(
   function refuseForGood(): void {
     if (gone || refused) return;
     refused = true;
-    payOwed();
     stopPolling();
     notifyConnection("refused", false);
     const open = channel;
@@ -833,52 +898,27 @@ export function createSupabaseParticipant(
       config: { private: true, presence: { key: entry.participantId } },
     });
     channel = opened;
-    opened.on(
-      "postgres_changes",
-      {
-        event: "*",
-        // Not `public`: the mirror lives in a schema the Data API does not expose, so a table
-        // `anon` has to be able to read is not a table `anon` can list. See the migration.
-        schema: LIVE_SCHEMA,
-        table: "session_public_state",
-        filter: `session_id=eq.${sessionId}`,
-      },
-      (message: { new: unknown }) => {
-        if (gone) return;
-        onStateMessage(message.new);
-      },
-    );
     /**
-     * The subscription above being live, which is not what `SUBSCRIBED` says (#193).
-     *
-     * `SUBSCRIBED` fires when the channel has joined, and Realtime sets up the replication
-     * subscription behind `postgres_changes` after that; it says so with this `system` message.
-     * A move the host makes in between is written, published, and delivered to nobody — so a phone
-     * that joined in the second the host pressed Start sat on the lobby until the next move. The
-     * entry's own read may well have been answered inside that gap, so once the subscription is
-     * live the phone reads the room once more. It comes again on every rejoin, and so does the read.
+     * The room's state, as the database broadcasts it on every write of the mirror row (compute
+     * pass 2026-12). Not `postgres_changes`: that kept Realtime polling the database's change log
+     * for as long as a class was in the room. The topic is this private channel, which only a phone
+     * whose token names this session may read, the same audience the row's own policy allowed.
      */
-    opened.on("system", {}, (payload: unknown) => {
+    opened.on("broadcast", { event: LIVE_STATE_EVENT }, (message: { payload?: unknown }) => {
       if (gone || finished) return;
-      const word = postgresChangesWord(payload);
-      if (word === null) return;
-      readyHeard = true;
-      // Only "ok" makes the read below when nothing is owed yet. An "error" heard before
-      // `SUBSCRIBED` must leave the rejoin owing its read, or that rejoin would read nothing.
-      if (word === "ok") heardSinceDown = true;
-      const owed = payOwed();
-      // Asked again if it does not get through, as on `SUBSCRIBED`: a move made in the gap is
-      // delivered to nobody, and this read is the only one looking for it. A rejoin's read, held
-      // back until now, is made here either way, and shows what it reads as the rejoin always did.
-      if (word === "ok") void refresh(!owed).catch(askAgainIfUnreachable);
-      else if (owed) void refresh().catch(askAgainIfUnreachable);
+      // The pipeline works on this connection: the safety read is not needed until a rejoin.
+      heardBroadcast = true;
+      stopSafety();
+      if (!order.take(message.payload)) return;
+      onStateMessage(message.payload);
     });
     /*
      * No presence listener, on purpose (#426). Being seen by the host needs only `track` below.
      * Binding a listener is what makes realtime-js join with `presence.enabled` true and so ask
      * Realtime for the room's whole roster and every join and leave after it — on the order of
      * N squared messages as a class gathers, for one number on the waiting screen. That number
-     * now comes from `participant_count` on the mirror row above and from each read of the view.
+     * now comes from `participant_count` on the state broadcast above and from each read of the
+     * view.
      *
      * The client is only half of it. Realtime turns presence on for a socket when it first
      * tracks, whatever it joined with, and then sends it presence wherever the `realtime.messages`
@@ -913,9 +953,20 @@ export function createSupabaseParticipant(
         if (gone || refused || finished) return;
         if (status === "SUBSCRIBED") {
           const opening = !settled;
-          // Owed before `track` is awaited: the `system` message can arrive before it resolves.
-          // Not when Realtime has already said so for this subscription: its read is made.
-          if (!opening && readyHeard && !heardSinceDown) oweRead();
+          // A new connection: whether broadcasts reach it is to be heard again, from 20 s.
+          heardBroadcast = false;
+          safetyRound = 0;
+          stopSafety();
+          /**
+           * One read of the room, as soon as the channel has joined: on the first join and on every
+           * rejoin (#193, compute pass 2026-12). A broadcast is delivered from the moment the
+           * channel is in, but a move made before then — while the socket was down, or between the
+           * entry's own read and this join — was delivered to nobody, and Realtime replays
+           * nothing. On the first join the entry has just read the room, so this one is quiet: a
+           * room that has not moved repaints nothing. A rejoin's read shows what it reads, as it
+           * always has. Asked again if it does not get through: it is the only read looking.
+           */
+          void refresh(opening).catch(askAgainIfUnreachable);
           // `then(..., reject)`, not `.then(...)`: a `track` that rejects — the socket dropping in
           // the moment after it subscribed — would otherwise leave this promise pending for ever.
           void opened.track(entry).then(() => {
@@ -924,23 +975,16 @@ export function createSupabaseParticipant(
             viaHttp = false;
             failedReads = 0;
             notifyConnection("live", !opening);
+            scheduleSafety();
             // A rejoined channel carries none of the presence the old one held either, which is
             // why `track` above runs on every subscribe and not only the first.
-            //
-            // One read per rejoin (compute pass 2026-12). Realtime replays nothing, so the room is
-            // read again — but a read made now can land before the subscription behind the
-            // channel is back, and then the `system` message's own read was needed as well. Where
-            // Realtime has been heard to send that message, the read waits for it and is made
-            // once; where it never has, it is made now, as before.
-            if (!answerEntry() && !readyHeard) void refresh().catch(askAgainIfUnreachable);
+            answerEntry();
           }, answerEntry);
           return;
         }
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           const was = socket;
           socket = "down";
-          heardSinceDown = false;
-          payOwed();
           // A socket that was carrying the room until now: HTTP has to show it can before the
           // screen is told the room is reachable again.
           if (was === "live") viaHttp = false;
@@ -975,9 +1019,8 @@ export function createSupabaseParticipant(
     me = identity;
     gone = false;
     finished = false;
-    readyHeard = false;
-    heardSinceDown = false;
-    payOwed();
+    order.reset();
+    heardBroadcast = false;
     announcedReveal = null;
     announcedPaced = new Set();
     held = null;
@@ -1002,14 +1045,15 @@ export function createSupabaseParticipant(
    * the subscription came up while this one was in flight (#193) — that one is the room.
    */
   async function readAndAnnounce(mine: number): Promise<StudentView> {
-    const { payload, newest } = await readView();
+    const { payload, newest, stale } = await readView();
     if (gone || mine !== generation) throw new LiveSessionError("not_joined");
     noteCount(countFrom(payload.count), "view");
     if (finished && held !== null) return studentView(held);
-    if (newest || held === null) {
+    if ((newest && !stale) || held === null) {
       announce(payload);
       return studentView(payload);
     }
+    if (stale) readAfterStale(false);
     return studentView(held);
   }
 
@@ -1082,7 +1126,7 @@ export function createSupabaseParticipant(
       generation += 1;
       gone = true;
       stopPolling();
-      payOwed();
+      order.reset();
       asking = false;
       refused = false;
       socket = "connecting";
