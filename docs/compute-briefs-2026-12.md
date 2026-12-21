@@ -266,3 +266,21 @@ Keep: the 2.5 s pause, save at once on a move, the status states and their order
 Tests first, with fake timers: a leave while an ordinary save is in flight (one request at a time for that question, the newer value follows, a failed older send is not put back); a leave while offline (the prompt shows, the answers stay unsaved and are retried on return); several large answers on leave stay under the keepalive budget; a keepalive that never settles does not hang a submit; a rate-limited save retries.
 
 Report in under 200 words: head sha, what changed, the rate-limit finding, anything you could not verify.
+
+## B7b: fix-up for the broadcast pull request (#734)
+
+Check out the existing branch `perf/live-state-broadcast` (do not branch from `main`). Add one new commit and push without force. Two reviewers and CI found the points below.
+
+1. **A client that hears no broadcast must not sit on a stale screen.** If broadcasts never arrive (new code against a database without the trigger, a send that fails, a delivery outage), a phone reads the room once at `SUBSCRIBED` and then nothing reads it again: `pollWanted()` is false while the socket is live and a room is held (`participantTransport.ts`, around line 740). The host console is the same: `schedulePoll` runs only while the channel is down (`hostTransport.ts`, around line 311). Add a safety net that costs nothing once the pipeline is proven:
+   - While the channel is live and **no state broadcast has been heard since this join or rejoin**, read the room on a slow cadence (about 20 seconds; use the existing view read on the phone and the existing session read on the host).
+   - The first state broadcast heard on that connection ends the safety reads. Reset on every rejoin. Never run them after the session has ended, after a refusal or after a leave.
+   - Count it: safety reads per phone per join when a broadcast arrives within the first cadence (0), and when none ever arrives (one per cadence).
+2. **A late join read must not put an older room back.** A broadcast applied straight from the message (pause, resume, count, end) does not bump `readsSent`, so a join or rejoin read that was sent before the write and answered after the broadcast still counts as newest and overwrites it. Count a directly applied message as a read sent, or guard the apply another way, so an older read is dropped. Test: a broadcast arrives while the join read is in flight; the room shown afterwards is the broadcast's.
+3. **A failed tally read on the host must not lose the tally.** If the read of `session_item_aggregates` inside the state-change read fails, the aggregate for that move is dropped and nothing retries it (`hostTransport.ts`, around lines 506-526). Remember that the tallies are owed and read them again (once shortly after, and in any case on the next state-change read), then tell `onAggregate` about whatever changed since the last successful read. Test it.
+4. **The database tests.** `realtime.send` adds its own `id` key to the stored payload, so tests 26 and 28 of `supabase/tests/database/live_private_channel.test.sql` fail in CI ("the broadcast carries the public state row as written", "the broadcast carries nothing but the public state and its order"). Compare the payload without `id`, and assert separately that the only extra keys are `id` and `version`. Add a client test that a state message carrying an unknown key such as `id` is applied normally. Keep the plan count right.
+5. **Nobody but the database may send on the topic.** Add pgTAP assertions that `anon` (with a participant's claim) and `authenticated` cannot insert a `broadcast` row into `realtime.messages` for the session's topic.
+6. **Load script.** It checks that broadcasts were heard only with `--host`. If a run without `--host` can know a move happened, check there too; otherwise say so in the report.
+
+Keep everything else as it is: no `postgres_changes` subscription, the end of a session final on the phone, one view read per rejoin in the normal case, aggregates never broadcast, both tables still in the publication.
+
+Report in under 200 words: head sha, what changed, the new counts, anything you could not verify.
