@@ -315,7 +315,9 @@ describe("a live host console that hears no broadcast", () => {
 describe("a tally read that fails", () => {
   it("reads the tallies again shortly after, and tells the console what it missed", async () => {
     const live = room();
-    const { host } = hostWithEars(live, { tallyRetryMs: 5 });
+    // Long enough that the read is reachable again before the one retry goes out, on a slow
+    // runner too: at 5 ms the retry could run first, fail, and leave nothing to wait for.
+    const { host } = hostWithEars(live, { tallyRetryMs: 200 });
     const seen: ItemAggregate[] = [];
     host.onAggregate((aggregate) => seen.push(aggregate));
     await host.open();
